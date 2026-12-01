@@ -100,6 +100,7 @@ export function validateInput(url) {
   if (/^decklink:\d{1,2}$/.test(url)) return null;
   if (/^aja:\d{1,2}$/.test(url)) return null;
   if (/^ndi:[^\n\r\0]{1,200}$/.test(url) && !url.slice(4).startsWith('-')) return null;
+  if (/^wincap:\d{1,2}$/.test(url)) return null;
   if (/^folder:[\w .-]{1,80}$/.test(url)) return null;
   if (/^st2110:[a-z0-9][a-z0-9-]{0,31}$/.test(url)) return null;
   if (REC_URL.test(url)) return null;
@@ -564,6 +565,7 @@ async function startStream(ws, params) {
   if (url.startsWith('decklink:')) return startDeckLink(ws, params, url);
   if (url.startsWith('aja:')) return startAja(ws, params, url);
   if (url.startsWith('ndi:')) return startNdi(ws, params, url);
+  if (url.startsWith('wincap:')) return startWincap(ws, params, url);
   if (url.startsWith('folder:')) return startFolder(ws, params, url);
   // ST 2110-20 / 2022-6 network input by name (#228, server/st2110/): `st2110:<input>`
   if (/^st2110:[a-z0-9][a-z0-9-]{0,31}$/.test(url)) return startSt2110Input(ws, params, url);
@@ -1189,6 +1191,30 @@ export async function ndiStatus() {
   return { available: !!r.ok, helper: true, runtime: !!r.runtime, version: r.version, sources: r.sources ?? [], ...(r.ok ? {} : field('error', { message: r.error ?? '', code: r.code })) };
 }
 
+/**
+ * Windows screen capture in HDR (#204): DXGI Desktop Duplication through the native helper (helpers/wincap).
+ * The helper delivers what Windows composes for the display – scRGB FP16 converted to PQ 16 bit – or 8 bit SDR.
+ */
+export async function wincapStatus() {
+  const bin = helperPath('lz-wincap');
+  if (!bin) return { available: false, helper: false, outputs: [], ...field('error', bmsg('wincap.noHelper', 'Screen capture helper not built (Windows only: npm run build:helpers)')) };
+  const r = await helperList(bin);
+  return { available: !!r.ok, helper: true, platform: process.platform, outputs: r.outputs ?? [], ...(r.ok ? {} : field('error', { message: r.error ?? '', code: r.code })) };
+}
+
+function startWincap(ws, params, url) {
+  const bin = helperPath('lz-wincap');
+  if (!bin) return fail(ws, bmsg('wincap.unavailable', 'HDR screen capture not available – helper not built (Windows only, npm run build:helpers)'));
+  const ffmpeg = ffmpegCandidates()[0];
+  if (!ffmpeg) return fail(ws, bmsg('ffmpeg.missing', 'ffmpeg not found'));
+  // --width: the helper averages whole factors in linear light; the frame rate follows the page's cap (default 30)
+  const fps = Math.min(120, Math.max(1, Math.round(Number(params.get('fps')) || 30)));
+  startHelperStream(ws, {
+    bin, args: ['--capture', url.slice('wincap:'.length), '--width', String(Math.max(0, Number(params.get('width') ?? 960) || 0)), '--fps', String(fps)], label: 'Windows HDR', params,
+    ctx: { ffmpeg, fail, outputSize, decodeParams, applyDecodeOverride, deviceOptions, now: clockNow, recorder: helperRecorder(ws, url, ffmpeg) },
+  });
+}
+
 /** Recording folders released with --record-dir / LZS_RECORD_DIRS or by the desktop app (server/record.mjs). */
 let RECORD_ROOTS = recordRoots();
 /** Release a media file to the bridge (desktop app: chosen in a native dialog); → { name, url, file }. */
@@ -1364,6 +1390,10 @@ const server = createServer((req, res) => {
     // names and free space only – the paths stay on the bridge machine
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
     return res.end(JSON.stringify(RECORD_ROOTS.map((r) => ({ name: r.name, free: freeBytes(r.dir) }))));
+  }
+  if (path === '/api/wincap') {
+    wincapStatus().then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });
+    return;
   }
   if (path === '/api/ndi') {
     ndiStatus().then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });

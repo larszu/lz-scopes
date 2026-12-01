@@ -97,6 +97,23 @@ ffmpeg … -i <url> \
 
 Fallback path: if ffmpeg exits within the first seconds with an error about `pipe:3` (possible on Windows when the descriptor is not inherited), the bridge starts a second ffmpeg process for the sound only (`-vn … pipe:1`). It opens a second session to the source; some cameras do not tolerate that. `LZS_AUDIO_SPLIT=1` forces the fallback path.
 
+## Crop and tile pictures (`crop=`, `tiles=`, #217)
+
+For cameras cut out of a multiviewer the bridge crops **before** the scaler, from the full-resolution input:
+
+- `crop=x,y,w,h` (shares 0…1): the analysis picture is this part of the input; `width` then applies to the crop. `info.crop` = `[x, y, w, h]` in source pixels (even values).
+- `tiles=x:y:w:h:W:R;…` (up to 16): further pictures from **the same ffmpeg** – the decoded picture goes through `split` into one `crop,scale[,fps]` chain per tile, with its own width `W` (0 = the tile's own size) and rate `R` (0 = the input's). Asking for `tiles` (also empty) switches to protocol 2 and sets `info.tiles: true`.
+- Before the first tile picture, and after every change, a text message lists them: `{"type":"tiles","tiles":[{"width":960,"height":540,"crop":[x,y,w,h],"fps":25,"depth":8,"format":"rgb"}]}`.
+- Tile pictures are binary messages with the 16-byte header: magic `LZT` + the tile index as one byte, uint32 frame number of that tile, float64 NaN; the payload as for `LZV1` (RGBA 8/16 bit, or A Y′ Cb Cr 16 bit with `format=yuv`).
+- `{"type":"tiles","tiles":"x:y:w:h:W:R;…"}` from the page changes the list; ffmpeg restarts with the new graph (a short gap). Not with `codec=h264` and not on the capture-helper inputs (DeckLink, AJA, NDI): there the page crops the scaled picture.
+
+```
+ffmpeg … -i <url> \
+  -map 0:v:0 -vf scale=960:540… -f rawvideo pipe:1 \
+  -filter_complex "[0:v:0]split=2[lzs0][lzs1];[lzs0]crop=960:540:960:0,scale=960:540…[lzt0];[lzs1]crop=…,scale=160:90…,fps=5[lzt1]" \
+  -map [lzt0] -f rawvideo pipe:4  -map [lzt1] -f rawvideo pipe:5
+```
+
 ## Request parameters for devices and conversion
 
 In addition to `url`, `width`, `fps`, `depth`, `transport`, `audio`:

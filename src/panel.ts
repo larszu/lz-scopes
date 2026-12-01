@@ -157,6 +157,8 @@ export interface PanelState {
   view?: View;
   /** reference trace of the reference camera (ghost.ts) over this scope, with Δ levels */
   ghost?: boolean;
+  /** switched on by the camera view "compare" (#217, src/main.ts setCamView), taken back when it ends */
+  camGhost?: boolean; camWipe?: boolean;
   /** tile view (tiles.ts): inner scope and sources */
   tiles?: TileSettings;
   /** picture 'peaking' overlay (focus.ts): gradient threshold and colour */

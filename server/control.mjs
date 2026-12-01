@@ -25,6 +25,10 @@ export const GEN_SIGNALS = ['sine', 'square', 'triangle', 'saw', 'white', 'pink'
 
 /** Multiviewer layouts of "Split …" (src/cameras.ts LAYOUTS) and 'none'. */
 export const SPLIT_LAYOUTS = ['2x2', '3x3', '4x4', '2+8', '1+5', 'none'];
+/** camera views, switcher buses and source levels of src/cameraStrip.ts (#217, #262) */
+export const CAMERA_VIEWS = ['single', 'compare', 'overview'];
+export const FOLLOW_BUSES = ['off', 'program', 'preview'];
+export const SOURCE_LEVELS = ['all', 'camera', 'input'];
 
 /** Every command with a short description (GET /api/control/commands, docs). */
 export const COMMANDS = {
@@ -32,6 +36,11 @@ export const COMMANDS = {
   'source.select': 'Select a source: source (number, name or id), panel (optional; none = all panels)',
   'source.split': 'Split a source into cameras, one per multiviewer tile (#217): source, layout (2x2, 3x3, 4x4, 2+8, 1+5; none = remove its tile cameras), inset (border per side as share of the tile height, 0 … 0.25, optional)',
   'panel.split': 'A/B split of a picture panel (#177): panel, mode toggle|on|off, source (B, optional), spread (true = the other unpinned panels follow, optional)',
+  'camera.select': 'Active camera (#217): camera (number among the cameras, name or id); the unpinned panels show it',
+  'camera.next': 'Next or previous camera (#217): dir (1 = next, -1 = previous, default 1)',
+  'camera.view': 'Camera view (#217): view (single, compare = reference as ghost over the active camera, overview = all cameras with a light against the reference)',
+  'camera.follow': 'Follow the switcher (#217, lz-camera-bridge tally): bus (off, program, preview)',
+  'sources.level': 'Which level the source selection lists (#262): level (all, camera, input)',
   'panel.follow': 'A panel follows a picture panel, its A/B split included (#177): panel, follow (picture panel; 0 = its own source again)',
   'layout.preset': 'Layout preset: preset (1–6, id such as lc or label such as 2×2)',
   'layout.load': 'Load a saved layout configuration: name',
@@ -126,6 +135,15 @@ export function validateCommand(raw) {
       check(reqRef('panel')); check(optMode()); check(optRef('source'));
       if (c.spread !== undefined && typeof c.spread !== 'boolean') errors.push('spread: true/false'); else if (c.spread !== undefined) out.spread = c.spread;
       break;
+    case 'camera.select': check(reqRef('camera')); break;
+    case 'camera.next':
+      if (c.dir === undefined || c.dir === '') out.dir = 1;
+      else if (Number(c.dir) === 1 || Number(c.dir) === -1) out.dir = Number(c.dir);
+      else errors.push('dir: 1 or -1');
+      break;
+    case 'camera.view': if (!CAMERA_VIEWS.includes(/** @type {string} */ (c.view))) errors.push(`view: ${CAMERA_VIEWS.join(', ')}`); else out.view = c.view; break;
+    case 'camera.follow': if (!FOLLOW_BUSES.includes(/** @type {string} */ (c.bus))) errors.push(`bus: ${FOLLOW_BUSES.join(', ')}`); else out.bus = c.bus; break;
+    case 'sources.level': if (!SOURCE_LEVELS.includes(/** @type {string} */ (c.level))) errors.push(`level: ${SOURCE_LEVELS.join(', ')}`); else out.level = c.level; break;
     case 'panel.follow':
       check(reqRef('panel'));
       if (c.follow === 0 || c.follow === '0') out.follow = 0; else check(reqRef('follow'));

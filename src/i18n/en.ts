@@ -32,6 +32,7 @@ import feedback from './en/feedback';
 import help from './en/help';
 import compare from './en/compare';
 import cameras from './en/cameras';
+import camstrip from './en/camstrip';
 import wallcheck from './en/wallcheck';
 import sim from './en/sim';
 import enc from './en/enc';
@@ -83,6 +84,7 @@ export const en = {
   ...help,
   ...compare,
   ...cameras,
+  ...camstrip,
   ...wallcheck,
   ...sim,
   ...enc,

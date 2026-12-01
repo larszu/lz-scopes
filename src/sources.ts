@@ -123,7 +123,16 @@ export interface StreamInfo {
   transport?: string;
   /** 'v210': format 'yuv' pictures packed as they leave a DeckLink/AJA card (#258, src/v210.ts) */
   pack?: string;
+  /** the bridge cut the analysis picture out before scaling: [x, y, w, h] in source pixels (#217) */
+  crop?: [number, number, number, number];
+  /** the bridge sends tile pictures from the same decoder on request (server/tiles.mjs, #217) */
+  tiles?: boolean;
 }
+
+/** One tile picture the bridge cuts out before scaling (server/tiles.mjs): size, depth, coding. */
+export interface TileInfo { width: number; height: number; crop: [number, number, number, number]; fps: number; depth: 8 | 16; format: 'rgb' | 'yuv' }
+/** The newest picture of one tile, as CameraSource takes it (src/derived.ts). */
+export interface TileFrame { info: TileInfo; data: Uint8Array | Uint16Array; seq: number }
 
 /**
  * Latest time code message of the bridge (docs/frame-protocol.md): `tc` is the last time code
@@ -205,6 +214,18 @@ export class Source {
   status: 'idle' | 'connecting' | 'live' | 'error' | 'ended' = 'idle';
   message = '';
   info: StreamInfo | null = null;
+  /**
+   * Tile pictures from the bridge (#217): `tileSpecs` as asked for (server/tiles.mjs format, one
+   * per tile), `tileInfo` as the bridge confirmed them, and the newest picture of each.
+   * `wantTiles`: ask the bridge for tile support on the next connect (the input has cameras).
+   */
+  wantTiles = false;
+  tileSpecs: string[] = [];
+  private tileSent: string[] = [];
+  /** this connection asked for tile support (`tiles=`): never connect again for it, even if the bridge has none */
+  private tileParam = false;
+  tileInfo: TileInfo[] = [];
+  private tileFrames: (TileFrame | null)[] = [];
   /** time code of the source (bridge showinfo / Resolve), see src/clock/source.ts */
   tc: SourceTc | null = null;
   /** SDI ancillary packets of the newest VANC record (DeckLink helper, #160; src/vanc.ts) */
@@ -580,6 +601,10 @@ export class Source {
       if (workerAvailable()) q.set('pack', 'v210');
     }
     if (this.lowLatency && ll.ownRtp) q.set('rtp', 'own');
+    // tile pictures (#217): asked for even when the list is empty, so they can be added later
+    this.tileInfo = []; this.tileFrames = []; this.tileSent = [];
+    this.tileParam = this.wantTiles && q.get('codec') !== 'h264';
+    if (this.tileParam) { q.set('tiles', this.tileSpecs.join(';')); this.tileSent = [...this.tileSpecs]; }
     // QC metrics from ffmpeg (#202): costs about 6 ms per 1080p frame in the bridge, so only on request
     if (this.settings.signalStats) q.set('signal', '1');
     // fixed delay (#244): the bridge stamps every picture with its PTS and keeps more in flight
@@ -613,6 +638,9 @@ export class Source {
           if (this.audio && a) this.audio.label = `Bridge · ${a.codec ?? ''} ${a.sampleRate / 1000} kHz`.replace('  ', ' ');
           const pic = msg.width ? `${msg.sourceWidth}×${msg.sourceHeight} ${msg.codec ?? ''}`.trim() : t('source.status.soundOnly');
           this.set('live', a ? `${pic} · ${t('source.status.sound', { codec: a.codec ?? '', khz: a.sampleRate / 1000, ch: a.channels })}` : msg.proto === 2 ? `${pic} · ${t('source.status.noSound')}` : pic);
+        } else if (msg.type === 'tiles') {
+          // the tile pictures the bridge sends from now on (server/tiles.mjs)
+          this.tileInfo = Array.isArray(msg.tiles) ? msg.tiles : []; this.tileFrames = [];
         } else if (msg.type === 'signal') {
           // QC metrics of the bridge (server/signalstats.mjs); `at` tells the QC check how old they are
           this.signal = { ...msg, at: performance.now() };
@@ -673,6 +701,14 @@ export class Source {
           }
           return;
         }
+        if (magic.startsWith('LZT')) {
+          // a tile picture (#217): index in the fourth byte, size from the tiles message
+          const k = head.getUint8(3), ti = this.tileInfo[k];
+          if (this.frozen || !ti || buf.byteLength - 16 !== ti.width * ti.height * 4 * (ti.depth / 8)) return;
+          const prev = this.tileFrames[k];
+          this.tileFrames[k] = { info: ti, data: ti.depth === 16 ? new Uint16Array(buf, 16) : new Uint8Array(buf, 16), seq: (prev?.seq ?? 0) + 1 };
+          return;
+        }
         if (magic !== 'LZV1') return;
         const pts = head.getFloat64(8, true);
         const packed = this.packed(buf.byteLength - 16);
@@ -731,6 +767,23 @@ export class Source {
   }
   /** a recording message of the bridge arrived (src/record/record.ts) */
   static onRecord: ((s: Source, msg: Record<string, unknown>) => void) | null = null;
+  /**
+   * Ask the bridge for these tile pictures (#217, server/tiles.mjs). On a running connection with
+   * tile support the bridge switches at once; returns true when the stream has to be connected
+   * again for it (started without tile support).
+   */
+  setTiles(specs: string[]): boolean {
+    this.tileSpecs = specs;
+    if (specs.join(';') === this.tileSent.join(';')) return false;
+    if (this.ws && this.info?.tiles) { this.sendBridge({ type: 'tiles', tiles: specs.join(';') }); this.tileSent = [...specs]; this.tileFrames = []; return false; }
+    return specs.length > 0 && !!this.ws && !this.tileParam && this.status === 'live' && !this.info?.tiles && this.settings.codec !== 'h264';
+  }
+  /** Newest picture of the tile asked for with `spec`, or null (none yet, not in the bridge). */
+  tileFrame(spec: string): TileFrame | null {
+    const k = this.tileSent.indexOf(spec);
+    return k >= 0 && this.tileInfo.length === this.tileSent.length ? this.tileFrames[k] ?? null : null;
+  }
+
   /** Send a text message on this source's bridge connection; false without one. */
   sendBridge(msg: object): boolean {
     if (!this.ws) return false;
@@ -1106,6 +1159,7 @@ export class Source {
     this.held.clear();
     this.clip = null;
     this.signal = null;
+    this.tileInfo = []; this.tileFrames = []; this.tileSent = [];
     this.element = null; this.data = null; this.pack = null; this.yuv = null; this.info = null; this.tc = null; this.vanc = null; this.width = 0; this.height = 0; this.stats = null;
     this.fps = 0; this.dropped = 0;
     if (this.status !== 'idle') this.set('idle');

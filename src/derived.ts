@@ -3,13 +3,14 @@
 //  - CameraSource (#217): a whole input or one tile of a multiviewer input (crop + border).
 //  - SplitSource (#177): the A/B split of a picture panel as one picture (left A, right B).
 // Both copy pixels on the CPU when their input has a new picture (sync(), once per drawn frame
-// in src/main.ts). The crop happens after the bridge scaled the input to the analysis width:
-// a 2×2 tile of a 960-wide stream is 480 wide. Cropping in the bridge before scaling is the
-// next step (docs/research/kameras-multiviewer.md).
+// in src/main.ts). A camera of a bridge input takes the tile picture the bridge cut out before
+// scaling instead (server/tiles.mjs, one decoder per input): a 2×2 tile of a 1080p multiviewer
+// then has its own 960 pixels. Without it (browser inputs, H.264 transport, capture helpers, the
+// first frames after a change) the crop is copied from the scaled picture of the input.
 
 import { Source, type SourceSettings } from './sources';
 import type { Transfer } from './color';
-import { WHOLE, composeSplit, copyCrop, cropPixels, isWhole, type Frac } from './cameras';
+import { WHOLE, composeSplit, copyCrop, cropPixels, isWhole, tileSpec, type Frac } from './cameras';
 import { t } from './i18n';
 import { unpackV210 } from './v210';
 
@@ -75,6 +76,15 @@ export class CameraSource extends Derived {
   inset: number;
   /** which tile of which layout, e.g. "2×2 · 3"; '' for a whole input */
   tile: string;
+  /** tile picture in the bridge: width (0 = the tile's own size) and rate (0 = the input's) */
+  tileWidth = 0;
+  tileFps = 0;
+  /** number of this camera at the switcher (tally of lz-camera-bridge); 0 = its place among the cameras */
+  mixer = 0;
+  /** the tile picture asked for in the bridge right now (src/main.ts syncTiles), '' = none */
+  bridgeSpec = '';
+  /** the last picture came cut out by the bridge (before scaling), not copied from the input */
+  viaBridge = false;
   constructor(parent: Source, crop: Frac = WHOLE, inset = 0, name?: string, tile = '') {
     super('camera', name);
     this.parent = parent; this.crop = crop; this.inset = inset; this.tile = tile;
@@ -89,8 +99,14 @@ export class CameraSource extends Derived {
   }
   /** From a multiviewer tile (not a whole input): scaled, often 8 bit, possibly overlays. */
   get fromTile() { return !isWhole(this.crop) || this.inset > 0; }
+  /** The tile picture to ask the bridge for (server/tiles.mjs), or '' (whole input, size unknown). */
+  get spec(): string {
+    const p = this.parent, w = p.info?.sourceWidth || p.width, h = p.info?.sourceHeight || p.height;
+    return this.fromTile && w && h ? tileSpec(this.crop, this.inset, w, h, this.tileWidth, this.tileFps) : '';
+  }
   /** Size of the crop in the input as it arrives here. */
   get cropSize(): [number, number] | null {
+    if (this.viaBridge && this.width) return [this.width, this.height];
     const p = this.parent;
     if (!p.width || !p.height) return null;
     const r = cropPixels(this.crop, this.inset, p.width, p.height);
@@ -100,6 +116,21 @@ export class CameraSource extends Derived {
     const p = this.parent;
     if (!p.ready) { const moved = this.mirror(p.status === 'live' ? 'connecting' : p.status, p.message); if (this.width) this.clear(); return moved; }
     const moved = this.mirror('live');
+    // the tile picture of the bridge (#217): cut out before scaling, no copy needed
+    const tf = this.bridgeSpec ? p.tileFrame(this.bridgeSpec) : null;
+    // the card shows where the picture comes from: a change of the way counts as a change
+    const way = this.viaBridge;
+    if (tf) {
+      this.take(`t${tf.seq}:${this.bridgeSpec}:${tf.info.width}x${tf.info.height}`, () => {
+        this.data = tf.data; this.element = null; this.viaBridge = true;
+        this.depth = tf.info.depth; this.yuv = tf.info.format === 'yuv' ? p.yuv : null;
+        this.width = tf.info.width; this.height = tf.info.height;
+        this.info = p.info ? { ...p.info, width: tf.info.width, height: tf.info.height } : null;
+        this.fps = Math.min(p.fps, tf.info.fps || p.fps); this.nominalFps = p.nominalFps;
+      });
+      return moved || way !== this.viaBridge;
+    }
+    this.viaBridge = false;
     const r = cropPixels(this.crop, this.inset, p.width, p.height);
     this.take(`${p.frameSeq}:${p.width}x${p.height}:${r.join(',')}:${p.data ? 'd' : 'e'}`, () => {
       const px = pixelsOf(p);
@@ -115,7 +146,7 @@ export class CameraSource extends Derived {
       this.info = p.info ? { ...p.info, width: r[2], height: r[3] } : null;
       this.fps = p.fps; this.nominalFps = p.nominalFps;
     });
-    return moved;
+    return moved || way;
   }
 }
 

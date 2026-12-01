@@ -144,6 +144,40 @@ button.fav.on { color: var(--text); border-color: var(--sel-line); }
 .ws-tabs .ws-list .tab { padding: 5px 12px; font-size: var(--fs-sm); }
 .link-dlg .link-text { width: 100%; resize: vertical; word-break: break-all; font-size: var(--fs-sm); }
 .dockwrap { flex: 1; position: relative; min-width: 0; min-height: 0; }
+/* camera strip and overview (#217, src/cameraStrip.ts); measuring pictures stay plain black */
+.cam-strip { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); background: var(--surface-1); border-bottom: 1px solid var(--line-1); min-width: 0; touch-action: pan-y; }
+.cam-strip[hidden] { display: none; }
+.cam-strip .cam-ctl { display: flex; align-items: center; gap: var(--sp-1); flex: none; flex-wrap: wrap; max-width: 46%; }
+.cam-strip .cam-problem { font-size: var(--fs-xs); max-width: 220px; }
+.cam-strip .cam-thumbs { display: flex; gap: var(--sp-1); overflow-x: auto; min-width: 0; flex: 1; scrollbar-width: thin; }
+.cam-thumb, .cam-card { position: relative; flex: none; padding: 0; border: 2px solid transparent; border-radius: var(--radius-s); background: #000; color: #fff; cursor: pointer; overflow: hidden; font: inherit; }
+.cam-thumb .cam-pic { display: block; width: 112px; height: 63px; }
+.cam-thumb.on, .cam-card.on { border-color: var(--sel-line); }
+.cam-thumb:focus-visible, .cam-card:focus-visible { outline: 2px solid var(--sel-line); outline-offset: 1px; }
+.cam-thumb .cam-num { position: absolute; left: 3px; top: 2px; font-size: var(--fs-xs); font-weight: 600; padding: 0 4px; border-radius: 4px; background: rgba(0, 0, 0, 0.7); }
+.cam-thumb .cam-name { position: absolute; left: 0; right: 0; bottom: 0; font-size: var(--fs-xs); padding: 1px 4px; background: rgba(0, 0, 0, 0.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.cam-tally { position: absolute; right: 3px; top: 3px; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6); }
+.cam-tally[data-tally='program'] { background: var(--signal); }
+.cam-tally[data-tally='preview'] { background: #3ec46d; }
+.cam-overview { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2); background: var(--surface-0); overflow: auto; }
+.cam-overview[hidden] { display: none; }
+.cam-ov-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); color: var(--text-muted); font-size: var(--fs-sm); }
+.cam-ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-2); }
+.cam-card { display: flex; flex-direction: column; width: 100%; }
+.cam-card .cam-pic { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
+.cam-card .cam-cap { display: flex; align-items: center; gap: var(--sp-1); padding: 4px 6px; background: var(--surface-2); color: var(--text); font-size: var(--fs-sm); text-align: left; }
+.cam-card .cam-name { font-weight: 600; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cam-card .cam-delta { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-muted); }
+.cam-card.ref { border-color: rgba(255, 92, 220, 0.9); }
+.cam-light { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--text-faint); }
+.cam-light[data-light='ok'] { background: var(--meas-ok); }
+.cam-light[data-light='warn'] { background: var(--meas-warn); }
+.cam-light[data-light='bad'] { background: var(--meas-bad); }
+@media (max-width: 720px) {
+  .cam-strip { flex-wrap: wrap; }
+  .cam-strip .cam-ctl { max-width: none; }
+  .cam-thumb .cam-pic { width: 88px; height: 50px; }
+}
 .dockwrap > canvas#gl { position: absolute; left: 0; top: 0; width: 100%; height: 100%; visibility: hidden; pointer-events: none; }
 #dock { position: absolute; inset: 0; }
 .fatal { margin: auto; color: var(--err); padding: 20px; }

@@ -29,6 +29,11 @@ Jeder Befehl ist ein JSON-Objekt mit `cmd`. Panels, Quellen, Vorlagen und Szenen
 | `source.select` | `source`; `panel` optional (ohne = alle Panels) |
 | `source.split` | `source`, `layout` (`2x2`, `3x3`, `4x4`, `2+8`, `1+5`; `none` entfernt die Kachel-Kameras), `inset` optional (Rand je Seite als Anteil der Kachelhöhe, 0 … 0,25, Vorgabe 0,1). Legt je Multiviewer-Kachel eine Kamera an (#217), die Antwort nennt die Kameras |
 | `panel.split` | `panel` (Bild-Panel), `mode` `toggle`/`on`/`off`, `source` optional (B), `spread` optional (`true` = die anderen nicht angepinnten Panels folgen). Der Split ist dann die Quelle `Split Panel N` (#177) |
+| `camera.select` | `camera`: Nummer unter den Kameras (wie die Tasten 1–9), Name oder Kennung (#217). Die nicht angepinnten Panels zeigen sie – sie ist die aktive Kamera |
+| `camera.next` | `dir` optional: `1` (Vorgabe) nächste, `-1` vorige Kamera, rundum |
+| `camera.view` | `view`: `single`, `compare` (die Referenz als Geist über der aktiven Kamera: Scopes mit Referenzspur zeigen sie, Bild-Panels wischen zur Referenz), `overview` (alle Kameras mit Ampel gegen die Referenz; `state.cameras.list[].light` = `ok`/`warn`/`bad`) |
+| `camera.follow` | `bus`: `off`, `program`, `preview` – die aktive Kamera folgt dem Tally der lz-camera-bridge (Verbindung von Touch Shading); die Antwort `problem` sagt, warum es noch nicht geht |
+| `sources.level` | `level`: `all`, `camera` (Kachel-Kameras und nicht aufgeteilte Eingänge), `input` (nur Eingänge) – was die Quellenauswahl zeigt (#262) |
 | `panel.follow` | `panel`, `follow` (Bild-Panel, dessen Quelle samt Split dieses Panel zeigt; `0` = wieder die eigene Quelle) |
 | `layout.preset` | `preset`: 1–6, Kennung (`lc`) oder Beschriftung (`2x2`, `Colorist`) |
 | `layout.load` | `name` einer gespeicherten Layout-Konfiguration |
@@ -81,6 +86,8 @@ Antwort: `{ ok, result?, error?, state }`. `error` ist ein englischer Text, der 
              "latest": { "…": "same fields, without label/place/note" }, "delta": { "duv": 0.0042, "cct": 180, "duvDiff": 0.0011, "ev": -0.35 }, "points": 12 },
   "recording": { "active": 1, "sources": [{ "name": "Kamera 1", "id": "s1", "seconds": 312, "take": "20261010-213005" }], "ring": [{ "name": "Kamera 2", "id": "s2", "pre": 60, "buffered": 60 }] },
   "settings": [{ "key": "unit", "kind": "select", "label": "Skala", "value": "percent", "options": ["percent", "bit8", "bit10", "nits"] }, …],
+  "cameras": { "active": "s4", "view": "single", "follow": "off", "level": "all",
+               "list": [{ "index": 1, "id": "s3", "name": "Cam 1", "input": "MV", "tile": "2×2 · 1", "mixer": 1, "width": 960, "height": 540, "bridge": true, "light": "ok" }] },
   "sources": [], "layouts": [], "presets": [], "panels": [], "scenes": [], "patterns": []
 }
 ```

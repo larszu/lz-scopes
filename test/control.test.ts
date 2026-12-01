@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { COMMANDS, OVERLAY_SCOPES, PANEL_SCOPES, SPLIT_LAYOUTS, controlAccess, isLoopback, validateCommand } from '../server/control.mjs';
-import { LAYOUTS } from '../src/cameras';
+import { CAMERA_VIEWS, COMMANDS, FOLLOW_BUSES as BRIDGE_BUSES, OVERLAY_SCOPES, PANEL_SCOPES, SOURCE_LEVELS as BRIDGE_LEVELS, SPLIT_LAYOUTS, controlAccess, isLoopback, validateCommand } from '../server/control.mjs';
+import { FOLLOW_BUSES, LAYOUTS, SOURCE_LEVELS } from '../src/cameras';
 import { SCOPE_LABELS } from '../src/graticule';
 
 const ok = (raw: unknown) => {
@@ -141,5 +141,28 @@ describe('cameras and split (#217, #177)', () => {
     expect(ok({ cmd: 'panel.follow', panel: 2, follow: 1 })).toEqual({ cmd: 'panel.follow', panel: 2, follow: 1 });
     expect(ok({ cmd: 'panel.follow', panel: 2, follow: 0 }).follow).toBe(0);
     expect(err({ cmd: 'panel.follow', panel: 2 })).toMatch(/follow missing/);
+  });
+});
+
+describe('camera strip (#217) and source level (#262)', () => {
+  it('lists match the page', () => {
+    // src/cameraStrip.ts CAM_VIEWS (not imported here: it pulls in the panel drawing)
+    expect(CAMERA_VIEWS).toEqual(['single', 'compare', 'overview']);
+    expect(BRIDGE_BUSES).toEqual([...FOLLOW_BUSES]);
+    expect(BRIDGE_LEVELS).toEqual([...SOURCE_LEVELS]);
+  });
+  it('camera.select, camera.next, camera.view, camera.follow, sources.level', () => {
+    expect(ok({ cmd: 'camera.select', camera: 3 })).toEqual({ cmd: 'camera.select', camera: 3 });
+    expect(ok({ cmd: 'camera.select', camera: 'Cam 2' }).camera).toBe('Cam 2');
+    expect(err({ cmd: 'camera.select' })).toMatch(/camera missing/);
+    expect(ok({ cmd: 'camera.next' })).toEqual({ cmd: 'camera.next', dir: 1 });
+    expect(ok({ cmd: 'camera.next', dir: -1 }).dir).toBe(-1);
+    expect(err({ cmd: 'camera.next', dir: 2 })).toMatch(/dir/);
+    expect(ok({ cmd: 'camera.view', view: 'overview' }).view).toBe('overview');
+    expect(err({ cmd: 'camera.view', view: 'big' })).toMatch(/view/);
+    expect(ok({ cmd: 'camera.follow', bus: 'program' }).bus).toBe('program');
+    expect(err({ cmd: 'camera.follow', bus: 'aux' })).toMatch(/bus/);
+    expect(ok({ cmd: 'sources.level', level: 'camera' }).level).toBe('camera');
+    expect(err({ cmd: 'sources.level', level: 'x' })).toMatch(/level/);
   });
 });

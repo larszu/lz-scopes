@@ -9,6 +9,8 @@
 //   binary one frame per message, width*height*4 samples (Uint8 or Uint16 LE)
 //   with audio=1 (proto 2) every binary message starts with a 16-byte header, LZV1 = frame,
 //   LZA1 = PCM (f32 interleaved); see docs/frame-protocol.md
+//   &crop=x,y,w,h cuts the analysis picture out before the scaler, &tiles=… adds tile pictures
+//   (LZT<k> frames) from the same decoder – server/tiles.mjs (#217)
 
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, statSync } from 'node:fs';
@@ -22,6 +24,7 @@ import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { FrameAssembler } from './frames.mjs';
+import { cropFilter, cropPixels as tileCropPixels, parseCrop, parseTiles, tileGraph, tileMagic, tileOutputArgs } from './tiles.mjs';
 import { COMMANDS, controlAccess, isLoopback as isLoopbackAddr, validateCommand } from './control.mjs';
 import { applyDecodeOverride, deviceInputArgs, deviceOptions, formatListArgs, parseDeviceUrl, parseFormatList, pickPixfmt } from './devices.mjs';
 import { helperList, helperPath, startHelperStream } from './helper-input.mjs';
@@ -599,7 +602,10 @@ async function startStream(ws, params) {
   const audioInfo = wantAudio && info.audio?.sampleRate && info.audio?.channels ? info.audio : null;
   const video = !!info.width && !(wantAudio && params.get('video') === '0');
   if (!video && !audioInfo) return fail(ws, wantAudio ? bmsg('source.noPictureNoSound', 'Neither picture nor sound in this source') : bmsg('source.noVideo', 'No video stream in this source'));
-  const { width, height } = video ? outputSize(info.width, info.height, maxWidth) : { width: 0, height: 0 };
+  // crop before the scaler (#217, server/tiles.mjs): the analysis picture is one part of the input
+  const crop = video ? parseCrop(params.get('crop')) : null;
+  const cropPx = crop ? tileCropPixels(crop, info.width, info.height) : null;
+  const { width, height } = video ? outputSize(cropPx?.w ?? info.width, cropPx?.h ?? info.height, maxWidth) : { width: 0, height: 0 };
   const bytesPerFrame = width * height * 4 * (depth / 8);
   const outDepth = h264 ? 8 : depth;
   // Transport on the file path (#191, server/clip.mjs): a clip is played, paused, stepped and
@@ -627,6 +633,12 @@ async function startStream(ws, params) {
   // bwdif on the full picture before the scaler.
   const fieldPlan = video ? interlacePlan(probeFieldOrder(info.fieldOrder), interlaceOptions(params)) : interlacePlan(null);
   if (fieldPlan.interl) vf[0] = vf[0].replace(/^scale=([^,]*)/, 'scale=$1:interl=1');
+  // tile pictures (#217): same scaler options, own size; asked for with `tiles` (also empty: the
+  // page may add tiles later, and their frames need the proto-2 header)
+  const scaleVf = vf[0];
+  const tileCapable = video && !h264 && params.has('tiles');
+  let tiles = tileCapable ? parseTiles(params.get('tiles')) : [];
+  if (cropPx) vf.unshift(cropFilter(cropPx));
   if (fieldPlan.filter) vf.unshift(fieldPlan.filter);
   if (fpsLimit) vf.push(`fps=${fpsLimit}`);
   // time code of every source frame (before scale/fps): showinfo side data, see ShowinfoTracker
@@ -653,10 +665,12 @@ async function startStream(ws, params) {
   }
 
   // pts=1: picture headers even without sound – fixed playout delay in the client (#244)
-  const proto = wantAudio || h264 || params.get('pts') === '1' ? 2 : 1;
+  const proto = wantAudio || h264 || tileCapable || params.get('pts') === '1' ? 2 : 1;
   const { audio: _probed, ...videoInfo } = info;
   const msg = { type: 'info', ...videoInfo, decodeMatrix, sourceWidth: info.width, sourceHeight: info.height, sourceFps: info.fps, width, height, depth: outDepth, fps: video ? (fpsLimit || info.fps) : 0 };
   Object.assign(msg, interlaceInfo(fieldPlan));
+  if (cropPx) msg.crop = [cropPx.x, cropPx.y, cropPx.w, cropPx.h];
+  if (tileCapable) msg.tiles = true;
   if (clip) msg.clip = { duration: clip.duration, fps: clip.fps, loop: clip.loop };
   if (own) msg.rtp = { own: true, transport: own.info.transport, codec: own.info.codec };
   else if (ownNote) msg.rtp = { own: false, ...field('note', ownNote) };
@@ -673,6 +687,28 @@ async function startStream(ws, params) {
     });
   }
   ws.send(JSON.stringify(msg));
+
+  // tile pictures (#217, server/tiles.mjs): planned at every launch, so an old process never
+  // hands frames of the old size to the new assemblers; their sizes go to the page first
+  const tilePixFmt = yp?.yuv ? 'ayuv64le' : depth === 16 ? 'rgba64le' : 'rgba';
+  let tilePlan = null, tileBudget = 0;
+  const tileNo = [];
+  const planTiles = () => {
+    tilePlan = tiles.length ? tileGraph({ tiles, srcW: info.width, srcH: info.height, scale: scaleVf, pre: fieldPlan.filter ? [fieldPlan.filter] : [] }) : null;
+    const outs = tilePlan?.outputs ?? [];
+    tileNo.length = 0; outs.forEach(() => tileNo.push(0));
+    tileBudget = outs.reduce((a, o) => a + o.width * o.height * 4 * (depth / 8), 0);
+    if (tileCapable && ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify({ type: 'tiles', tiles: outs.map((o) => ({ width: o.width, height: o.height, crop: [o.crop.x, o.crop.y, o.crop.w, o.crop.h], fps: o.fps || msg.fps, depth, format: yp?.yuv ? 'yuv' : 'rgb' })) }));
+    }
+    return outs;
+  };
+  const sendTile = (k, frame) => {
+    if (ws.readyState !== ws.OPEN) return;
+    // same rule as the analysis picture: drop instead of queueing when the page falls behind
+    if (ws.bufferedAmount < (bytesPerFrame + tileBudget) * 2) { ws.send(Buffer.concat([packetHeader(tileMagic(k), tileNo[k], NaN), frame]), { binary: true }); sent++; } else dropped++;
+    tileNo[k]++;
+  };
 
   // own reception: the sound needs a second ffmpeg with its own session ('split')
   let sent = 0, dropped = 0, frameNo = 0, stderr = '', closed = false, split = process.env.LZS_AUDIO_SPLIT === '1' || !!own;
@@ -691,6 +727,13 @@ async function startStream(ws, params) {
     try { m = JSON.parse(String(data)); } catch { return; }
     // transport of a clip (server/clip.mjs); everything else belongs to the recorder
     if (m?.type === 'clip') { clip?.handle(m); return; }
+    // another set of tile pictures (#217): ffmpeg again with the new graph
+    if (m?.type === 'tiles') {
+      if (!tileCapable) return;
+      tiles = parseTiles(String(m.tiles ?? ''));
+      if (current) restart(); else relaunch();
+      return;
+    }
     if (!recorder) return;
     recorder.handle(m).catch((e) => recorder.error(e));
   });
@@ -806,8 +849,12 @@ async function startStream(ws, params) {
     const fd3 = mode === 'fd3' && video && !!sound;
     recAudio = own ? null : recordAudioMap(url, { soundInProcess: fd3 });
     const rec = recorder?.outputs(4) ?? { args: [], pipes: 0, sessions: [] };
+    // tile pictures after the recording pipes (fd 4 + rec.pipes …); a paused clip: one picture each
+    const outs = planTiles();
+    const tileFd = 4 + rec.pipes;
+    const tileArgs = tilePlan ? ['-filter_complex', tilePlan.graph, ...tileOutputArgs(outs, tilePixFmt, tileFd, paused ? 1 : 0)] : [];
     const args = ffmpegArgs({ url, transport, vf: vf.join(','), depth, video, audio: sound ? mode : 'none', pts: withPts, device, pixFmt: yp?.yuv ? 'ayuv64le' : '', log: wantTc || wantSignal ? 'level+info' : 'error',
-      codec: h264 ? 'h264' : 'raw', gop: Math.max(10, Math.round((fpsLimit || info.fps || 25) * 2)), ownInput: own?.inputArgs ?? null, extra: rec.args, clip: clipIn });
+      codec: h264 ? 'h264' : 'raw', gop: Math.max(10, Math.round((fpsLimit || info.fps || 25) * 2)), ownInput: own?.inputArgs ?? null, extra: [...rec.args, ...tileArgs], clip: clipIn });
     pts = withPts ? new PtsTracker(audioInfo.sampleRate, (index, t) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'apts', index, pts: t })); }) : null;
     const t0 = Date.now();
     let audioBytes = 0;
@@ -837,13 +884,17 @@ async function startStream(ws, params) {
     // Windows has no SIGINT for child processes (kill = TerminateProcess): while recording, ffmpeg
     // reads `q` from stdin instead, so the segment trailer and the segment list are written
     const quitByStdin = !own && rec.sessions.length > 0 && process.platform === 'win32';
-    const main = spawnOne(quitByStdin ? args.main.filter((x) => x !== '-nostdin') : args.main, fd3, pts, own || quitByStdin ? 'pipe' : 'ignore', rec.pipes);
+    const main = spawnOne(quitByStdin ? args.main.filter((x) => x !== '-nostdin') : args.main, fd3, pts, own || quitByStdin ? 'pipe' : 'ignore', rec.pipes + outs.length);
     main.quitByStdin = quitByStdin;
     current = main;
     if (rec.sessions.length) recorder.attach(main, rec);
     if (own) own.attach(main.stdin);
     main.stdout.on('data', video ? onVideo : onAudio);
     if (fd3) main.stdio[3].on('data', onAudio);
+    outs.forEach((o, k) => {
+      const asm = new FrameAssembler(o.width * o.height * 4 * (depth / 8), (frame) => sendTile(k, frame));
+      main.stdio[tileFd + k]?.on('data', (c) => asm.push(c));
+    });
     let side = null;
     if (args.audio) {
       side = spawnOne(args.audio, false);

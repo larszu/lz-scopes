@@ -172,7 +172,8 @@ function open(url: string) {
     if (info?.proto === 2) {
       const head = new DataView(buf, 0, 16);
       const magic = String.fromCharCode(head.getUint8(0), head.getUint8(1), head.getUint8(2), head.getUint8(3));
-      if (magic === 'LZA1') { post({ type: 'bin', data: buf }, [buf]); return; }
+      // sound and tile pictures (#217, server/tiles.mjs) pass as they are
+      if (magic === 'LZA1' || magic.startsWith('LZT')) { post({ type: 'bin', data: buf }, [buf]); return; }
       const n = head.getUint32(4, true), hv = head.getFloat64(8, true); // H.264: bridge clock (ms), LZV1: PTS (s)
       if (magic === 'LZHK' || magic === 'LZHD') { decode(buf, magic === 'LZHK', n, hv); return; }
       if (magic !== 'LZV1' || !info) return;

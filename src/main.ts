@@ -90,8 +90,9 @@ import { hasGhost, sanitizeRef, type RefSettings } from './ghost';
 import { PEAK_COLOURS, PEAK_DEFAULT, type PeakColour } from './focus';
 import { MAX_TILES, TILE_SCOPES, sanitizeTiles, type TileSettings } from './tiles';
 import { CameraSource, SplitSource, isDerived } from './derived';
-import { LAYOUT_LABELS, isLayout, layoutTiles, sanitizeCamera, type Frac, type LayoutId, type SavedCamera } from './cameras';
+import { FOLLOW_BUSES, LAYOUT_LABELS, SOURCE_LEVELS, followCamera, isLayout, layoutTiles, onLevel, sanitizeCamera, stepCamera, type FollowBus, type Frac, type LayoutId, type SavedCamera, type SourceLevel } from './cameras';
 import { openCameraSplit, type SplitChoice } from './cameraSplit';
+import { CAM_VIEWS, CameraStrip, type CamView } from './cameraStrip';
 
 installFeedbackLog();
 declare const __APP_VERSION__: string | undefined;
@@ -136,6 +137,10 @@ interface Persisted {
   ll?: Partial<LowLatencyConfig>;
   /** reference camera for ghost traces and Δ levels (ghost.ts) */
   ref?: RefSettings;
+  /** camera strip (#217, src/cameraStrip.ts): view and "follow the switcher" */
+  cam?: { view?: CamView; follow?: FollowBus };
+  /** which level the source selection lists (#262): all, cameras, inputs */
+  sourceLevel?: SourceLevel;
 }
 
 const DEFAULT_SCOPES: ScopeType[] = ['picture', 'wf-luma', 'vector', 'parade', 'hist', 'cie', 'stats', 'yrgb', 'ycbcr'];
@@ -179,7 +184,7 @@ function save() {
   const p: Persisted = {
     ...state,
     sources: list.map((s) => s instanceof CameraSource
-      ? { kind: s.kind, name: s.name, url: '', settings: {} as SourceSettings, camera: { parent: list.indexOf(s.parent), crop: s.crop, inset: s.inset, tile: s.tile } }
+      ? { kind: s.kind, name: s.name, url: '', settings: {} as SourceSettings, camera: savedCamera(s, list.indexOf(s.parent)) }
       : { kind: s.kind, name: s.name, url: s.url, settings: s.settings, pattern: s.pattern, ...(s.kind === 'audio' ? { audioIn: s.audioIn } : {}) }),
   };
   try { localStorage.setItem(STORE_KEY, JSON.stringify(p)); } catch { /* ignore */ }
@@ -267,9 +272,17 @@ app.replaceChildren(
     // workspace tabs (#238) above the dock; hidden until a workspace is saved
     h('div', { class: 'workarea' },
       h('nav', { class: 'ws-tabs', id: 'ws-tabs', hidden: true, 'aria-label': t('main.ws.tabs') }),
-      h('section', { class: 'dockwrap', id: 'grid' }, h('canvas', { id: 'gl' }), h('div', { id: 'dock' })))));
+      // camera strip (#217): only with cameras
+      h('div', { class: 'cam-strip', id: 'cam-strip', hidden: true, 'aria-label': t('strip.label') }),
+      h('section', { class: 'dockwrap', id: 'grid' }, h('canvas', { id: 'gl' }), h('div', { id: 'dock' }),
+        h('div', { class: 'cam-overview', id: 'cam-overview', hidden: true, 'aria-label': t('strip.view.overview') })))));
 
 const grid = $('#grid');
+// camera strip (#217, src/cameraStrip.ts); built further down, once the functions it calls exist
+let strip: CameraStrip | null = null;
+/** cameras shown somewhere (panels, reference, overview): full rate and a tile picture from the bridge */
+let wantedCams = new Set<CameraSource>();
+let lastSlowSync = 0;
 const glCanvas = $<HTMLCanvasElement>('#gl');
 let renderer: Renderer;
 try {
@@ -370,10 +383,24 @@ function unitSeg(): HTMLElement {
     items.map(([u, label, title, on]) => button(label, () => SET.unit.set(u), { pressed: on, title })));
 }
 
+/** Source level as a segment (#262): which sources the selections list – only with cameras. */
+function levelSeg(): HTMLElement | null {
+  if (!sources.some((x) => x instanceof CameraSource)) return null;
+  const cur = state.sourceLevel ?? 'all';
+  const seg = h('div', { class: 'seg level-seg', role: 'group', 'aria-label': t('level.label') },
+    SOURCE_LEVELS.map((l) => button(t(`level.${l}`), () => setSourceLevel(l), { pressed: l === cur, title: t(`level.${l}Title`), attrs: { 'data-level': l } })));
+  return seg;
+}
+function setSourceLevel(l: SourceLevel) { state.sourceLevel = l; save(); renderHeader(); renderPanels(); }
+/** Is a source listed in the source selections on the current level (#262)? */
+function listed(s: Source): boolean {
+  return onLevel(state.sourceLevel ?? 'all', { isCamera: s instanceof CameraSource, isSplitInput: !isDerived(s) && sources.some((x) => x instanceof CameraSource && x.parent === s && x.fromTile) });
+}
+
 function renderHeader() {
   $('#layouts').replaceChildren(layoutControl());
   renderWsTabs();
-  $('#globals').replaceChildren(unitSeg());
+  $('#globals').replaceChildren(...[unitSeg(), levelSeg()].filter((x): x is HTMLElement => !!x));
   moreMenu.refresh();
   refreshMenu();
   refreshSettings();
@@ -582,13 +609,15 @@ function removeSource(s: Source) {
   renderer.dropSource(s.id);
   sources.splice(sources.indexOf(s), 1);
   renderSources(); renderPanels(); save(); refreshMenu();
+  if (s instanceof CameraSource) camerasChanged();
 }
 
 // ---------------------------------------------------------------- cameras (#217) and splits (#177)
 
 /** A camera from `parent`, placed after the input and its other cameras. */
-function addCamera(parent: Source, crop: Frac, inset: number, name: string, tile: string) {
+function addCamera(parent: Source, crop: Frac, inset: number, name: string, tile: string, more: Pick<SavedCamera, 'width' | 'fps' | 'mixer'> = {}) {
   const c = new CameraSource(parent, crop, inset, name, tile);
+  c.tileWidth = more.width ?? 0; c.tileFps = more.fps ?? 0; c.mixer = more.mixer ?? 0;
   c.onChange = () => renderSources();
   let at = sources.indexOf(parent) + 1;
   while (at < sources.length && sources[at] instanceof CameraSource && (sources[at] as CameraSource).parent === parent) at++;
@@ -605,7 +634,8 @@ const cameraName = (parent: Source, k: number) => t('cam.defaultName', { n: sour
  */
 function splitInput(parent: Source, c: SplitChoice): CameraSource[] {
   const old = tileCameras(parent);
-  const want = layoutTiles(c.layout).map((crop, k) => ({ crop, k, ...c.tiles[k] })).filter((x) => x.on !== false);
+  const frames = c.frames && c.frames.length === layoutTiles(c.layout).length ? c.frames : layoutTiles(c.layout);
+  const want = frames.map((crop, k) => ({ crop, k, ...c.tiles[k] })).filter((x) => x.on !== false);
   const out = want.map((w, j) => {
     const tile = `${LAYOUT_LABELS[c.layout]} · ${w.k + 1}`, name = w.name || cameraName(parent, w.k);
     const cam = old[j];
@@ -613,7 +643,7 @@ function splitInput(parent: Source, c: SplitChoice): CameraSource[] {
     return addCamera(parent, w.crop, c.inset, name, tile);
   });
   for (const cam of old.slice(want.length)) removeSource(cam);
-  renderSources(); renderPanels(); save(); refreshMenu();
+  renderSources(); renderPanels(); save(); refreshMenu(); camerasChanged();
   return out;
 }
 /** The split as the dialog shows it again (layout from the tile label, names, left-out tiles). */
@@ -622,11 +652,11 @@ function currentSplit(parent: Source): SplitChoice | undefined {
   const m = /^(.+) · \d+$/.exec(cams[0]?.tile ?? '');
   const layout = m ? (Object.keys(LAYOUT_LABELS) as LayoutId[]).find((k) => LAYOUT_LABELS[k] === m[1]) : undefined;
   if (!layout) return undefined;
-  const tiles = layoutTiles(layout).map((_, k) => {
-    const cam = cams.find((x) => x.tile === `${LAYOUT_LABELS[layout]} · ${k + 1}`);
-    return { name: cam?.name ?? cameraName(parent, k), on: !!cam };
-  });
-  return { layout, inset: cams[0].inset, tiles };
+  const camOf = (k: number) => cams.find((x) => x.tile === `${LAYOUT_LABELS[layout]} · ${k + 1}`);
+  const tiles = layoutTiles(layout).map((_, k) => ({ name: camOf(k)?.name ?? cameraName(parent, k), on: !!camOf(k) }));
+  // a grid moved in the dialog (#217): the cameras keep their own crops
+  const frames = layoutTiles(layout).map((f, k) => camOf(k)?.crop ?? f);
+  return { layout, inset: cams[0].inset, tiles, frames };
 }
 function openSplitDialog(parent: Source) {
   const has = tileCameras(parent).length > 0;
@@ -635,6 +665,119 @@ function openSplitDialog(parent: Source) {
     apply: (c) => { const cams = splitInput(parent, c); alertHud(t('cam.created', { n: cams.length, input: parent.name })); },
     remove: has ? () => { for (const cam of tileCameras(parent)) removeSource(cam); } : undefined,
   });
+}
+
+// ---------------------------------------------------------------- camera strip, active camera, follow the switcher (#217)
+
+const allCameras = () => sources.filter((x): x is CameraSource => x instanceof CameraSource);
+const camState = () => (state.cam ??= {});
+const camView = (): CamView => (CAM_VIEWS.includes(camState().view as CamView) ? camState().view! : 'single');
+const camFollow = (): FollowBus => (FOLLOW_BUSES.includes(camState().follow as FollowBus) ? camState().follow! : 'off');
+/** The active camera: the camera the unpinned panels show (most of them), else null. */
+function activeCamera(): CameraSource | null {
+  const count = new Map<CameraSource, number>();
+  for (const v of openViews()) {
+    const p = state.panels[v.idx];
+    if (p.pin) continue;
+    const s = panelSource(p);
+    if (s instanceof CameraSource) count.set(s, (count.get(s) ?? 0) + 1);
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+/** Make `c` the active camera: every unpinned panel shows it (like ⌥1…9). */
+function selectCamera(c: CameraSource, why: 'key' | 'click' | 'swipe' | 'api' | 'mixer') {
+  for (const q of state.panels) if (!q.pin) { q.sourceId = c.id; delete q.follow; }
+  save(); renderPanels();
+  if (why === 'key' || why === 'swipe' || why === 'mixer') alertHud(t(why === 'mixer' ? 'strip.hudMixer' : 'strip.hud', { n: allCameras().indexOf(c) + 1, name: c.name }));
+}
+function stepActiveCamera(d: number, why: 'key' | 'swipe' | 'api' = 'key') {
+  const cams = allCameras();
+  const id = stepCamera(cams.map((c) => c.id), activeCamera()?.id ?? '', d);
+  const c = cams.find((x) => x.id === id);
+  if (c) selectCamera(c, why);
+  return c ?? null;
+}
+/**
+ * Camera view: compare = the reference as a ghost over the active camera – every unpinned scope
+ * that has a ghost trace shows it, picture panels wipe between the camera and the reference;
+ * leaving the view takes back exactly what it switched on (camGhost/camWipe marks).
+ */
+function setCamView(v: CamView) {
+  camState().view = v;
+  const cams = allCameras(), act = activeCamera();
+  if (v === 'compare' && !refState().sourceId) {
+    const other = cams.find((c) => c !== act) ?? cams[0];
+    if (other) setRef({ sourceId: other.id });
+  }
+  const ref = refState().sourceId;
+  for (const p of state.panels) {
+    if (v === 'compare' && !p.pin && ref) {
+      if (hasGhost(p.scope) && !p.ghost) { p.ghost = true; p.camGhost = true; }
+      if (p.scope === 'picture' && (!p.ab || p.ab.mode === 'off')) { p.ab = { ...(p.ab ?? { mode: 'off', b: 'stage:cst', pos: 0.5, gain: 4 }), mode: 'wipe', b: `src:${ref}` }; p.camWipe = true; }
+    } else if (v !== 'compare') {
+      if (p.camGhost) { p.ghost = false; delete p.camGhost; }
+      if (p.camWipe) { if (p.ab) p.ab.mode = 'off'; delete p.camWipe; }
+    }
+  }
+  save(); renderPanels(); needClear = true;
+}
+function setCamFollow(b: FollowBus) { camState().follow = b; lastFollowed = null; save(); if (b !== 'off') ensureFollowLink(); strip?.render(); }
+/** Following needs the link to lz-camera-bridge (Touch Shading's connection); start it when it is off. */
+function ensureFollowLink() { if (shading.link.status === 'off' && shading.bridgeUrl) shading.link.connect(); }
+let lastFollowed: string | null = null;
+let tallySig = '';
+/** Four times a second: the camera on the followed bus becomes active (only when the bus changes, so a manual choice holds until the next cut). */
+function followTick() {
+  const cams = allCameras();
+  const tallyOf = (n: number) => shading.link.data.get(n)?.tally;
+  const sig = cams.map((c, i) => tallyOf(c.mixer || i + 1) ?? '-').join('') + shading.link.status;
+  if (sig !== tallySig) { tallySig = sig; strip?.render(); }
+  const bus = camFollow();
+  if (bus === 'off' || !cams.length) return;
+  const id = followCamera(cams.map((c) => ({ id: c.id, mixer: c.mixer })), tallyOf, bus);
+  if (!id || id === lastFollowed) return;
+  lastFollowed = id;
+  const c = cams.find((x) => x.id === id);
+  if (c && c !== activeCamera()) selectCamera(c, 'mixer');
+}
+function followProblem(): string {
+  if (shading.link.status !== 'open') return t('strip.follow.noBridge');
+  const cams = allCameras();
+  return cams.some((c, i) => shading.link.data.get(c.mixer || i + 1)?.tally) ? '' : t('strip.follow.noTally');
+}
+
+/**
+ * Tile pictures in the bridge (#217, server/tiles.mjs): for every input with tile cameras, the
+ * cameras shown somewhere get a full-resolution tile cut out before scaling; the others are
+ * copied from the scaled input at a slower pace (syncDerived) and only painted small in the strip.
+ */
+function syncTiles() {
+  const want = new Set<CameraSource>();
+  try { for (const v of openViews()) { const s = panelSource(state.panels[v.idx]); if (s instanceof CameraSource) want.add(s); } } catch { /* dock not built yet */ }
+  const ref = sources.find((x) => x.id === refState().sourceId);
+  if (ref instanceof CameraSource) want.add(ref);
+  if (camView() === 'overview') allCameras().forEach((c) => want.add(c));
+  wantedCams = want;
+  const parents = new Set(allCameras().map((c) => c.parent));
+  for (const p of sources) {
+    if (isDerived(p)) continue;
+    const cams = allCameras().filter((c) => c.parent === p && c.fromTile);
+    p.wantTiles = cams.length > 0;
+    if (!parents.has(p) && !p.tileSpecs.length) continue;
+    const specs: string[] = [];
+    for (const c of cams) {
+      const spec = want.has(c) ? c.spec : '';
+      c.bridgeSpec = spec;
+      if (spec && !specs.includes(spec)) specs.push(spec);
+    }
+    if (p.setTiles(specs)) p.connectStream(p.url, bridgeUrl());
+  }
+}
+/** Cameras appeared, went or changed: strip, header (level segment) and tile pictures. */
+function camerasChanged() { renderHeader(); strip?.render(); syncTiles(); }
+/** The camera's own data for saving (sources list and layouts). */
+function savedCamera(c: CameraSource, parent: number): SavedCamera {
+  return { parent, crop: c.crop, inset: c.inset, tile: c.tile, ...(c.tileWidth ? { width: c.tileWidth } : {}), ...(c.tileFps ? { fps: c.tileFps } : {}), ...(c.mixer ? { mixer: c.mixer } : {}) };
 }
 
 /** Picture panel with its A/B split switched on. */
@@ -669,7 +812,10 @@ function syncSplits(): boolean {
 /** Cameras and splits take the new pictures of their inputs (once per drawn frame). */
 function syncDerived() {
   let moved = syncSplits();
-  for (const s of sources) if (s instanceof CameraSource) moved = s.sync() || moved;
+  // cameras that are not shown take a new picture at most five times a second (load in steps, #217)
+  const now = performance.now(), slow = now - lastSlowSync >= 200;
+  if (slow) lastSlowSync = now;
+  for (const s of sources) if (s instanceof CameraSource && (slow || wantedCams.has(s))) moved = s.sync() || moved;
   for (const s of sources) if (s instanceof SplitSource) moved = s.sync() || moved;
   if (moved) renderSources();
 }
@@ -720,13 +866,24 @@ function derivedCard(s: CameraSource | SplitSource, i: number): HTMLElement {
   if (s instanceof CameraSource) {
     const size = s.cropSize;
     const inputs = sources.filter((x) => x !== s.parent && x.kind !== 'audio' && !isDerived(x));
+    const sz = size ? `${size[0]}×${size[1]}` : '–';
     card.append(
-      row(s.fromTile ? chip(t('cam.badge', { size: size ? `${size[0]}×${size[1]}` : '–' }), { tone: 'warn', cls: 'camchip', title: t('cam.badgeTitle') }) : chip(t('cam.whole')),
+      row(!s.fromTile ? chip(t('cam.whole'))
+        : s.viaBridge ? chip(t('cam.badgeBridge', { size: sz }), { tone: 'ok', cls: 'camchip', title: t('cam.badgeBridgeTitle'), attrs: { 'data-cam-bridge': '' } })
+          : chip(t('cam.badge', { size: sz }), { tone: 'warn', cls: 'camchip', title: t('cam.badgeTitle') }),
         h('span', { class: 'hint' }, s.tile ? t('cam.ofTile', { input: s.parent.name, tile: s.tile }) : t('cam.of', { input: s.parent.name }))),
       ...(inputs.length ? [row(select('', [['', t('cam.replace')], ...inputs.map((x) => [x.id, `${sources.indexOf(x) + 1} ${x.name}`] as [string, string])], (v) => {
         const to = sources.find((x) => x.id === v);
         if (to) { s.rehang(to); save(); renderSources(); renderPanels(); }
       }, t('cam.replaceTitle')))] : []),
+      // tile picture in the bridge (width, rate) and the camera's number at the switcher (#217)
+      classRow('opts',
+        ...(s.fromTile ? [
+          select(String(s.tileWidth), [['0', t('cam.width.own')], ['1920', '1920'], ['960', '960'], ['480', '480']], (v) => { s.tileWidth = Number(v); save(); syncTiles(); }, t('cam.widthTitle')),
+          select(String(s.tileFps), [['0', t('cam.fps.input')], ['25', '25 fps'], ['10', '10 fps'], ['5', '5 fps']], (v) => { s.tileFps = Number(v); save(); syncTiles(); }, t('cam.fpsTitle')),
+        ] : []),
+        select(String(s.mixer), [['0', t('cam.mixer.auto', { n: allCameras().indexOf(s) + 1 })], ...Array.from({ length: 20 }, (_, k) => [String(k + 1), t('cam.mixer.n', { n: k + 1 })] as [string, string])],
+          (v) => { s.mixer = Number(v); save(); strip?.render(); }, t('cam.mixerTitle'))),
       hint(t('cam.colour', { input: s.parent.name })));
   } else card.append(hint(t('split.card', { n: s.panel + 1 })));
   card.append(h('div', { class: 'msg', 'data-msg': s.id, role: s.status === 'error' ? 'alert' : null }, s.message));
@@ -1370,9 +1527,10 @@ function fillHead(v: PanelView) {
       p.scope = m.scope; if (m.picture) p.picture = m.picture; p.view = undefined; if (m.scope === 'vector' || m.scope === 'hls' || m.scope === 'cie') p.colorize = true; save(); fillHead(v); dock.setTitle(idx);
     }, '', { 'aria-label': t('ui.scope') }),
     multi && groupedSelect(p.follow !== undefined && followable.includes(p.follow) ? `follow:${p.follow}` : panelSource(p)?.id ?? '', [
-      ['', sources.map((s, i) => [s.id, `${i + 1} ${s.name}`] as [string, string])],
+      // the level in the header (#262): cameras or inputs; the panel's own source always stays listed
+      ['', sources.map((s, i) => [s, i] as const).filter(([s]) => listed(s) || s === panelSource(p)).map(([s, i]) => [s.id, `${i + 1} ${s.name}`] as [string, string])],
       ...(followable.length ? [[t('panel.followGroup'), followable.map((j) => [`follow:${j}`, t('panel.followPanel', { n: j + 1 })] as [string, string])] as [string, [string, string][]]] : []),
-      [t('panel.allPanels'), sources.map((s, i) => [`all:${s.id}`, t('panel.allPanelsTo', { n: i + 1, name: s.name })] as [string, string])],
+      [t('panel.allPanels'), sources.map((s, i) => [s, i] as const).filter(([s]) => listed(s)).map(([s, i]) => [`all:${s.id}`, t('panel.allPanelsTo', { n: i + 1, name: s.name })] as [string, string])],
     ], (val) => (val.startsWith('all:') ? switchAll(val.slice(4)) : val.startsWith('follow:') ? followPanel(p, Number(val.slice(7))) : switchSource(p, val)), t('panel.sourceTitle'), { class: 'srcsel', style: `--src-col:${sourceColour(panelSource(p))}` }),
     // A/B split in one click (#177); ⚙ holds B, the line and "other panels follow"
     p.scope === 'picture' && iconButton('◧', splitOn(p) ? t('panel.splitOff') : t('panel.splitOn'), () => setSplit(idx, !splitOn(p)), { pressed: splitOn(p), attrs: { class: `icon splitbtn${splitOn(p) ? ' on' : ''}` } }),
@@ -1411,6 +1569,7 @@ function stageChip(p: PanelState): HTMLElement | null {
 function renderPanels() {
   views.forEach(fillHead);
   needClear = true;
+  strip?.render(); syncTiles();
 }
 
 function addScopePanel(scope: ScopeType = 'wf-luma') {
@@ -2218,6 +2377,7 @@ Source.onArrive = (s) => {
 
 function drawAll(now: number) {
   syncDerived();
+  strip?.tick(now);
   const g = grid.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
   const displaySpace = state.display === 'auto' ? detected.space : state.display;
@@ -2440,7 +2600,42 @@ interface LayoutConfig {
   settings: Pick<Persisted, 'unit' | 'tint' | 'skin' | 'green' | 'falsePreset' | 'zebra' | 'zebraLow' | 'display' | 'hdrPreview' | 'maxSamples' | 'targets' | 'stage'> & { theme?: UiTheme };
   /** CST/LUT chain per source, by source name (LUT files themselves stay in the browser's LUT store) */
   chains?: Record<string, ChainSettings>;
+  /**
+   * The camera set (#217): cameras by the name of their input (no address), with crop, border,
+   * tile picture and switcher number; `panelCameras` names the camera each panel showed, so a
+   * layout taken to another machine finds its cameras again. Camera view and following too.
+   */
+  cameras?: (Omit<SavedCamera, 'parent'> & { input: string; name: string })[];
+  panelCameras?: (string | null)[];
+  cam?: Persisted['cam'];
   saved: string;
+}
+/** Cameras of the layout: every input named in it gets exactly these cameras (re-used in order, like a split). */
+function applyCameraSet(c: LayoutConfig) {
+  if (!c.cameras) return;
+  const byInput = new Map<string, NonNullable<LayoutConfig['cameras']>>();
+  for (const cam of c.cameras) if (cam && typeof cam.input === 'string') byInput.set(cam.input, [...(byInput.get(cam.input) ?? []), cam]);
+  for (const [input, list] of byInput) {
+    const parent = sources.find((x) => !isDerived(x) && x.kind !== 'audio' && x.name === input);
+    if (!parent) continue;
+    const old = allCameras().filter((x) => x.parent === parent);
+    list.forEach((saved, k) => {
+      const cam = sanitizeCamera({ ...saved, parent: 0 });
+      if (!cam) return;
+      const have = old[k];
+      if (!have) { addCamera(parent, cam.crop, cam.inset, saved.name, cam.tile ?? '', cam); return; }
+      have.rehang(parent, cam.crop, cam.inset, cam.tile ?? ''); have.name = saved.name;
+      have.tileWidth = cam.width ?? 0; have.tileFps = cam.fps ?? 0; have.mixer = cam.mixer ?? 0;
+    });
+    for (const extra of old.slice(list.length)) removeSource(extra);
+  }
+  // panels that showed a camera show the camera of that name again
+  c.panelCameras?.forEach((name, i) => {
+    const cam = name ? allCameras().find((x) => x.name === name) : undefined;
+    if (cam && state.panels[i]) state.panels[i].sourceId = cam.id;
+  });
+  if (c.cam) state.cam = { ...c.cam };
+  camerasChanged();
 }
 function loadLayouts(): Record<string, LayoutConfig> {
   try { return JSON.parse(localStorage.getItem(LAYOUTS_KEY) ?? '{}'); } catch { return {}; }
@@ -2451,7 +2646,11 @@ function storeLayouts(l: Record<string, LayoutConfig>) {
 function currentLayout(): LayoutConfig {
   const { unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage, theme } = state;
   const chains = Object.fromEntries(sources.filter((s) => s.settings.chain).map((s) => [s.name, structuredClone(s.settings.chain!)]));
-  return { dock: dock.layoutJSON(), panels: structuredClone(state.panels), scenes: structuredClone(state.scenes), activeScene: state.activeScene, settings: structuredClone({ unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage, theme }), chains, saved: new Date().toISOString() };
+  const cams = allCameras();
+  const cameras = cams.map((c) => { const { parent: _p, ...rest } = savedCamera(c, 0); return { ...rest, input: c.parent.name, name: c.name }; });
+  const panelCameras = state.panels.map((p) => { const s = sources.find((x) => x.id === p.sourceId); return s instanceof CameraSource ? s.name : null; });
+  return { dock: dock.layoutJSON(), panels: structuredClone(state.panels), scenes: structuredClone(state.scenes), activeScene: state.activeScene, settings: structuredClone({ unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage, theme }), chains,
+    ...(cams.length ? { cameras, panelCameras, cam: structuredClone(state.cam ?? {}) } : {}), saved: new Date().toISOString() };
 }
 function applyLayout(c: LayoutConfig) {
   // mutate in place: panel views hold references to their state objects
@@ -2467,6 +2666,7 @@ function applyLayout(c: LayoutConfig) {
     [chain.lut1, chain.lut2].forEach((n) => { if (n) ensureLut(n).then(() => { refreshHeads(); needClear = true; }); });
   }
   renderSources();
+  applyCameraSet(c);
   if (c.scenes) {
     // merge by id, in place: open output windows hold the scene objects
     for (const sc of sanitizeScenes(c.scenes)) {
@@ -2776,6 +2976,21 @@ function execute(c: Command): unknown {
       const cams = splitInput(s, { layout, inset: typeof c.inset === 'number' ? c.inset : 0.1, tiles: layoutTiles(layout).map((_, k) => ({ name: cameraName(s, k), on: true })) });
       return { cameras: cams.map((x) => ({ index: sources.indexOf(x) + 1, id: x.id, name: x.name, tile: x.tile })) };
     }
+    case 'camera.select': {
+      // a number counts among the cameras (as the keys 1 … 9), names and ids as usual
+      const cams = allCameras();
+      const cam = typeof c.camera === 'number' ? cams[c.camera - 1] : cams.find((x) => x.id === c.camera || x.name.toLowerCase() === String(c.camera).toLowerCase());
+      const sel = need(cam, `Camera ${c.camera} not found (${cams.length} cameras)`);
+      selectCamera(sel, 'api');
+      return { camera: cams.indexOf(sel) + 1, name: sel.name };
+    }
+    case 'camera.next': {
+      const sel = need(stepActiveCamera(Number(c.dir) || 1, 'api'), 'No cameras');
+      return { camera: allCameras().indexOf(sel) + 1, name: sel.name };
+    }
+    case 'camera.view': { setCamView(c.view as CamView); return { view: camView() }; }
+    case 'camera.follow': { setCamFollow(c.bus as FollowBus); return { follow: camFollow(), problem: camFollow() === 'off' ? '' : followProblem() }; }
+    case 'sources.level': { setSourceLevel(c.level as SourceLevel); return { level: state.sourceLevel }; }
     case 'panel.split': {
       const i = panelIndex(c.panel), p = state.panels[i];
       if (p.scope !== 'picture') throw new Error(`Panel ${i + 1} is not a picture panel`);
@@ -3010,6 +3225,12 @@ function controlState() {
   return {
     source: act ? { index: sources.indexOf(act) + 1, id: act.id, name: act.name, status: act.status } : null,
     sources: sources.map((s, i) => ({ index: i + 1, id: s.id, name: s.name, kind: s.kind, status: s.status })),
+    /** cameras (#217): active one, view, following the switcher; per camera its tile picture */
+    cameras: {
+      active: activeCamera()?.id ?? null, view: camView(), follow: camFollow(), level: state.sourceLevel ?? 'all',
+      list: allCameras().map((c, i) => ({ index: i + 1, id: c.id, name: c.name, input: c.parent.name, tile: c.tile, mixer: c.mixer || i + 1,
+        width: c.width, height: c.height, bridge: c.viaBridge, light: strip?.lights.get(c.id) ?? null })),
+    },
     frozen,
     clip: st ? pct(Math.max(...st.clipHigh, ...st.clipLow)) : null,
     clipHigh: st ? pct(Math.max(...st.clipHigh)) : null,
@@ -3072,12 +3293,25 @@ document.addEventListener('keydown', (e) => {
     if (s) { e.preventDefault(); switchAll(s.id); alertHud(t('panel.allPanelsTo', { n: Number(digit[1]), name: s.name })); }
     return;
   }
+  // camera strip (#217): 1 … 9 choose the camera, ⇧1 … ⇧6 the layout; without cameras 1 … 6 the layout
+  const cams = strip?.shown ? allCameras() : [];
+  if (cams.length && digit && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    if (e.shiftKey) { const k = keys[Number(digit[1]) - 1]; if (k) { e.preventDefault(); setLayout(k); } return; }
+    const c = cams[Number(digit[1]) - 1];
+    if (c) { e.preventDefault(); selectCamera(c, 'key'); }
+    return;
+  }
   if (/^[1-6]$/.test(e.key)) setLayout(keys[Number(e.key) - 1]);
   else if (e.key === ' ') { e.preventDefault(); const v = activeVideo(); if (v) v.togglePlay(); else if (!playbackTransport('toggle')) toggleFreeze(); }
   else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
     const d = e.key === 'ArrowRight' ? 1 : -1;
     const v = activeVideo();
-    if (!v) { if (playbackTransport(d > 0 ? (e.shiftKey ? 'forward' : 'next') : (e.shiftKey ? 'rewind' : 'prev'))) e.preventDefault(); return; }
+    if (!v) {
+      if (playbackTransport(d > 0 ? (e.shiftKey ? 'forward' : 'next') : (e.shiftKey ? 'rewind' : 'prev'))) e.preventDefault();
+      // no clip to step: ←/→ go through the cameras (#217)
+      else if (cams.length && !e.shiftKey) { e.preventDefault(); stepActiveCamera(d, 'key'); }
+      return;
+    }
     e.preventDefault();
     if (e.shiftKey) v.seek((v.video?.currentTime ?? 0) + d); else v.step(d);
   }
@@ -3105,7 +3339,7 @@ const laterCameras: { cam: SavedCamera; name: string }[] = [];
 for (const saved of state.sources) {
   if (saved.kind === 'camera') {
     const cam = sanitizeCamera(saved.camera), parent = cam ? restored[cam.parent] : null;
-    if (cam && parent && !isDerived(parent)) restored.push(addCamera(parent, cam.crop, cam.inset, saved.name, cam.tile ?? ''));
+    if (cam && parent && !isDerived(parent)) restored.push(addCamera(parent, cam.crop, cam.inset, saved.name, cam.tile ?? '', cam));
     else { restored.push(null); if (cam) laterCameras.push({ cam, name: saved.name }); }
     continue;
   }
@@ -3120,8 +3354,8 @@ for (const saved of state.sources) {
   if (s.kind === 'audio' && s.audioIn.mode === 'bridge' && s.audioIn.bridgeUrl) s.startAudio(undefined, bridgeUrl());
 }
 // a camera re-hung to an input further down the list
-for (const { cam, name } of laterCameras) { const parent = restored[cam.parent]; if (parent && !isDerived(parent)) addCamera(parent, cam.crop, cam.inset, name, cam.tile ?? ''); }
-if (laterCameras.length || restored.some((x) => x instanceof CameraSource)) { renderSources(); renderPanels(); save(); }
+for (const { cam, name } of laterCameras) { const parent = restored[cam.parent]; if (parent && !isDerived(parent)) addCamera(parent, cam.crop, cam.inset, name, cam.tile ?? '', cam); }
+if (laterCameras.length || restored.some((x) => x instanceof CameraSource)) { renderSources(); renderPanels(); save(); camerasChanged(); }
 // own images and logo from IndexedDB (#52); the change listener starts their pattern sources
 loadUserPatterns();
 mountOpple($('#opple'), {
@@ -3174,6 +3408,23 @@ const shading = new ShadingControl({
   recordEvent: (kind, data) => { eventAll(kind, data); },
 }, app);
 registerMenuCommand('scopes', { id: 'shading', label: SHADING_T.menu, title: SHADING_T.buttonTitle }, () => shading.toggleBar());
+strip = new CameraStrip({
+  cameras: allCameras,
+  active: activeCamera,
+  select: (c, why) => selectCamera(c, why),
+  step: (d, why) => { stepActiveCamera(d, why); },
+  reference: () => sources.find((x) => x.id === refState().sourceId) ?? null,
+  view: camView,
+  setView: (v) => setCamView(v),
+  follow: camFollow,
+  setFollow: (b) => setCamFollow(b),
+  tally: (c) => shading.link.data.get(c.mixer || allCameras().indexOf(c) + 1)?.tally,
+  followProblem,
+}, $('#cam-strip'), $('#cam-overview'));
+setInterval(followTick, 250);
+// tile pictures follow what is shown; the tile crops need the input's size, known after it connects
+setInterval(syncTiles, 1000);
+if (camFollow() !== 'off') ensureFollowLink();
 registerMenuCommand('scopes', { id: 'avclip', label: t('avclip.menu'), title: t('avclip.menuTitle') }, openAvClip);
 registerMenuCommand('scopes', { id: 'cameras', label: SHADING_T.camMenu, title: SHADING_T.camMenuTitle }, () => { void shading.openCameras(); });
 // event log of the bridge and explanation cards per measured value (#239, src/opsUi.ts)

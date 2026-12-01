@@ -40,6 +40,7 @@ import feedback from './de/feedback';
 import help from './de/help';
 import compare from './de/compare';
 import cameras from './de/cameras';
+import camstrip from './de/camstrip';
 import wallcheck from './de/wallcheck';
 import sim from './de/sim';
 import enc from './de/enc';
@@ -86,6 +87,7 @@ export const de: Record<Key, Msg> = {
   ...help,
   ...compare,
   ...cameras,
+  ...camstrip,
   ...wallcheck,
   ...sim,
   ...enc,

@@ -181,6 +181,7 @@ export default {
   'main.pick.hint': 'Resolve: am besten „Video Clean Feed“ auf einen zweiten Bildschirm legen und diesen wählen – oder das Resolve-Fenster wählen und dann um den Viewer einen Rahmen ziehen → „Zuschnitt = Rahmen“. Lightroom/Capture One genauso, oder den Export-Ordner als Quelle „Ordner“ nehmen.',
   'common.cancel': 'Abbrechen',
   'main.add.stream': 'RTSP / Netz',
+  'main.add.wincap': 'Bildschirm (HDR, Windows)',
   'main.add.resolveTitle': 'Aktuelles Frame aus DaVinci Resolve (Viewer, gegradet) in 16 bit über die Scripting-API – Resolve Studio, Externes Scripting: Lokal',
   'main.add.decklinkTitle': 'Blackmagic DeckLink oder UltraStudio über die Bridge: 10 bit direkt von der Karte, eingebetteter Ton, Timecode. Öffnet die Einrichtungsschritte, wenn Desktop Video fehlt.',
   'main.add.ajaTitle': 'AJA KONA, Io oder U-TAP über die Bridge: 10 bit direkt von der Karte, eingebetteter Ton, Timecode. Öffnet die Einrichtungsschritte, wenn der AJA-Treiber fehlt.',

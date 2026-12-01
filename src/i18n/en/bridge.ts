@@ -163,6 +163,8 @@ export default {
   'bridge.st2110.busy': 'A snapshot is already running',
   'bridge.st2110.ringOff': 'Rolling capture is off',
   'bridge.st2110.captureDenied': 'Capture only from this computer or with the control token',
+  'bridge.st2110.nothingYet': 'Nothing captured yet: no packets arrived since the rolling capture was switched on',
+  'bridge.st2110.noSnapshot': 'A video input has the rolling capture only (switch it on, then save)',
 
   // iOS app: Bonjour search for the bridge (ios/App/App/LzNative.swift)
   'bridge.ios.localNetworkDenied': 'Access to the local network denied (Settings → Privacy & Security → Local Network)',

@@ -160,6 +160,8 @@ export default {
   'bridge.st2110.busy': 'Es läuft schon ein Mitschnitt',
   'bridge.st2110.ringOff': 'Ringpuffer ist aus',
   'bridge.st2110.captureDenied': 'Mitschnitt nur an diesem Rechner oder mit dem Steuer-Token',
+  'bridge.st2110.nothingYet': 'Noch nichts aufgenommen: seit dem Einschalten der Rolling Capture sind keine Pakete angekommen',
+  'bridge.st2110.noSnapshot': 'Ein Videoeingang hat nur die Rolling Capture (einschalten, dann sichern)',
   'bridge.ios.localNetworkDenied': 'Zugriff auf das lokale Netzwerk verweigert (Einstellungen → Datenschutz & Sicherheit → Lokales Netzwerk)',
   'bridge.ios.browseFailed': 'Bonjour-Suche fehlgeschlagen ({code})',
   'bridge.rtsp.status': 'RTSP {method}: {status}',

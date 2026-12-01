@@ -1265,6 +1265,25 @@ function startSt2110Input(ws, params, url) {
   const ffmpeg = ffmpegCandidates()[0];
   if (!ffmpeg) return fail(ws, bmsg('ffmpeg.missing', 'ffmpeg not found'));
   const receiver = fileURLToPath(new URL('./st2110/receiver.mjs', import.meta.url));
+  // pcap of the video flow (#232): the card's buttons switch the rolling capture of this input and save it
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) return;
+    let m;
+    try { m = JSON.parse(String(data)); } catch { return; }
+    if (m?.type !== 'pcap') return;
+    const reply = (x) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'pcap', ...x })); };
+    if (ws.recordAllowed !== true) return reply({ state: 'error', ...bmsg('st2110.captureDenied', 'Capture only from this computer or with the control token') });
+    const rings = st2110().rings;
+    if (m.cmd === 'ring') reply({ state: 'ring', ring: rings.set(id, m.mode === 'on', { seconds: Number(m.seconds) || 60, mb: Number(m.mb) || 200 }) });
+    else if (m.cmd === 'save') {
+      const data2 = rings.status(id) ? rings.save(id) : null;
+      if (!rings.status(id)) return reply({ state: 'error', ...bmsg('st2110.ringOff', 'Rolling capture is off') });
+      if (!data2 || data2.length <= 24) return reply({ state: 'error', ...bmsg('st2110.nothingYet', 'Nothing captured yet: no packets arrived since the rolling capture was switched on') });
+      const name = `lz-scopes-${id}-ring-${new Date().toISOString().replace(/[:]/g, '-').replace(/\..*$/, '')}.pcap`;
+      writeSaved(name, data2);
+      reply({ state: 'saved', file: name, bytes: data2.length });
+    } else reply({ state: 'error', ...bmsg('st2110.noSnapshot', 'A video input has the rolling capture only (switch it on, then save)') });
+  });
   startHelperStream(ws, {
     bin: process.execPath, args: [receiver, '--sdp-file', st2110().inputs.file(id), ...(inp.iface ? ['--iface', inp.iface] : []), ...st2110().rings.args(id)],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, label: 'ST 2110', params,
@@ -1912,6 +1931,8 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
       }
       ok({ port: p, bonjour: mdns?.name ?? null, nmos: nmos ? nmos.port : null, close: () => {
         mdns?.stop(); server.close(); ST2110?.stop();
+        // the permanent monitors and the trap socket end with the bridge
+        ptpMon?.stop(); ptpMon = null; ptpKey = ''; rtpMon?.stop(); rtpMon = null; rtpKey = ''; trapSender?.stop(); trapSender = null;
         // open sockets end too, and with them their ffmpeg processes (stream, playback, recording)
         for (const w of [wss, outWss, clockWss, meterWss, uploadWss, ctlWss]) for (const c of w.clients) c.terminate();
       } });

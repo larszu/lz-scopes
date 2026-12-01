@@ -1,6 +1,8 @@
 // Draws one scope panel (WebGL trace + 2D overlay). Shared by the full app and the
 // embeddable ScopeView (src/embed.ts).
 
+import { drawCaptions } from './captionOverlay';
+import type { CaptionPick } from './ancStream';
 import { legendBox, splitPos, type Box } from './overlayDrag';
 import { drawGenlockPanel, type GenlockOptions } from './genlock';
 import { DISPLAY_LABELS, FALSE_COLOR_PRESETS, GAMUTS, mul3, rgbToXyzMatrix, bandRange, gamutConvert, isLog, logBarTargets, transferLabel, ycbcr, type DisplaySpace, type GamutId, type HdrPreview } from './color';
@@ -145,6 +147,8 @@ export interface PanelState {
   clockOverlay?: boolean;
   /** picture: video frame rate, display rate and dropped frames in the corner */
   fpsOverlay?: boolean;
+  /** picture: captions of the per-frame ancillary stream on the picture (#235): 608 CC1–4, 708 service 1–6, teletext */
+  captions?: CaptionPick;
   /** light scopes (Opple Light Master, src/opple/scopes.ts) */
   light?: Partial<LightPanelOptions>;
   /** simulcast deviation map (simulcastPanel.ts): stages compared, colour scale */
@@ -645,6 +649,8 @@ export function panelSignature(p: PanelState, src: Source | null, body: Rect, o:
   const tick = p.scope === 'clock' || (p.scope === 'picture' && p.clockOverlay) ? `|t${Math.floor(performance.now() / 40)}`
     // frame-rate overlay: new numbers once a second
     : p.scope === 'picture' && p.fpsOverlay ? `|f${src?.fps}:${src?.dropped}:${o.displayFps}`
+    // captions: redraw when the ancillary stream moves (it also moves while the picture is frozen)
+    : p.scope === 'picture' && p.captions && p.captions !== 'off' ? `|c${src?.anc?.version ?? 0}:${Math.floor(Date.now() / 1000)}`
     // QC log: new events, and the durations of active ones once a second
     : p.scope === 'genlock' ? `|g${Math.floor(Date.now() / 250)}`
     // simulcast map: chain settings of other stages can change without a new frame
@@ -1069,6 +1075,7 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
     if (p.fpsOverlay) drawTextBox(ctx, frame.x + 6, frame.y + (o.frozen ? 30 : 6), [t('panel.draw.fps', { video: src.fps, shown: o.displayFps, dropped: src.dropped })]);
     if (p.clockOverlay) drawClockOverlay(ctx, clockOpts(p.clock), src, frame.x + frame.w - 6, frame.y + frame.h - 6);
     if (p.audioBar !== false && src.audio) drawAudioBar(ctx, src.audio, frame);
+    drawCaptions(ctx, r, src, p.captions ?? 'off');
   } else if (p.scope === 'match') {
     drawMatchPanel(ctx, body.w, body.h, p.match, src, matchCtx(o));
   } else if (p.scope === 'wshading') {

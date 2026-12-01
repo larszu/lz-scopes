@@ -36,6 +36,7 @@ import { simulcastPanelSettings } from './simulcastPanel';
 import { encoderPanelSettings } from './encoderPanel';
 import { lensPanelSettings } from './lensPanel';
 import { sdiPanelSettings } from './sdiPanel';
+import { CAPTION_PICKS, isCaptionPick, type CaptionPick } from './ancStream';
 import { clockPanelSettings } from './clock/ui';
 import { generator } from './audio/io';
 import { PATTERNS, RESOLUTIONS, patternById } from './patterns';
@@ -1821,6 +1822,7 @@ function panelSettings(p: PanelState): Node[] {
     }
     row(t('panel.clock'), checkbox(!!p.clockOverlay, t('panel.clockText'), (v) => { p.clockOverlay = v; save(); }, t('panel.clockTitle')));
     row(t('panel.fps'), checkbox(!!p.fpsOverlay, t('panel.fpsText'), (v) => { p.fpsOverlay = v; save(); }, t('panel.fpsTitle')));
+    row(t('captions.row'), select(p.captions ?? 'off', captionOptions(panelSource(p), p.captions), (v) => { p.captions = isCaptionPick(v) ? v : 'off'; save(); }, t('captions.title')));
     global(SET.display);
     global(SET.hdrPreview);
     row(t('main.src.audio'), checkbox(p.audioBar !== false, t('panel.audioBar'), (v) => { p.audioBar = v; save(); refreshHeads(); }, t('panel.audioBarTitle')));
@@ -1833,6 +1835,16 @@ function panelSettings(p: PanelState): Node[] {
   if (scatter) global(SET.precision);
   if (WIDGET_SCOPES.includes(p.scope)) row(t('main.wg.row'), button(t('main.wg.button'), () => widgetDialog(p), { small: true, title: t('main.wg.buttonTitle') }));
   return rows;
+}
+
+/** Caption choices of a picture panel (#235): 608 channels, 708 services, teletext (newest subtitle page and the pages seen). */
+function captionOptions(src: Source | null, cur: CaptionPick | undefined): [string, string][] {
+  const name = (k: CaptionPick) => (k === 'off' ? t('captions.off') : k.startsWith('cc') ? `608 ${k.toUpperCase()}` : k.startsWith('s') ? t('captions.service', { n: k.slice(1) }) : t('captions.teletext'));
+  const opts: [string, string][] = CAPTION_PICKS.map((k) => [k, name(k)]);
+  const pages = new Set([...(src?.anc?.teletext.seen.keys() ?? [])]);
+  if (cur?.startsWith('tt:')) pages.add(cur.slice(3));
+  for (const pg of [...pages].sort()) opts.push([`tt:${pg}`, t('captions.page', { page: pg })]);
+  return opts;
 }
 
 function refreshHeads() { views.forEach(fillHead); }
@@ -2783,6 +2795,14 @@ function execute(c: Command): unknown {
       if (typeof c.spread === 'boolean') p.ab = { ...(p.ab ?? { mode: 'off', b: 'stage:cst', pos: 0.5, gain: 4 }), spread: c.spread };
       setSplit(i, mode(splitOn(p)), b);
       return { panel: i + 1, split: splitOn(p), b: p.ab?.b };
+    }
+    case 'panel.captions': {
+      const i = panelIndex(c.panel), p = state.panels[i];
+      if (p.scope !== 'picture') throw new Error(`Panel ${i + 1} is not a picture panel`);
+      const raw = String(c.captions), v = /^tt:/i.test(raw) ? `tt:${raw.slice(3).toUpperCase()}` : raw.toLowerCase();
+      if (!isCaptionPick(v)) throw new Error(`Captions ${c.captions} unknown`);
+      p.captions = v; save();
+      return { panel: i + 1, captions: v };
     }
     case 'panel.follow': {
       const i = panelIndex(c.panel);

@@ -10,6 +10,7 @@ import { CodeRaster, note16, patterns16, PLUGE_16, drawRaster, plugeBoxes, pluge
 import { smpteLzRaster } from './egg';
 import { ramp10Labels, ramp10Raster } from './deep';
 import { lang, onLangChange, t, type Key } from './i18n';
+import { gsFrame } from './greenscreen/scene';
 
 export interface PatternDef {
   id: string;
@@ -393,6 +394,9 @@ const PATTERNS: PatternDef[] = [
   { id: 'zoneplate', name: t('pattern.zoneplate'), group: t('pattern.group.geometry'), draw: (c, w, h) => zonePlate(c, w, h, 0) },
   { id: 'zoneplate-anim', name: t('pattern.zoneplateAnim'), group: t('pattern.group.geometry'), animated: true, draw: zonePlate },
   { id: 'safe', name: t('pattern.safe'), group: t('pattern.group.geometry'), draw: safeAreas },
+  // keying (#283): unevenly lit screen with a subject, soft edges and spill – for the Green Screen panel
+  { id: 'greenscreen', name: t('pattern.greenscreen'), group: t('pattern.group.keying'), draw: (c, w, h) => c.putImageData(new ImageData(gsFrame(w, h, 'green') as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0) },
+  { id: 'bluescreen', name: t('pattern.bluescreen'), group: t('pattern.group.keying'), draw: (c, w, h) => c.putImageData(new ImageData(gsFrame(w, h, 'blue') as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0) },
 
   // Farbe
   { id: 'smpte75', name: t('pattern.smpte75'), group: t('pattern.group.colour'), draw: (c, w, h) => smpteBars(c, w, h, 0.75) },

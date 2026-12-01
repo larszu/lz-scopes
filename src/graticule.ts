@@ -15,13 +15,13 @@ import { num, onLangChange, t, type Key } from './i18n';
 import { bridgeText } from './i18n/bridgeMessage';
 import { stopLabel, stopTicks, stopsOf } from './stops';
 
-export type ScopeType = 'picture' | 'wf-luma' | 'wf-color' | 'wf-skin' | 'wf-green' | 'match' | 'wf-rgb' | 'parade' | 'yrgb' | 'ycbcr' | 'vector' | 'vector3' | 'hls' | 'cie' | 'diamond' | 'cube' | 'surface' | 'satlum' | 'chplot' | 'minmax' | 'timeline' | 'strip' | 'qclog' | 'hist' | 'stats' | 'tiles' | 'noise' | 'wshading' | 'skinall' | 'chart' | 'drift' | 'shguide'
+export type ScopeType = 'picture' | 'wf-luma' | 'wf-color' | 'wf-skin' | 'wf-green' | 'match' | 'wf-rgb' | 'parade' | 'yrgb' | 'ycbcr' | 'vector' | 'vector3' | 'hls' | 'cie' | 'diamond' | 'cube' | 'surface' | 'satlum' | 'chplot' | 'minmax' | 'timeline' | 'strip' | 'qclog' | 'hist' | 'stats' | 'tiles' | 'noise' | 'wshading' | 'skinall' | 'chart' | 'drift' | 'shguide' | 'greenscreen'
   | 'audio-meter' | 'audio-loudness' | 'audio-spectrum' | 'audio-phase' | 'audio-check' | 'audio-surround' | 'audio-field' | 'audio-spl' | 'audio-rta' | 'clock' | 'genlock' | 'simulcast' | 'encoder' | 'lens' | 'sdi'
   | 'light-cie' | 'light-vector' | 'light-bands' | 'light-trend' | 'light-map' | 'light-spectrum' | 'light-swatch';
 export type Unit = 'percent' | 'bit8' | 'bit10' | 'nits' | 'stop';
 
 const SCOPE_IDS: ScopeType[] = [
-  'picture', 'wf-luma', 'wf-color', 'wf-skin', 'wf-green', 'wf-rgb', 'parade', 'yrgb', 'ycbcr', 'vector', 'vector3', 'hls', 'cie', 'diamond', 'cube', 'surface', 'satlum', 'chplot', 'minmax', 'qclog', 'timeline', 'strip', 'hist', 'stats', 'match', 'simulcast', 'encoder', 'lens', 'sdi', 'tiles', 'noise', 'wshading', 'skinall', 'chart', 'drift', 'shguide',
+  'picture', 'wf-luma', 'wf-color', 'wf-skin', 'wf-green', 'wf-rgb', 'parade', 'yrgb', 'ycbcr', 'vector', 'vector3', 'hls', 'cie', 'diamond', 'cube', 'surface', 'satlum', 'chplot', 'minmax', 'qclog', 'timeline', 'strip', 'hist', 'stats', 'match', 'simulcast', 'encoder', 'lens', 'sdi', 'tiles', 'noise', 'wshading', 'skinall', 'chart', 'drift', 'shguide', 'greenscreen',
   'audio-meter', 'audio-loudness', 'audio-spectrum', 'audio-phase', 'audio-check', 'audio-surround', 'audio-field', 'audio-spl', 'audio-rta', 'clock', 'genlock',
   // Opple Light Master (src/opple/scopes.ts, LIGHT_LABELS)
   'light-cie', 'light-vector', 'light-bands', 'light-trend', 'light-map', 'light-spectrum', 'light-swatch',
@@ -39,15 +39,16 @@ export const SCOPE_GROUPS: readonly (readonly [group: string, scopes: readonly S
   ['waveform', ['wf-luma', 'wf-color', 'wf-rgb', 'parade', 'yrgb', 'ycbcr', 'wf-skin', 'wf-green', 'minmax']],
   ['colour', ['vector', 'vector3', 'hls', 'diamond', 'cie', 'cube', 'surface', 'satlum', 'chplot']],
   ['measure', ['hist', 'stats', 'timeline', 'strip', 'qclog', 'noise', 'sdi', 'genlock', 'clock']],
-  ['cameras', ['tiles', 'match', 'skinall', 'chart', 'drift', 'wshading', 'shguide', 'simulcast', 'encoder', 'lens']],
+  ['cameras', ['tiles', 'match', 'skinall', 'chart', 'drift', 'greenscreen', 'wshading', 'shguide', 'simulcast', 'encoder', 'lens']],
   ['audio', ['audio-meter', 'audio-loudness', 'audio-surround', 'audio-spectrum', 'audio-rta', 'audio-phase', 'audio-field', 'audio-spl', 'audio-check']],
   ['light', ['light-cie', 'light-vector', 'light-bands', 'light-trend', 'light-map', 'light-spectrum', 'light-swatch']],
 ];
 /** Picture overlays that also appear as entries of their own under "Picture" (a picture panel with that overlay). */
-export const PICTURE_ENTRIES: readonly PictureMode[] = ['false', 'zebra', 'clip', 'peaking', 'gamut', 'skin', 'green', 'neutral', 'luma', 'r103'];
+export const PICTURE_ENTRIES: readonly PictureMode[] = ['false', 'zebra', 'clip', 'peaking', 'gamut', 'skin', 'green', 'neutral', 'luma', 'r103', 'zone916', 'zone45', 'zone11', 'thirds', 'letterbox'];
 const PICTURE_ENTRY_KEY: Record<string, Key> = {
   false: 'settings.scopes.falseColour', zebra: 'scope.ov.zebra', clip: 'scope.ov.clip', peaking: 'focus.overlay', gamut: 'panel.ov.gamut',
   skin: 'panel.ov.skin', green: 'panel.ov.green', neutral: 'panel.ov.neutral', luma: 'scope.ov.luma', r103: 'scope.ov.r103',
+  zone916: 'scope.ov.zone916', zone45: 'scope.ov.zone45', zone11: 'scope.ov.zone11', thirds: 'scope.ov.thirds', letterbox: 'scope.ov.letterbox',
 };
 /** Value of the scope menu for a panel: a picture with an overlay shows as its own entry. */
 export const scopeMenuValue = (scope: ScopeType, picture?: PictureMode) =>

@@ -48,6 +48,8 @@ import { IDENTITY, isIdentity, viewRect, waveRange, type View, type ViewLimits }
 import { GHOST_CSS, GHOST_TINT, deltaRows, ghostChannels, hasGhost, histOf, levelDeltas, traceLevels } from './ghost';
 import { LUMA } from './color';
 import { drawGuidePanel, type GuideState } from './shading/guidePanel';
+import { GS_MODE, drawGsCompare, drawGsInfo, gsCompareSignature, gsRender, isGsMode, type GsPanel } from './greenscreen/panel';
+import { drawZones, isZoneMode } from './greenscreen/zones';
 import { PEAK_COLOURS, PEAK_DEFAULT, PeakHold, lumaPlane, measureRect, sharpness, type PeakColour, type Rect4 } from './focus';
 import { channelPlanes, measureNoise, noiseRows, quantFloorDb, type NoiseResult } from './noise';
 import { analyseShading, cellColour, cellDeviation, rampColour, shadingRows, type ShadingChannel, type ShadingResult } from './whiteShading';
@@ -173,6 +175,10 @@ export interface PanelState {
   shguide?: GuideState;
   /** drift guard (match/driftPanel.ts): sources, tolerance */
   drift?: DriftSettings;
+  /** green screen panel (greenscreen/panel.ts, #283) */
+  gs?: GsPanel;
+  /** safe-zone, thirds and letterbox overlays of the picture (greenscreen/zones.ts, #284): letterbox ratio */
+  zone?: { ratio?: number };
 }
 
 /** Sources of the skin-tone panel (same choice rule as the tiles). */
@@ -189,6 +195,16 @@ export function chartSources(p: PanelState, o: DrawOptions) {
 export function driftSources(p: PanelState, o: DrawOptions) {
   const all = o.sourceList?.() ?? [];
   return { all, list: tileSources(all.filter((s) => s.kind !== 'audio'), p.drift?.sources ?? []) };
+}
+/** Sources of the green screen comparison (same choice rule as the tiles). */
+export function gsSources(p: PanelState, o: DrawOptions) {
+  const all = o.sourceList?.() ?? [];
+  return { all, list: tileSources(all.filter((s) => s.kind !== 'audio'), p.gs?.sources ?? []) };
+}
+/** The green screen panel draws as a picture panel with its own overlay mode, except the comparison table. */
+export function gsAlias(p: PanelState): PanelState {
+  const v = p.gs?.view ?? 'heat';
+  return p.scope === 'greenscreen' && v !== 'compare' ? { ...p, scope: 'picture', picture: GS_MODE[v] } : p;
 }
 /** Skin cloud of a source: faces (face tracking) or the measuring frame, else the whole picture. */
 const cloudCache = new Map<string, { key: string; c: SkinCloud | null }>();
@@ -628,6 +644,8 @@ function drawAbLabels(ctx: CanvasRenderingContext2D, r: Rect, ab: NonNullable<Pa
 }
 
 export function panelSignature(p: PanelState, src: Source | null, body: Rect, o: DrawOptions): string {
+  if (p.scope === 'greenscreen' && p.gs?.view === 'compare') return `${gsCompareSignature(p.gs, gsSources(p, o).list)}|${body.x},${body.y},${body.w},${body.h}`;
+  p = gsAlias(p);
   if (p.scope === 'skinall') {
     const { all, list } = skinSources(p, o);
     return `K|${list.map((s) => `${all.indexOf(s)}:${s.name}:${s.id}:${s.frameSeq}:${s.statsVersion}:${s.status}:${s.faceMode}:${s.activeRois().flat().join(',')}`).join(';')}|${JSON.stringify(p)}|${JSON.stringify(o.skin)}|${o.ref?.source()?.id ?? ''}|${body.x},${body.y},${body.w},${body.h}`;
@@ -713,6 +731,13 @@ export function alarmOf(p: PanelState, src: Source | null, now = Date.now()): Al
 }
 
 function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: string, p: PanelState, src: Source | null, body: Rect, o: DrawOptions) {
+  if (p.scope === 'greenscreen' && p.gs?.view === 'compare') {
+    renderer.clearRect(body);
+    const { all, list } = gsSources(p, o);
+    drawGsCompare(ctx, body.w, body.h, p.gs, all, list, o.emptyText ?? t('panel.draw.addSource'));
+    return;
+  }
+  p = gsAlias(p);
   if (isAudio(p.scope)) {
     const empty = src ? (src.kind === 'stream' && src.settings.audio === false ? t('panel.draw.audioOff')
       : src.status === 'live' ? t('panel.draw.noAudio') : (src.message || t('panel.draw.noData'))) : (o.emptyText ?? t('panel.draw.addSource'));
@@ -960,6 +985,7 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
       mode: p.picture, bands: FALSE_COLOR_PRESETS[o.falsePreset] ?? [], zebra: o.zebra, zebraLow: o.zebraLow,
       roi: s.activeRois(), skin: p.picture === 'green' ? greenOf(o) : o.skin, display: displayParams(s, o.display, o.hdrPreview), warn: warnMatrix(s, p.gamutTarget),
       ...(p.picture === 'neutral' ? { neutral: neutralParams(p) } : {}),
+      ...(isGsMode(p.picture) ? { gs: gsRender(p.gs, s) } : {}),
       ...(p.picture === 'peaking' ? { peaking: { threshold: p.peak?.threshold ?? PEAK_DEFAULT.threshold, colour: PEAK_COLOURS[p.peak?.colour ?? PEAK_DEFAULT.colour] } } : {}),
       ...(rgcOn ? { rgc: { toAp1: gamutConvert(GAMUTS[s.gamut], GAMUTS.ap1), fromAp1: gamutConvert(GAMUTS.ap1, GAMUTS[s.gamut]) } } : {}),
     });
@@ -1046,6 +1072,8 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
         ctx.fillStyle = '#e8e8e8'; ctx.fillRect(bx, by, fv.peak > 0 ? (bw * fv.value) / fv.peak : 0, 6);
       } else drawTextBox(ctx, frame.x + 6, frame.y + frame.h - 29, [t('panel.draw.noCpu')]);
     }
+    if (isGsMode(p.picture)) drawGsInfo(ctx, frame, p.gs, src);
+    if (isZoneMode(p.picture)) drawZones(ctx, r, p.picture, { ratio: p.zone?.ratio, label: (k) => t(k) });
     if (p.picture === 'neutral') {
       const np = neutralParams(p), nc = src.neutralCast(np.threshold, np.lo, np.hi);
       const lines = [t('panel.draw.nearNeutral', { sat: (np.threshold * 100).toFixed(0), lo: (np.lo * 100).toFixed(0), hi: (np.hi * 100).toFixed(0) }),

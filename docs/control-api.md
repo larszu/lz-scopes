@@ -172,6 +172,22 @@ curl -s -X PATCH -H "$J" -d '{"running":false}' $S/generators/gen1
 
 `kind`: `video` (ST 2110-20; `format`, `depth` 8/10, `matrix` bt709/bt2020), `audio` (ST 2110-30; `channels` 1–64, `freq`, `levelDb`), `anc` (ST 2110-40 time code; `fps`), `sdi` (ST 2022-6; `format` 720p/1080p, `fps`). `host2`/`port2` send the same packets a second time (ST 2022-7). The bridge started with `--nmos-port <n>` also offers the inputs as NMOS receivers (IS-04/IS-05) and the generators as senders; `--nmos-registry <url>` sets the registry, otherwise it is searched via DNS-SD.
 
+## Companion modules for Touch Shading
+
+The other direction: LZ Scopes runs Bitfocus Companion modules (`@companion-module/base` 1.x) the user installed himself and shades cameras through their actions (#274, [docs/research/companion-module-host.md](research/companion-module-host.md)). Same access rule as above; POST only with `Content-Type: application/json`.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /api/companion` | – | `{ ok, modulesDir, connections: [...] }` – per connection state, module status, config (no secret fields), actions, feedbacks, variables with values, log, mapping |
+| `POST /api/companion/load` | `{ path }` or `{ npm }`, `label?`, `config?` | `{ ok, connection }` |
+| `POST /api/companion/config` | `{ id, config, secrets?, label? }` | `{ ok, connection }` |
+| `POST /api/companion/action` | `{ id, actionId, options }` | `{ ok }` or the module's error |
+| `POST /api/companion/feedback` | `{ id, feedbackId, options }` | `{ ok, instance }` – value in `feedbackValues` |
+| `POST /api/companion/mapping` | `{ id, mapping }` | `{ ok, connection }` (stored, nothing sent) |
+| `POST /api/companion/restart` / `unload` | `{ id }` | `{ ok }` |
+
+An npm name is only looked up in `modulesDir/node_modules`; LZ Scopes installs nothing.
+
 ## Companion module
 
 `companion/` contains the module `companion-module-lz-scopes` (API `@companion-module/base` ~1.14.1, like the module in lz-camera-bridge) with actions for the commands above (except `record.event`), feedbacks (recording, ring buffer running, connected, frozen, source active, clipping/Y′ above threshold, layout, scene, output open, stream running, panel maximised, video file playing, tone generator running, I/LRA paused, max true peak above threshold, ident result), variables (including loudness M/S/I/LRA, true peak, A/V offset, ident, running recordings and recording time) and presets.

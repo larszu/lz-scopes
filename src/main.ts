@@ -83,6 +83,7 @@ import { ShadingControl, SIM_URL } from './shading/ui';
 import { T as SHADING_T } from './shading/text';
 import { guideMeasure, type GuideState } from './shading/guidePanel';
 import { GUIDE_STEPS, type GuideStep } from './shading/guide';
+import { liveTrigger } from './shading/live';
 import { installFeedbackLog } from './feedback/log';
 import { checkGpu, openFeedback } from './feedback/dialog';
 import { hasHelp, helpCard, helpOn, setHelpOn } from './help/scopeHelp';
@@ -1752,17 +1753,26 @@ function panelSettings(p: PanelState): Node[] {
     rows.push(hint(t('wshading.hint')));
   }
   if (p.scope === 'shguide') {
-    const g = p.shguide ?? {}, step = g.step ?? 'black', done = g.done ?? [];
+    const g = p.shguide ?? {}, step = g.step ?? GUIDE_STEPS[0], done = g.done ?? [];
     const setG = (patch: Partial<GuideState>) => { p.shguide = { ...p.shguide, ...patch }; save(); refreshPanelSettings(p); };
     const idx = GUIDE_STEPS.indexOf(step);
     row(t('shguide.stepLabel'), select(step, GUIDE_STEPS.map((s, i) => [s, `${i + 1} ${t(`shguide.step.${s}` as Key)}`] as [string, string]), (v) => setG({ step: v as GuideStep })));
     row('', button(t('shguide.back'), () => setG({ step: GUIDE_STEPS[Math.max(0, idx - 1)] }), { small: true, disabled: idx === 0 }),
       button(t('shguide.next'), () => setG({ done: [...new Set([...done, step])], step: GUIDE_STEPS[Math.min(GUIDE_STEPS.length - 1, idx + 1)] }), { attrs: { 'data-shguide-next': '' } }));
+    // auto setup at the CCU (#211): ABB / AWB at the Touch Shading target, the next steps check it
+    if (step === 'autoSetup') {
+      const fire = (cmd: 'autoBlackBalance' | 'autoWhiteBalance', key: 'abb' | 'awb') => {
+        const ok = liveTrigger(cmd);
+        setG({ auto: { ...g.auto, ...(ok ? { [key]: Date.now(), failed: false } : { failed: true }) } });
+      };
+      row(t('shguide.autoLabel'), button(t('shguide.autoBlack'), () => fire('autoBlackBalance', 'abb'), { small: true, title: t('shguide.autoBlackTitle'), attrs: { 'data-shguide-abb': '' } }),
+        button(t('shguide.autoWhite'), () => fire('autoWhiteBalance', 'awb'), { small: true, title: t('shguide.autoWhiteTitle'), attrs: { 'data-shguide-awb': '' } }));
+    }
     if (step === 'black' || step === 'blackBal' || step === 'flare') row(t('shguide.closedLabel'), button(t('shguide.remember'), () => {
       const s = panelSource(p), m = s ? guideMeasure(s) : null;
       if (m?.area) setG({ closed: { r: m.area.r, g: m.area.g, b: m.area.b, y: m.area.y } });
     }, { small: true, title: t('shguide.rememberTitle') }), h('span', { class: 'hint' }, g.closed ? t('shguide.closedSet', { y: (g.closed.y * 100).toFixed(1) }) : t('shguide.closedNone')));
-    row('', button(t('shguide.restart'), () => setG({ step: 'black', done: [], closed: undefined }), { small: true }));
+    row('', button(t('shguide.restart'), () => setG({ step: GUIDE_STEPS[0], done: [], closed: undefined, auto: undefined }), { small: true }));
     rows.push(hint(t('shguide.hint')));
   }
   if (p.scope === 'noise') {

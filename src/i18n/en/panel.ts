@@ -5,6 +5,8 @@ export default {
   'panel.sourceTitle': 'Source of this panel (below: switch all panels)',
   'panel.pinned': 'Pinned: keeps its source',
   'panel.pin': 'Pin: the panel keeps its source on “All panels” and new devices',
+  'panel.group': 'Source group: bind this panel to the panels of a group (A–D) – they share one source',
+  'panel.groupOf': 'Group {group}: shares its source with the other panels of group {group} (click: next group)',
   'panel.solo': 'Maximise / restore (double-click on the head, Esc)',
   'panel.tabDrag': 'Drag to move, split or stack the panel',
   'panel.stageChipTitle': 'Measuring point in the CST/LUT chain (⚙ → Measuring point, key C)',

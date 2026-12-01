@@ -6,6 +6,8 @@ export default {
   'panel.sourceTitle': 'Quelle dieses Panels (unten: alle Panels umschalten)',
   'panel.pinned': 'Angeheftet: behält seine Quelle',
   'panel.pin': 'Anheften: Panel behält seine Quelle bei „Alle Panels“ und neuen Geräten',
+  'panel.group': 'Quellengruppe: dieses Panel mit den Panels einer Gruppe (A–D) fest an eine Quelle binden – sie teilen sich eine Quelle',
+  'panel.groupOf': 'Gruppe {group}: teilt die Quelle mit den anderen Panels der Gruppe {group} (Klick: nächste Gruppe)',
   'panel.solo': 'Groß / zurück (Doppelklick auf den Kopf, Esc)',
   'panel.tabDrag': 'Ziehen: Panel verschieben, teilen oder stapeln',
   'panel.stageChipTitle': 'Messpunkt in der CST/LUT-Kette (⚙ → Messpunkt, Taste C)',

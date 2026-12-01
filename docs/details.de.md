@@ -297,6 +297,10 @@ src.connectFrames('ws://bridge/scope/1');  // Frame-Protokoll: docs/frame-protoc
 view.setSource(src);
 ```
 
+Ohne Code als Seite (#238, `src/widget.ts`): `?widget=<Scopes>&src=<Eingang>`, z. B. `/?widget=wf-luma,vector&src=decklink:0` oder `&src=pattern:smpte75-lz` – bis zu vier Scopes, auch die Ton- und Licht-Blöcke (`WIDGET_SCOPES` in `src/workspace.ts`; Ton-Blöcke messen den Ton der Quelle, Licht-Blöcke zeigen die Messwerte des App-Fensters im selben Browser). Passt in ein `<iframe>`; Panel ⚙ → *Einbetten* baut Link und iframe-Code.
+
+Arbeitsplätze (#238): gespeicherte Layouts als Reiter über dem Dock. 🔗 baut einen Link `#ws=<Name>~<Nutzdaten>` im Fragment, der den Arbeitsplatz in einem anderen Browser als Reiter öffnet. Quellen reisen **nur mit Namen**: Netzeingänge (`st2110:net1`), DeckLink-/AJA-/NDI-Namen, freigegebene Dateien und Watch-Ordner, Testbilder – die empfangende App fragt ihre eigene Bridge (`/api/known-sources`) und nimmt, was sie hat; Stream-Adressen (`rtsp://user:pw@…`, `srt://…`) gehören nie in einen Link. Mehrere Fenster an einer Bridge: App mit `?window=<Name>` öffnen, ein Steuerbefehl mit `window` geht dorthin (docs/control-api.de.md). Panels lassen sich als Gruppe (A–D, Knopf im Panel-Kopf, `panel.group`) gemeinsam an eine Quelle binden. Overlay-Szenen: jeder Scope hat seine eigene Rasterdichte (aus, Hauptlinien, normal, dicht). Ereignisprotokoll: SNMP-Traps, dauerhafte PTP-/RTP-Beobachtung und automatisches pcap-Sichern bei einem Ereignis stellt man im Einstellungsblock des Protokolls ein (docs/control-api.de.md).
+
 ## Integration
 
 - **lz-camera-bridge** (Nachfolger von av-control-center): Scopes an den RTSP-Kacheln der Ansicht *Video*, Bridge-Endpunkt `/scope/<n>`

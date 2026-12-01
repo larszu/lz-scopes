@@ -7,11 +7,15 @@ The bridge (`server/index.mjs`, built into the desktop app) accepts commands and
 | Path | Address |
 |---|---|
 | HTTP | `POST /api/control` with `Content-Type: application/json`, one command per request |
-| State | `GET /api/control` → `{ ok, connected, state }` |
+| State | `GET /api/control` → `{ ok, connected, state, windows }`, `?window=<name>` for another window |
 | Command list | `GET /api/control/commands` |
 | WebSocket | `ws://host:port/control` – send commands, receive answers and state |
 
 **Port:** the desktop app takes 4192 if it is free, otherwise a free port (shown in the log: `bridge http://127.0.0.1:<port>`). `npm start` and the bridge of `npm run dev` also listen on 4192 (in development the UI on 4191 forwards `/control`). 4190 is deliberately not used: it is on the “bad ports” list of the Fetch standard, and Chrome refuses it.
+
+## Several windows (browsers, screens)
+
+Besides the main window, more windows of the app can be connected to one bridge – a second browser, a tablet, another screen. Open the app with a name in the address (`http://host:4192/?window=studio2`): that window reports as `studio2`. Every command takes an optional `window` (letters, digits, `_`, `-`); without it the command goes to the **main window** (the one without a name), as before. `GET /api/control?window=studio2` returns the state of that window, `windows` in `GET /api/control` lists the named ones. Companion and other clients keep seeing the main window's state only. A window that is not connected answers `404`; no main window still `503`.
 
 ## Access
 
@@ -29,6 +33,7 @@ Every command is a JSON object with `cmd`. Panels, sources, presets and scenes c
 | `source.select` | `source`; `panel` optional (without = all panels) |
 | `source.split` | `source`, `layout` (`2x2`, `3x3`, `4x4`, `2+8`, `1+5`; `none` removes its tile cameras), `inset` optional (border per side as share of the tile height, 0 … 0.25, default 0.1). Makes one camera per multiviewer tile (#217); answer lists the cameras |
 | `panel.split` | `panel` (picture panel), `mode` `toggle`/`on`/`off`, `source` optional (B), `spread` optional (`true` = the other unpinned panels follow). The split is then the source `Split panel N` (#177) |
+| `panel.group` | `panel`, `group` (`A`, `B`, `C`, `D` or `none`): source group (#238). Panels of a group are bound to one source together – switching it in one switches all of them; “all panels” and new devices leave the group alone. `state.panels[].group` shows it |
 | `panel.follow` | `panel`, `follow` (picture panel whose source – and split – this panel shows; `0` = its own source again) |
 | `layout.preset` | `preset`: 1–6, id (`lc`) or label (`2x2`, `Colorist`) |
 | `layout.load` | `name` of a saved layout configuration |
@@ -125,7 +130,7 @@ In the browser, `output.open` opens a window only if pop-ups are allowed for the
 
 ## Event log and Prometheus
 
-The bridge keeps an **event log without thresholds** (`server/eventlog.mjs`, ring buffer of 2000 entries, until the bridge restarts): every change of a stream's flow (start, stop, end, error), its picture format, its sound channels, the PTP state, domain, grandmaster, clock class and UTC offset, the lock state of the grandmaster (ST 2059-2 SM TLV) and of the ST 2110 RTP stream watched in the clock panel. PTP and RTP are only followed while the clock panel keeps their monitors running. In the app: Sources → Event log …
+The bridge keeps an **event log without thresholds** (`server/eventlog.mjs`, ring buffer of 2000 entries, until the bridge restarts): every change of a stream's flow (start, stop, end, error), its picture format, its sound channels, the PTP state, domain, grandmaster, clock class and UTC offset, the lock state of the grandmaster (ST 2059-2 SM TLV), the time lock of this computer to the grandmaster (locked / drifting / lost, at an offset of 1 ms; software time stamps), a grandmaster that goes away, and the ST 2110 RTP stream that is being watched. PTP is followed permanently by default (also with the clock panel closed); `--no-ptp-monitor` or `LZS_PTP_MONITOR=0` switches that off, as does the setting below. A fixed RTP stream: `--rtp-watch 239.0.0.1:5004[@25/1]` or `LZS_RTP_WATCH`. In the app: Sources → Event log …
 
 | Path | Answer |
 |---|---|
@@ -134,7 +139,26 @@ The bridge keeps an **event log without thresholds** (`server/eventlog.mjs`, rin
 | `DELETE /api/events` | clears the log |
 | `GET /metrics` | Prometheus text format 0.0.4: streams (frames, dropped, bytes, size, fps), PTP (state, offset, jitter, path delay, clock class, locking status), RTP (packets, lag, grid), event count |
 
-Access: from this computer always, from others only with the control token (`Authorization: Bearer <token>`); web pages of a foreign origin never. Sources appear without user name, password and query. Scrape example:
+Access: from this computer always, from others only with the control token (`Authorization: Bearer <token>`); web pages of a foreign origin never. Sources appear without user name, password and query.
+
+### Settings: monitor, SNMP traps, automatic capture
+
+| Path | |
+|---|---|
+| `GET /api/events/settings` | `{ settings, status }` |
+| `PUT /api/events/settings` | JSON, only the fields to change (`Content-Type: application/json`); refused values are named in `error`, the rest is kept |
+
+```json
+{ "ptpMonitor": true, "rtpWatch": "239.0.0.1:5004@25/1",
+  "snmp": { "enabled": false, "target": "192.0.2.10:162", "community": "public", "oid": "1.3.6.1.3.5355", "kinds": [] },
+  "autoCapture": { "enabled": false, "triggers": ["loss", "gm", "lock", "flow"], "preS": 10, "postS": 5, "minGapS": 30 } }
+```
+
+The settings are kept in `events.json` in the bridge's config folder. **SNMP traps** (`server/snmp.mjs`, own small BER encoder, no library): SNMPv2c, one trap per event (empty `kinds` = all kinds), over UDP without acknowledgement, off by default. Varbinds: `sysUpTime.0`, `snmpTrapOID.0` (= `<oid>.1`), then `<oid>.2.1` id, `.2.2` kind, `.2.3` source, `.2.4` item, `.2.5` value (`from -> to`). There is no private enterprise number for this program; the default branch `1.3.6.1.3.5355` is in the experimental arc – enter your own OID branch. The community string travels in plain text: use it in a trusted network only.
+
+**Automatic capture**: when an event of a chosen type happens, the rolling capture (switched on at the ST 2110 source, below) is saved with `preS` seconds before and `postS` after it, one file per ring that holds packets, and the log gets an entry of kind `capture` with the file name (download as for a manual save). Types: `loss` (RTP stream gone, PTP stream broken off, time lock lost), `gm` (grandmaster changed or gone), `lock` (a lock is no longer “locked”), `flow` (stream stopped, ended, failed), `format` (picture format or sound channels changed). Events in the post-roll belong to the same save; `minGapS` is the pause before the next one.
+
+Scrape example:
 
 ```yaml
 scrape_configs:
@@ -155,7 +179,7 @@ For `st2110:` sources (docs/research/st2110-empfang.md) the bridge records the r
 | `POST /api/st2110/ring/save` `{id}` | → `{ ok, file, bytes, url }` |
 | `GET /api/st2110/file?name=` | a saved capture |
 
-`id` may be left out when only one service runs. The state of the active source (`state.st2110`) carries the flow counters and the ST 2022-7 evaluation. IP/UDP headers in the file are rebuilt, time stamps are software receive times (no hardware time stamps).
+`id` may be left out when only one service runs. **Network video inputs** (`st2110:net1` …, ST 2110-20 / 2022-6, see below): `id` is the input (`net1`); the rolling capture is kept by the receiving helper of the input, so it fills while a source of that input is open (the packets of both ST 2022-7 legs, UDP payload with rebuilt headers). After the source has been closed, the last seconds stay readable (saving, automatic capture) until the ring is switched off. A snapshot call (`/api/st2110/pcap`) exists for audio/ANC services only. The state of the active source (`state.st2110`) carries the flow counters and the ST 2022-7 evaluation. IP/UDP headers in the file are rebuilt, time stamps are software receive times (no hardware time stamps).
 ## ST 2110 network inputs and test signals (bridge)
 
 These calls go to the bridge itself, not to the main window. Reading is open; changes follow the access rule above. Background: [docs/research/st2110-netz.md](research/st2110-netz.md).

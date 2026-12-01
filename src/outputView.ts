@@ -20,14 +20,14 @@ import { SCOPE_LABELS, isWaveform, plotRect, type ScopeType } from './graticule'
 import { defaultPanel, drawPanel, panelSignature, type DrawOptions, type PanelState } from './panel';
 import { Renderer, type Rect } from './renderer';
 import type { Source } from './sources';
-import { drawHlsGraticule, drawVectorGraticule, drawWaveGraticule, drawCieGraticule, drawSkinRange, drawHistogram } from './graticule';
+import { drawHlsGraticule, drawVectorGraticule, drawWaveGraticule, drawCieGraticule, drawSkinRange, drawHistogram, GRID_DENSITIES, type GridDensity } from './graticule';
 import { LUMA } from './color';
 import { displayParams, vectorTargets } from './panel';
 import { CURSORS, MAX_ELEMENTS, dragElement, hitTest, newElement, type Handle, type OverlayElement, type OverlayScene } from './scene';
 import { OVERLAY_SCOPES } from '../server/control.mjs';
 import { HUD_STYLE, onThemeChange, storedTheme } from './theme';
 import { deepContext, isCodec10, pipelineText, pixelsToFrame10, readPixels, startStream10, type Codec10 } from './deep';
-import { t } from './i18n';
+import { t, type Key } from './i18n';
 import { bridgeMessage } from './i18n/bridgeMessage';
 // DOM helper only: output windows keep their own HUD look and never load the app styles (src/ui/*.css)
 import { h } from './ui/dom';
@@ -240,10 +240,11 @@ function drawOverlay(renderer: Renderer, ctx: CanvasRenderingContext2D, src: Sou
         tint: [0.55, 1, 0.62], maxSamples: o.maxSamples, roi: s.activeRois(), skin: o.skin,
       }, true, el.opacity);
     }
-    if (isWaveform(el.scope)) { drawWaveGraticule(ctx, el.scope, r, o.unit, s.transfer, { lw: s.hlgLw }); if (el.scope === 'wf-skin') drawSkinRange(ctx, r, o.skin); }
-    else if (el.scope === 'vector') drawVectorGraticule(ctx, r, s.colorspace, 1, 0, vectorTargets(s));
-    else if (el.scope === 'hls') drawHlsGraticule(ctx, r, s.colorspace, 1);
-    else if (el.scope === 'cie') drawCieGraticule(ctx, r, s.colorspace, { gamut: s.gamut });
+    const grid = el.grid ?? 'normal';
+    if (isWaveform(el.scope)) { drawWaveGraticule(ctx, el.scope, r, o.unit, s.transfer, { lw: s.hlgLw, density: grid }); if (el.scope === 'wf-skin') drawSkinRange(ctx, r, o.skin); }
+    else if (el.scope === 'vector') { if (grid !== 'off') drawVectorGraticule(ctx, r, s.colorspace, 1, 0, vectorTargets(s), undefined, true, grid); }
+    else if (el.scope === 'hls') { if (grid !== 'off') drawHlsGraticule(ctx, r, s.colorspace, 1); }
+    else if (el.scope === 'cie') { if (grid !== 'off') drawCieGraticule(ctx, r, s.colorspace, { gamut: s.gamut }); }
     else if (el.scope === 'hist') drawHistogram(ctx, r, s, 'rgb', false);
     ctx.restore();
   }
@@ -326,6 +327,7 @@ function createEditor(host: OutputHost, root: HTMLElement, scene: () => OverlayS
         selectEl(cur.src, sources, (v) => { cur.src = v; changed(); }, t('output.scopeSource')),
         slider(t('output.opacity'), cur.opacity, (v) => { cur.opacity = v; }),
         slider(t('output.dim'), cur.dim, (v) => { cur.dim = v; }),
+        selectEl(cur.grid ?? 'normal', GRID_DENSITIES.map((g): [string, string] => [g, t(`output.grid.${g}` as Key)]), (v) => { cur.grid = v as GridDensity; changed(); }, t('output.gridTitle')),
         button('✕', t('output.removeScope'), () => remove()),
       );
     }

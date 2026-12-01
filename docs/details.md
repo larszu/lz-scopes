@@ -216,13 +216,20 @@ view.setSource(src);
 
 Without code, as a page (#238, `src/widget.ts`): the bridge serves `?widget=<scopes>&src=<input>`, e.g.
 `/?widget=wf-luma,vector&src=decklink:0` or `&src=pattern:smpte75-lz` – up to four of the single-source
-scopes (`WIDGET_SCOPES` in `src/workspace.ts`), optional `&frames=ws://…/scope/3`, `&bridge=ws://…`,
+scopes and the sound and light blocks (`WIDGET_SCOPES` in `src/workspace.ts`; sound blocks measure the sound of the source, light blocks show the readings of the app window of the same browser), optional `&frames=ws://…/scope/3`, `&bridge=ws://…`,
 `&unit=`, `&lang=de|en`, `&selectors=1`. Fits an `<iframe>` (Companion, camera bridge, own pages); every
 widget reads the stream on its own. Panel ⚙ → *Embed* builds the link and the iframe code.
 
 Workspaces (#238): saved layouts appear as tabs above the dock; switching keeps the changes of the tab
 left behind. 🔗 builds a link `#ws=<name>~<payload>` (layout configuration, deflate + base64url, in the
-fragment, without source addresses) that opens the workspace as a tab in another browser.
+fragment) that opens the workspace as a tab in another browser. Sources travel **by name only**: network inputs
+(`st2110:net1`), DeckLink/AJA/NDI names, released files and watched folders, test patterns – the receiving app asks
+its own bridge (`/api/known-sources`) and takes those it has; stream addresses (`rtsp://user:pw@…`, `srt://…`) never
+go into a link. Several windows on one bridge: open the app with `?window=<name>`, and a control command with
+`window` goes there (docs/control-api.md). Panels can be bound to one source as a group (A–D, button in the panel head,
+`panel.group`). Overlay scenes: every scope has its own graticule density (off, main lines, normal, dense).
+Event log: SNMP traps, permanent PTP/RTP monitor and automatic pcap save on an event are set in the log's
+settings block (docs/control-api.md).
 
 ## Limits
 

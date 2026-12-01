@@ -82,6 +82,8 @@ export interface PanelState {
   alarm?: AlarmSettings;
   /** Pinned panels keep their source when another panel switches. */
   pin?: boolean;
+  /** Source group (#238): panels of one group are bound to one source together – switching it in one switches all of them, and "all panels" and new devices leave the group alone */
+  group?: string;
   /** 0-based index of a picture panel whose source this panel follows, its A/B split included (#177) */
   follow?: number;
   /** waveforms: EBU R 103 −5/105 % lines (off by default) and reference marks (BT.2408 / 18 % grey, on by default) */

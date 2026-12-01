@@ -298,6 +298,8 @@ export default {
   'main.ws.copy': 'Kopieren',
   'main.ws.copied': 'Kopiert',
   'main.ws.linkHint': 'Öffnet dieselbe Anordnung und dieselben Einstellungen auf einem anderen Gerät als eigenen Reiter. Quellen und ihre Adressen gehören nicht zum Link; das andere Gerät nutzt seine eigenen. Jedes Gerät hat seine eigenen Arbeitsplätze, niemand stellt dem anderen die Ansicht um.',
+  'main.ws.linkHintNames': 'Öffnet dieselbe Anordnung und dieselben Einstellungen auf einem anderen Gerät als eigenen Reiter. Der Link nennt {n} Quelle(n), die die Bridge unter einem Namen kennt (Netzwerkeingänge, DeckLink, NDI, Dateien); das andere Gerät nimmt die, die seine eigene Bridge hat. Stream-Adressen und Passwörter gehören nie zu einem Link. Jedes Gerät hat seine eigenen Arbeitsplätze, niemand stellt dem anderen die Ansicht um.',
+  'main.ws.openedMissing': 'Arbeitsplatz „{name}“ aus einem Link geöffnet; {n} genannte Quelle(n) kennt diese Bridge nicht',
   'main.ws.opened': 'Arbeitsplatz „{name}“ aus einem Link geöffnet',
   'main.ws.badLink': 'Der Link auf den Arbeitsplatz ist beschädigt oder unvollständig.',
   'main.wg.row': 'Einbetten',

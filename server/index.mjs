@@ -96,6 +96,22 @@ const TEST_PATTERNS = {
 /** Test tone for the lavfi patterns: 1 kHz stereo; lavfi's default amplitude 1/8 = −18.06 dBFS (EBU R 68). */
 const TEST_TONE = 'sine=frequency=1000:sample_rate=48000,pan=stereo|c0=c0|c1=c0';
 
+/**
+ * Does this bridge know the input by that name? Share links name sources (#238); the receiving
+ * app asks before it adds one. Network inputs, watched folders and released files are looked up;
+ * DeckLink, AJA and NDI names only have to be well-formed (whether the device is there shows when
+ * the app connects); `pattern:` belongs to the app itself.
+ */
+export function knownSource(url) {
+  if (typeof url !== 'string' || url.length > 300) return false;
+  if (/^pattern:[\w-]{1,40}$/.test(url)) return true;
+  if (/^st2110:[a-z0-9][a-z0-9-]{0,31}$/.test(url)) return !!st2110().inputs.get(url.slice('st2110:'.length));
+  if (/^folder:[\w .-]{1,80}$/.test(url)) return WATCH_ROOTS.some((r) => `folder:${r.name}` === url);
+  if (MEDIA_URL.test(url)) return !!mediaFile(url);
+  if (/^(decklink|aja|ndi):/.test(url)) return validateInput(url) === null;
+  return false;
+}
+
 export function validateInput(url) {
   if (typeof url !== 'string' || url.length === 0 || url.length > 2048) return bmsg('input.missing', 'No source given');
   if (url in TEST_PATTERNS || url === 'resolve:') return null;
@@ -1406,6 +1422,12 @@ const server = createServer((req, res) => {
     const helper = fileURLToPath(new URL('./resolve_helper.py', import.meta.url)).replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
     resolveStatus({ helper, python: pythonCandidates() }).then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });
     return;
+  }
+  if (path === '/api/known-sources') {
+    // ?url=…&url=… (at most 32): which of the named inputs this bridge has – names only, never an address
+    const urls = new URL(req.url ?? '/', 'http://x').searchParams.getAll('url').slice(0, 32);
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(JSON.stringify({ known: Object.fromEntries(urls.map((u) => [u, knownSource(u)])) }));
   }
   if (path === '/api/folders') {
     // names only – the paths stay on the bridge machine

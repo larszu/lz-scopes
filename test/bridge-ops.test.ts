@@ -77,6 +77,14 @@ describe('control API: target window (#238)', () => {
   });
 });
 
+describe('share links name sources (#238)', () => {
+  it('knows network inputs, folders and patterns by name, and nothing else', async () => {
+    const urls = ['pattern:smpte75-lz', 'st2110:net1', 'st2110:net9', 'rtsp://u:p@192.0.2.1/x', 'folder:Nowhere', 'file:none.mov', 'decklink:0'];
+    const r = await (await fetch(`${base}/api/known-sources?${urls.map((u) => `url=${encodeURIComponent(u)}`).join('&')}`)).json();
+    expect(r.known).toEqual({ 'pattern:smpte75-lz': true, 'st2110:net1': true, 'st2110:net9': false, 'rtsp://u:p@192.0.2.1/x': false, 'folder:Nowhere': false, 'file:none.mov': false, 'decklink:0': true });
+  });
+});
+
 describe('settings, SNMP traps and the permanent monitor (#239)', () => {
   it('GET shows the defaults; a bad value is refused by name and changes nothing else', async () => {
     const g = await (await fetch(`${base}/api/events/settings`)).json();

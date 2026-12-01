@@ -44,7 +44,7 @@ import { openAvClip } from './avClip';
 import { openTestImages, openTestVideos, type TestMediaHost } from './testMedia';
 import { PRESETS, createDock, panelId, panelIdx, presetIcon } from './dock';
 import { attachLongPress } from './longPress';
-import { WIDGET_SCOPES, decodeWorkspace, encodeWorkspace, freeName, iframeSnippet, nextName, shareFromHash, shareUrl, widgetUrl } from './workspace';
+import { WIDGET_SCOPES, decodeWorkspace, encodeWorkspace, freeName, iframeSnippet, linkSources, nextName, readLinkSources, shareFromHash, shareUrl, widgetUrl, type LinkSources } from './workspace';
 import { applySysProfile, sysProfileAvailable, sysProfileSection } from './sysprofile';
 import { openPerfTest } from './perfTest';
 import { openEventLog, openValueCards } from './opsUi';
@@ -569,7 +569,7 @@ function deviceLive(s: Source) {
   // a panel that already measures another camera stays on it (#252)
   for (const q of state.panels) {
     const cur = sources.find((x) => x.id === q.sourceId);
-    if (!q.pin && (!cur || cur.kind === 'pattern' || cur === s)) q.sourceId = s.id;
+    if (!q.pin && !inGroup(q) && (!cur || cur.kind === 'pattern' || cur === s)) q.sourceId = s.id;
   }
   if (!liveOutputs().size) for (const p of sources.filter((x) => x.kind === 'pattern')) removeSource(p);
   save(); renderPanels();
@@ -1378,6 +1378,11 @@ function fillHead(v: PanelView) {
     p.scope === 'picture' && iconButton('◧', splitOn(p) ? t('panel.splitOff') : t('panel.splitOn'), () => setSplit(idx, !splitOn(p)), { pressed: splitOn(p), attrs: { class: `icon splitbtn${splitOn(p) ? ' on' : ''}` } }),
     stageChip(p),
     multi && iconButton('📌', p.pin ? t('panel.pinned') : t('panel.pin'), () => { p.pin = !p.pin; save(); fillHead(v); }, { pressed: !!p.pin, attrs: { class: `icon pin${p.pin ? ' on' : ''}` } }),
+    // source group (#238): one click goes A → B → C → D → none; the members of a group share their source
+    multi && iconButton(inGroup(p) ? p.group! : '◫', inGroup(p) ? t('panel.groupOf', { group: p.group! }) : t('panel.group'), () => {
+      const next = inGroup(p) ? PANEL_GROUPS[PANEL_GROUPS.indexOf(p.group as typeof PANEL_GROUPS[number]) + 1] ?? '' : PANEL_GROUPS[0];
+      setGroup(p, next);
+    }, { pressed: inGroup(p), attrs: { class: `icon srcgroup${inGroup(p) ? ' on' : ''}`, 'data-group': p.group ?? '' } }),
   ].filter((x): x is HTMLElement => !!x));
   (opts.firstChild as HTMLElement).replaceChildren(...[latencyChip(p), cameraChip(p), roiChip(p)].filter((x): x is HTMLElement => !!x));
   if (!v.pop || v.popScope !== p.scope) {
@@ -1878,15 +1883,29 @@ function toggleSolo(idx: number) {
   dock.toggleMaximize(idx);
 }
 
-/** Switching the source in one panel switches every panel that is not pinned. */
+/** Source groups of panels (#238): letters A to D. */
+const PANEL_GROUPS = ['A', 'B', 'C', 'D'] as const;
+const inGroup = (p: PanelState) => !!p.group && (PANEL_GROUPS as readonly string[]).includes(p.group);
+/** Switching the source in one panel changes only this panel – and the panels of its group, which are bound together. */
 function switchSource(from: PanelState, id: string) {
   // only this panel (#252): several signals side by side are the point of a multi-panel layout
   from.sourceId = id; delete from.follow;
+  if (inGroup(from)) for (const q of state.panels) if (q.group === from.group) { q.sourceId = id; delete q.follow; }
   save(); renderPanels();
 }
-/** Every panel that is not pinned shows this source (the old behaviour, now an explicit command). */
+/** Put a panel into a group (or out of it with ''); it takes the source its group already shows. */
+function setGroup(p: PanelState, group: string) {
+  if (!group || !(PANEL_GROUPS as readonly string[]).includes(group)) delete p.group;
+  else {
+    p.group = group;
+    const mate = state.panels.find((q) => q !== p && q.group === group && q.sourceId);
+    if (mate) { p.sourceId = mate.sourceId; delete p.follow; }
+  }
+  save(); renderPanels();
+}
+/** Every panel that is not pinned (and not bound in a group) shows this source (the old behaviour, now an explicit command). */
 function switchAll(id: string) {
-  for (const q of state.panels) if (!q.pin) { q.sourceId = id; delete q.follow; }
+  for (const q of state.panels) if (!q.pin && !inGroup(q)) { q.sourceId = id; delete q.follow; }
   save(); renderPanels();
 }
 
@@ -2440,6 +2459,8 @@ interface LayoutConfig {
   settings: Pick<Persisted, 'unit' | 'tint' | 'skin' | 'green' | 'falsePreset' | 'zebra' | 'zebraLow' | 'display' | 'hdrPreview' | 'maxSamples' | 'targets' | 'stage'> & { theme?: UiTheme };
   /** CST/LUT chain per source, by source name (LUT files themselves stay in the browser's LUT store) */
   chains?: Record<string, ChainSettings>;
+  /** only in a share link (#238): the names of the sources the panels show, never their addresses */
+  link?: LinkSources;
   saved: string;
 }
 function loadLayouts(): Record<string, LayoutConfig> {
@@ -2574,9 +2595,49 @@ function linkDialog(title: string, items: [label: string, text: string][], note:
   ] });
 }
 
+/**
+ * The configuration as it goes into a link: the panels without this computer's source ids, and the
+ * sources that the bridge names (network inputs, DeckLink, NDI, files …) by name (#238). A stream
+ * address (rtsp://user:pw@…) never goes along.
+ */
+function shareConfig(cfg: LayoutConfig): LayoutConfig {
+  const link = linkSources(cfg.panels.map((p) => {
+    const s = sources.find((x) => x.id === p.sourceId);
+    return s ? { name: s.name, url: s.kind === 'pattern' ? `pattern:${s.pattern.id}` : s.url } : null;
+  }));
+  return { ...cfg, panels: cfg.panels.map((p) => ({ ...p, sourceId: '' })), ...(link.sources.length ? { link } : {}) };
+}
+
 async function shareWorkspace(name: string, cfg: LayoutConfig) {
-  const url = shareUrl(appBase(), await encodeWorkspace(name, cfg));
-  linkDialog(t('main.ws.shareTitle', { name }), [[t('main.ws.link'), url]], t('main.ws.linkHint'));
+  const shared = shareConfig(cfg);
+  const url = shareUrl(appBase(), await encodeWorkspace(name, shared));
+  linkDialog(t('main.ws.shareTitle', { name }), [[t('main.ws.link'), url]], shared.link ? t('main.ws.linkHintNames', { n: shared.link.sources.length }) : t('main.ws.linkHint'));
+}
+
+/**
+ * Sources a link names: those this bridge knows are added (or reused) and given to the panels;
+ * the others stay empty. Returns how many names were not known here.
+ */
+async function bindLinkSources(link: LinkSources | null): Promise<number> {
+  if (!link?.sources.length) return 0;
+  let known: Record<string, boolean> = {};
+  try {
+    const q = link.sources.map((x) => `url=${encodeURIComponent(x.url)}`).join('&');
+    const r = await fetch(`${bridgeUrl().replace(/^ws/, 'http')}/api/known-sources?${q}`);
+    if (r.ok) known = ((await r.json()) as { known: Record<string, boolean> }).known;
+  } catch { /* no bridge: nothing to name */ }
+  const ids = link.sources.map((x) => {
+    if (!known[x.url]) return '';
+    const have = sources.find((s) => (s.kind === 'pattern' ? `pattern:${s.pattern.id}` : s.url) === x.url);
+    if (have) return have.id;
+    if (x.url.startsWith('pattern:')) { const s = addSource('pattern', x.name); s.pattern.id = x.url.slice(8); void startLocal(s); return s.id; }
+    const s = addSource('stream', x.name, x.url);
+    s.connectStream(x.url, bridgeUrl());
+    return s.id;
+  });
+  link.panels.forEach((k, i) => { if (k >= 0 && ids[k] && state.panels[i]) { state.panels[i].sourceId = ids[k]; delete state.panels[i].follow; } });
+  save(); renderPanels();
+  return ids.filter((x) => !x).length;
 }
 
 /** Same arrangement and scopes (the save date does not count). */
@@ -2591,12 +2652,16 @@ async function openSharedWorkspace() {
   if (!got) { alertHud(t('main.ws.badLink')); return; }
   const cfg = got.config as unknown as LayoutConfig;
   cfg.saved ||= new Date().toISOString();
+  // names of sources (not addresses) – read defensively, kept out of the stored workspace
+  const link = readLinkSources(cfg.link);
+  delete cfg.link;
   const all = loadLayouts();
   keepActiveWorkspace(all);
   const n = all[got.name] && sameLayout(all[got.name], cfg) ? got.name : freeName(got.name, Object.keys(all));
   all[n] = cfg; storeLayouts(all);
   applyLayout(cfg); state.layoutName = n; save(); renderHeader();
-  alertHud(t('main.ws.opened', { name: n }));
+  const missing = await bindLinkSources(link);
+  alertHud(missing ? t('main.ws.openedMissing', { name: n, n: missing }) : t('main.ws.opened', { name: n }));
 }
 
 /** Link and iframe code that shows this panel's scope alone (src/widget.ts). */
@@ -2763,7 +2828,7 @@ function execute(c: Command): unknown {
     case 'state': return controlState();
     case 'source.select': {
       const s = need(findSource(c.source), `Source ${c.source} not found`);
-      if (c.panel !== undefined) { const q = state.panels[panelIndex(c.panel)]; q.sourceId = s.id; delete q.follow; }
+      if (c.panel !== undefined) { const q = state.panels[panelIndex(c.panel)]; q.sourceId = s.id; delete q.follow; if (inGroup(q)) for (const m of state.panels) if (m.group === q.group) { m.sourceId = s.id; delete m.follow; } }
       else state.panels.forEach((p) => { p.sourceId = s.id; delete p.follow; });
       save(); renderPanels();
       return { source: s.name };
@@ -2791,6 +2856,11 @@ function execute(c: Command): unknown {
       if (state.panels[j].scope !== 'picture') throw new Error(`Panel ${j + 1} is not a picture panel`);
       followPanel(state.panels[i], j);
       return { panel: i + 1, follow: j + 1 };
+    }
+    case 'panel.group': {
+      const i = panelIndex(c.panel);
+      setGroup(state.panels[i], c.group === 'none' ? '' : String(c.group));
+      return { panel: i + 1, group: state.panels[i].group ?? null };
     }
     case 'layout.preset': {
       const keys = Object.keys(PRESETS), r = c.preset;
@@ -3028,7 +3098,7 @@ function controlState() {
     preset: state.layout,
     layouts: Object.keys(loadLayouts()).sort((a, b) => a.localeCompare(b)),
     presets: Object.entries(PRESETS).map(([key, l], i) => ({ index: i + 1, key, label: l.label })),
-    panels: dock.openIdx().map((i) => ({ panel: i + 1, scope: state.panels[i].scope, source: panelSource(state.panels[i])?.name ?? '' })),
+    panels: dock.openIdx().map((i) => ({ panel: i + 1, scope: state.panels[i].scope, source: panelSource(state.panels[i])?.name ?? '', ...(inGroup(state.panels[i]) ? { group: state.panels[i].group } : {}) })),
     maximized: maximizedPanel(),
     scene: sc ? { id: sc.id, name: sc.name } : null,
     scenes: state.scenes.map((s) => ({ id: s.id, name: s.name, elements: s.elements.length })),

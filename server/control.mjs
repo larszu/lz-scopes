@@ -33,6 +33,7 @@ export const COMMANDS = {
   'source.split': 'Split a source into cameras, one per multiviewer tile (#217): source, layout (2x2, 3x3, 4x4, 2+8, 1+5; none = remove its tile cameras), inset (border per side as share of the tile height, 0 … 0.25, optional)',
   'panel.split': 'A/B split of a picture panel (#177): panel, mode toggle|on|off, source (B, optional), spread (true = the other unpinned panels follow, optional)',
   'panel.follow': 'A panel follows a picture panel, its A/B split included (#177): panel, follow (picture panel; 0 = its own source again)',
+  'panel.group': 'Source group of a panel (#238): panel, group (A, B, C, D or none). Panels of a group are bound to one source together: switching it in one switches all, "all panels" and new devices leave the group alone',
   'layout.preset': 'Layout preset: preset (1–6, id such as lc or label such as 2×2)',
   'layout.load': 'Load a saved layout configuration: name',
   'panel.scope': 'Scope of a panel: panel, scope',
@@ -131,6 +132,10 @@ export function validateCommand(raw) {
     case 'panel.follow':
       check(reqRef('panel'));
       if (c.follow === 0 || c.follow === '0') out.follow = 0; else check(reqRef('follow'));
+      break;
+    case 'panel.group':
+      check(reqRef('panel'));
+      if (!['A', 'B', 'C', 'D', 'none'].includes(/** @type {string} */ (c.group))) errors.push('group: A, B, C, D or none'); else out.group = c.group;
       break;
     case 'layout.preset': check(reqRef('preset')); break;
     case 'layout.load': check(reqRef('name')); break;

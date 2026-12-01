@@ -7,11 +7,15 @@ Die Bridge (`server/index.mjs`, in der Desktop-App eingebaut) nimmt Befehle an u
 | Weg | Adresse |
 |---|---|
 | HTTP | `POST /api/control` mit `Content-Type: application/json`, ein Befehl pro Anfrage |
-| Zustand | `GET /api/control` → `{ ok, connected, state }` |
+| Zustand | `GET /api/control` → `{ ok, connected, state, windows }`, `?window=<name>` für ein anderes Fenster |
 | Befehlsliste | `GET /api/control/commands` |
 | WebSocket | `ws://host:port/control` – Befehle senden, Antworten und Zustand empfangen |
 
 **Port:** Die Desktop-App nimmt 4192, wenn er frei ist, sonst einen freien Port (steht im Log: `bridge http://127.0.0.1:<port>`). `npm start` und die Bridge von `npm run dev` lauschen ebenfalls auf 4192 (im Dev-Betrieb reicht die UI auf 4191 `/control` weiter). 4190 wird bewusst nicht benutzt: Er steht auf der „bad ports“-Liste des Fetch-Standards, Chrome verweigert ihn.
+
+## Mehrere Fenster (Browser, Bildschirme)
+
+Neben dem Hauptfenster können weitere Fenster der App an dieselbe Bridge angeschlossen sein – ein zweiter Browser, ein Tablet, ein anderer Bildschirm. Die App wird mit einem Namen in der Adresse geöffnet (`http://host:4192/?window=studio2`); dieses Fenster meldet sich als `studio2`. Jeder Befehl kennt ein optionales `window` (Buchstaben, Ziffern, `_`, `-`); ohne geht er wie bisher an das **Hauptfenster** (das ohne Namen). `GET /api/control?window=studio2` liefert den Zustand dieses Fensters, `windows` in `GET /api/control` die benannten. Companion und andere Clients sehen weiter nur den Zustand des Hauptfensters. Ein Fenster, das nicht verbunden ist, antwortet mit `404`; kein Hauptfenster weiter mit `503`.
 
 ## Zugriff
 
@@ -29,6 +33,7 @@ Jeder Befehl ist ein JSON-Objekt mit `cmd`. Panels, Quellen, Vorlagen und Szenen
 | `source.select` | `source`; `panel` optional (ohne = alle Panels) |
 | `source.split` | `source`, `layout` (`2x2`, `3x3`, `4x4`, `2+8`, `1+5`; `none` entfernt die Kachel-Kameras), `inset` optional (Rand je Seite als Anteil der Kachelhöhe, 0 … 0,25, Vorgabe 0,1). Legt je Multiviewer-Kachel eine Kamera an (#217), die Antwort nennt die Kameras |
 | `panel.split` | `panel` (Bild-Panel), `mode` `toggle`/`on`/`off`, `source` optional (B), `spread` optional (`true` = die anderen nicht angepinnten Panels folgen). Der Split ist dann die Quelle `Split Panel N` (#177) |
+| `panel.group` | `panel`, `group` (`A`, `B`, `C`, `D` oder `none`): Quellengruppe (#238). Die Panels einer Gruppe sind gemeinsam an eine Quelle gebunden – wechselt man sie in einem, wechseln alle; „Alle Panels“ und neue Geräte lassen die Gruppe in Ruhe. `state.panels[].group` zeigt sie |
 | `panel.follow` | `panel`, `follow` (Bild-Panel, dessen Quelle samt Split dieses Panel zeigt; `0` = wieder die eigene Quelle) |
 | `layout.preset` | `preset`: 1–6, Kennung (`lc`) oder Beschriftung (`2x2`, `Colorist`) |
 | `layout.load` | `name` einer gespeicherten Layout-Konfiguration |
@@ -125,7 +130,7 @@ Im Browser öffnet `output.open` ein Fenster nur, wenn Pop-ups für die Seite er
 
 ## Ereignisprotokoll und Prometheus
 
-Die Bridge führt ein **Ereignisprotokoll ohne Schwellwerte** (`server/eventlog.mjs`, Ringpuffer mit 2000 Einträgen, bis zum Neustart der Bridge): jede Änderung am Fluss eines Streams (Start, Stopp, Ende, Fehler), an seinem Bildformat und seinen Tonkanälen, am PTP-Zustand, an Domäne, Grandmaster, Taktklasse und UTC-Versatz, am Lock-Zustand des Grandmasters (ST 2059-2 SM-TLV) und am ST-2110-RTP-Strom, den das Uhr-Panel beobachtet. PTP und RTP werden nur verfolgt, solange das Uhr-Panel ihre Monitore laufen lässt. In der App: Quellen → Ereignisprotokoll …
+Die Bridge führt ein **Ereignisprotokoll ohne Schwellwerte** (`server/eventlog.mjs`, Ringpuffer mit 2000 Einträgen, bis zum Neustart der Bridge): jede Änderung am Fluss eines Streams (Start, Stopp, Ende, Fehler), an seinem Bildformat und seinen Tonkanälen, am PTP-Zustand, an Domäne, Grandmaster, Taktklasse und UTC-Versatz, am Lock-Zustand des Grandmasters (ST 2059-2 SM-TLV), am Zeit-Lock dieses Rechners auf den Grandmaster (gelockt / driftet / verloren, bei einem Versatz von 1 ms; Software-Zeitstempel), an einem Grandmaster, der verschwindet, und am beobachteten ST-2110-RTP-Strom. PTP wird standardmäßig dauerhaft verfolgt (auch bei geschlossenem Uhr-Panel); `--no-ptp-monitor` oder `LZS_PTP_MONITOR=0` schaltet das ab, ebenso die Einstellung unten. Ein fester RTP-Strom: `--rtp-watch 239.0.0.1:5004[@25/1]` oder `LZS_RTP_WATCH`. In der App: Quellen → Ereignisprotokoll …
 
 | Pfad | Antwort |
 |---|---|
@@ -134,7 +139,26 @@ Die Bridge führt ein **Ereignisprotokoll ohne Schwellwerte** (`server/eventlog.
 | `DELETE /api/events` | leert das Protokoll |
 | `GET /metrics` | Prometheus-Textformat 0.0.4: Streams (Bilder, verworfen, Bytes, Größe, fps), PTP (Zustand, Versatz, Jitter, Laufzeit, Taktklasse, Lock-Status), RTP (Pakete, Verzug, Raster), Zahl der Ereignisse |
 
-Zugriff: von diesem Rechner immer, von anderen nur mit dem Steuer-Token (`Authorization: Bearer <token>`), Webseiten fremder Herkunft nie. Quellen erscheinen ohne Benutzername, Passwort und Query. Beispiel für die Abfrage:
+Zugriff: von diesem Rechner immer, von anderen nur mit dem Steuer-Token (`Authorization: Bearer <token>`), Webseiten fremder Herkunft nie. Quellen erscheinen ohne Benutzername, Passwort und Query.
+
+### Einstellungen: Beobachtung, SNMP-Traps, automatische Aufnahme
+
+| Pfad | |
+|---|---|
+| `GET /api/events/settings` | `{ settings, status }` |
+| `PUT /api/events/settings` | JSON, nur die zu ändernden Felder (`Content-Type: application/json`); abgelehnte Werte stehen in `error`, der Rest bleibt |
+
+```json
+{ "ptpMonitor": true, "rtpWatch": "239.0.0.1:5004@25/1",
+  "snmp": { "enabled": false, "target": "192.0.2.10:162", "community": "public", "oid": "1.3.6.1.3.5355", "kinds": [] },
+  "autoCapture": { "enabled": false, "triggers": ["loss", "gm", "lock", "flow"], "preS": 10, "postS": 5, "minGapS": 30 } }
+```
+
+Die Einstellungen liegen in `events.json` im Konfigurationsordner der Bridge. **SNMP-Traps** (`server/snmp.mjs`, eigener kleiner BER-Encoder, keine Bibliothek): SNMPv2c, ein Trap je Ereignis (leeres `kinds` = alle Arten), per UDP ohne Bestätigung, standardmäßig aus. Varbinds: `sysUpTime.0`, `snmpTrapOID.0` (= `<oid>.1`), dann `<oid>.2.1` Nummer, `.2.2` Art, `.2.3` Quelle, `.2.4` Was, `.2.5` Wert (`von -> nach`). Für dieses Programm gibt es keine private Enterprise-Nummer; der Standardzweig `1.3.6.1.3.5355` liegt im Experimental-Ast – eigenen OID-Zweig eintragen. Der Community-String geht im Klartext über das Netz: nur in einem vertrauten Netz einsetzen.
+
+**Automatische Aufnahme**: Tritt ein Ereignis einer gewählten Art ein, wird die Rolling Capture (an der ST-2110-Quelle eingeschaltet, unten) mit `preS` Sekunden davor und `postS` danach gesichert, eine Datei je Ring mit Paketen; das Protokoll bekommt einen Eintrag der Art `capture` mit dem Dateinamen (Download wie bei manuellem Sichern). Arten: `loss` (RTP-Strom weg, PTP-Strom abgebrochen, Zeit-Lock verloren), `gm` (Grandmaster gewechselt oder weg), `lock` (ein Lock ist nicht mehr „locked“), `flow` (Stream gestoppt, beendet, fehlgeschlagen), `format` (Bildformat oder Tonkanäle geändert). Ereignisse im Nachlauf gehören zur selben Sicherung; `minGapS` ist die Pause bis zur nächsten.
+
+Beispiel für die Abfrage:
 
 ```yaml
 scrape_configs:
@@ -154,7 +178,7 @@ Für `st2110:`-Quellen (docs/research/st2110-empfang.md) schneidet die Bridge di
 | `POST /api/st2110/ring/save` `{id}` | → `{ ok, file, bytes, url }` |
 | `GET /api/st2110/file?name=` | ein gesicherter Mitschnitt |
 
-`id` kann fehlen, wenn nur ein Service läuft. Der Zustand der aktiven Quelle (`state.st2110`) enthält die Flow-Zähler und die ST-2022-7-Auswertung. IP-/UDP-Kopf in der Datei sind nachgebaut, die Zeitstempel sind Software-Empfangszeiten (keine Hardware-Zeitstempel).
+`id` kann fehlen, wenn nur ein Service läuft. **Netz-Videoeingänge** (`st2110:net1` …, ST 2110-20 / 2022-6, siehe unten): `id` ist der Eingang (`net1`); die Rolling Capture führt der empfangende Helfer des Eingangs, sie füllt sich also, solange eine Quelle dieses Eingangs offen ist (die Pakete beider ST-2022-7-Wege, UDP-Nutzdaten mit nachgebauten Köpfen). Nach dem Schließen der Quelle bleiben die letzten Sekunden lesbar (Sichern, automatische Aufnahme), bis der Ring ausgeschaltet wird. Einen Schnappschuss-Aufruf (`/api/st2110/pcap`) gibt es nur für Ton-/Anc-Services. Der Zustand der aktiven Quelle (`state.st2110`) enthält die Flow-Zähler und die ST-2022-7-Auswertung. IP-/UDP-Kopf in der Datei sind nachgebaut, die Zeitstempel sind Software-Empfangszeiten (keine Hardware-Zeitstempel).
 ## ST-2110-Netz-Eingänge und Testsignale (Bridge)
 
 Diese Aufrufe gehen an die Bridge selbst, nicht an das Hauptfenster. Lesen ist offen; Änderungen folgen der Zugriffsregel oben. Hintergrund: [docs/research/st2110-netz.md](research/st2110-netz.md).

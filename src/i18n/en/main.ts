@@ -297,6 +297,8 @@ export default {
   'main.ws.copy': 'Copy',
   'main.ws.copied': 'Copied',
   'main.ws.linkHint': 'Opens the same arrangement and settings on another device as a tab of its own. Sources and their addresses are not part of the link; the other device uses its own. Each device keeps its own workspaces, so nobody changes the view of another.',
+  'main.ws.linkHintNames': 'Opens the same arrangement and settings on another device as a tab of its own. The link names {n} source(s) the bridge knows by name (network inputs, DeckLink, NDI, files); the other device takes those its own bridge has. Stream addresses and passwords are never part of a link. Each device keeps its own workspaces, so nobody changes the view of another.',
+  'main.ws.openedMissing': 'Workspace “{name}” opened from a link; {n} named source(s) are not known to this bridge',
   'main.ws.opened': 'Workspace “{name}” opened from a link',
   'main.ws.badLink': 'The workspace link is damaged or incomplete.',
   'main.wg.row': 'Embed',

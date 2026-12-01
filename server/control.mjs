@@ -113,6 +113,8 @@ export function validateCommand(raw) {
   };
   const errors = [];
   const check = (e) => { if (e) errors.push(e); };
+  // target window of the app (several browsers or screens on one bridge); without it the main window
+  if (c.window !== undefined && c.window !== '') { if (!name(c.window)) errors.push('window: only letters, digits, _ and - (max. 40)'); else out.window = c.window; }
   switch (cmd) {
     case 'state': break;
     case 'source.select': check(reqRef('source')); check(optRef('panel')); break;

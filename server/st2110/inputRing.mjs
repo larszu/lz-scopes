@@ -27,7 +27,7 @@ export class InputRings {
       mkdirSync(join(f, '..'), { recursive: true });
       writeFileSync(`${f}.tmp`, JSON.stringify(want)); renameSync(`${f}.tmp`, f);
       this.state.set(id, want);
-    } else { rmSync(f, { force: true }); this.state.delete(id); }
+    } else { rmSync(f, { force: true }); this.state.delete(id); rmSync(this.dir(id), { recursive: true, force: true }); }
     return want;
   }
   status(id) { return this.state.get(id) ?? null; }
@@ -46,5 +46,7 @@ export function followRingFile(file, make) {
     if (want?.on && !ring) ring = make(want);
     else if (!want?.on && ring) { ring.stop(); ring = null; }
   };
-  return { sync, get ring() { return ring; }, stop: () => { ring?.stop(); ring = null; } };
+  // the helper ends with the viewer: its segments stay for the bridge (an automatic save after the
+  // flow has ended still finds the packets before it); switching the ring off removes them
+  return { sync, get ring() { return ring; }, stop: () => { ring?.stop(true); ring = null; } };
 }

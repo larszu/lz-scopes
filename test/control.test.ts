@@ -15,6 +15,14 @@ const err = (raw: unknown) => {
 };
 
 describe('validateCommand', () => {
+  it('window: target window of the app, optional, a plain name (#238)', () => {
+    expect(ok({ cmd: 'freeze' })).toEqual({ cmd: 'freeze', mode: 'toggle' });
+    expect(ok({ cmd: 'freeze', window: 'studio-2' })).toEqual({ cmd: 'freeze', mode: 'toggle', window: 'studio-2' });
+    expect(ok({ cmd: 'freeze', window: '' })).toEqual({ cmd: 'freeze', mode: 'toggle' });
+    expect(err({ cmd: 'freeze', window: 'a b' })).toMatch(/window:/);
+    expect(err({ cmd: 'freeze', window: 5 })).toMatch(/window:/);
+  });
+
   it('rejects non-objects and unknown commands', () => {
     expect(err(null)).toMatch(/JSON object/);
     expect(err([])).toMatch(/JSON object/);

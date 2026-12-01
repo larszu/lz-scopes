@@ -1690,6 +1690,8 @@ const controlClients = new Set();
 /** @type {Map<string, (reply: { ok: boolean, error?: string, result?: unknown }) => void>} */
 const pending = new Map();
 let appState = null, seq = 0;
+/** state per app connection (named windows, #238); `appState` is the main window's */
+const states = new Map();
 const meterWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 4 * 1024 * 1024 });
 /** MediaRecorder chunks of browser sources (server/recorder.mjs) */
 const uploadWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
@@ -1704,13 +1706,22 @@ const accessProblem = (req) => controlAccess({
   origin: req.headers.origin, host: req.headers.host,
 });
 
-/** Forward a validated command to the main window; resolves with its reply. */
-export function sendToApp(command, timeoutMs = 4000) {
-  const app = [...appClients].pop();
-  if (!app) return Promise.resolve({ ok: false, status: 503, error: 'No LZ Scopes main window connected' });
+/** Window name of an app connection ('' = the main window); set when it connects (/control?role=app&window=name). */
+const windowOf = (ws) => ws.windowName ?? '';
+/** The window a command goes to: the named one, or without a name the most recent main window (#238). */
+function targetWindow(win = '') {
+  const all = [...appClients].filter((w) => windowOf(w) === win);
+  return all[all.length - 1] ?? null;
+}
+const windowNames = () => [...new Set([...appClients].map(windowOf).filter(Boolean))];
+
+/** Forward a validated command to a window of the app (default: the main window); resolves with its reply. */
+export function sendToApp(command, timeoutMs = 4000, win = '') {
+  const app = targetWindow(win);
+  if (!app) return Promise.resolve({ ok: false, status: win ? 404 : 503, error: win ? `No LZ Scopes window "${win}" connected (open the app with ?window=${win})` : 'No LZ Scopes main window connected' });
   const id = `c${++seq}`;
   return new Promise((ok) => {
-    const timer = setTimeout(() => { pending.delete(id); ok({ ok: false, status: 504, error: 'Main window does not answer' }); }, timeoutMs);
+    const timer = setTimeout(() => { pending.delete(id); ok({ ok: false, status: 504, error: win ? `Window "${win}" does not answer` : 'Main window does not answer' }); }, timeoutMs);
     pending.set(id, (reply) => { clearTimeout(timer); ok(reply); });
     app.send(JSON.stringify({ type: 'command', id, command }));
   });
@@ -1719,8 +1730,11 @@ export function sendToApp(command, timeoutMs = 4000) {
 async function runControl(raw) {
   const v = validateCommand(raw);
   if (!v.ok) return { status: 400, body: { ok: false, error: v.error } };
-  const reply = await sendToApp(v.command);
-  return { status: reply.ok ? 200 : reply.status ?? 422, body: { ok: reply.ok, ...(reply.error ? { error: reply.error } : {}), ...(reply.result !== undefined ? { result: reply.result } : {}), state: appState } };
+  // `window` picks the target window of the app and is not part of the command the window sees
+  const { window: win = '', ...command } = v.command;
+  const reply = await sendToApp(command, 4000, win);
+  const state = win ? states.get(targetWindow(win)) ?? null : appState;
+  return { status: reply.ok ? 200 : reply.status ?? 422, body: { ok: reply.ok, ...(reply.error ? { error: reply.error } : {}), ...(reply.result !== undefined ? { result: reply.result } : {}), state, ...(win ? { window: win } : {}) } };
 }
 
 function handleControlHttp(req, res, path) {
@@ -1728,7 +1742,13 @@ function handleControlHttp(req, res, path) {
   const problem = accessProblem(req);
   if (problem) return send(problem.status, { ok: false, error: problem.error });
   if (path === '/api/control/commands') return send(200, COMMANDS);
-  if (req.method === 'GET') return send(200, { ok: true, connected: appClients.size > 0, state: appState });
+  if (req.method === 'GET') {
+    // ?window=name: another window of the app (several browsers or screens on one bridge, #238)
+    const win = new URL(req.url ?? '/', 'http://x').searchParams.get('window') ?? '';
+    if (win && !/^[\w-]{1,40}$/.test(win)) return send(400, { ok: false, error: 'window: only letters, digits, _ and - (max. 40)' });
+    const w = win ? targetWindow(win) : null;
+    return send(win && !w ? 404 : 200, { ok: !win || !!w, connected: win ? !!w : [...appClients].some((c) => !windowOf(c)), state: win ? (w ? states.get(w) ?? null : null) : appState, windows: windowNames() });
+  }
   if (req.method !== 'POST') return send(405, { ok: false, error: 'GET or POST' });
   // JSON only: a foreign web page cannot send that without a CORS preflight, which we never allow
   if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return send(415, { ok: false, error: 'Content-Type: application/json' });
@@ -1745,23 +1765,30 @@ function handleControlHttp(req, res, path) {
 ctlWss.on('connection', (ws, req) => {
   const role = new URL(req.url ?? '', 'http://x').searchParams.get('role');
   if (role === 'app') {
+    // a window may name itself (?window=studio); without a name it is the main window
+    const name = new URL(req.url ?? '', 'http://x').searchParams.get('window') ?? '';
+    ws.windowName = /^[\w-]{1,40}$/.test(name) ? name : '';
     appClients.add(ws);
-    broadcast({ type: 'connected', connected: true });
+    if (!ws.windowName) broadcast({ type: 'connected', connected: true });
     ws.on('message', (data, isBinary) => {
       if (isBinary) return;
       let m;
       try { m = JSON.parse(String(data)); } catch { return; }
-      if (m.type === 'state') { appState = m.state; broadcast({ type: 'state', state: appState }); }
+      if (m.type === 'state') {
+        states.set(ws, m.state);
+        // the broadcast stays the main window's state: clients (Companion) know one state
+        if (!ws.windowName) { appState = m.state; broadcast({ type: 'state', state: appState }); }
+      }
       else if (m.type === 'result' && pending.has(m.id)) { const done = pending.get(m.id); pending.delete(m.id); done(m); }
     });
     ws.on('close', () => {
-      appClients.delete(ws);
-      if (!appClients.size) { appState = null; broadcast({ type: 'connected', connected: false }); }
+      appClients.delete(ws); states.delete(ws);
+      if (![...appClients].some((c) => !windowOf(c)) && !ws.windowName) { appState = null; broadcast({ type: 'connected', connected: false }); }
     });
     return;
   }
   controlClients.add(ws);
-  ws.send(JSON.stringify({ type: 'hello', name: 'lz-scopes', connected: appClients.size > 0, state: appState, commands: Object.keys(COMMANDS) }));
+  ws.send(JSON.stringify({ type: 'hello', name: 'lz-scopes', connected: [...appClients].some((c) => !windowOf(c)), state: appState, windows: windowNames(), commands: Object.keys(COMMANDS) }));
   ws.on('message', async (data, isBinary) => {
     if (isBinary) return;
     let raw;

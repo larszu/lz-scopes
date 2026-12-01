@@ -134,7 +134,8 @@ export class RingCapture {
     const all = Buffer.concat(parts);
     return window ? filterPcap(all, window.fromMs, window.toMs) : all;
   }
-  stop() { clearInterval(this.timer); this.flush(); rmSync(this.dir, { recursive: true, force: true }); }
+  /** `keep`: leave the segment files (the process ends, the owner of the folder reads and removes them later). */
+  stop(keep = false) { clearInterval(this.timer); this.flush(); if (!keep) rmSync(this.dir, { recursive: true, force: true }); }
 }
 
 /**

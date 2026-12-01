@@ -177,4 +177,7 @@ export default {
   'bridge.ios.decoderFailed': 'VideoToolbox: decoder not available ({status})',
   'bridge.ios.decodeFailed': 'VideoToolbox: frame not decoded ({status})',
   'bridge.ios.frameServer': 'RTSP direct: local frame server did not start',
+  'bridge.dolbye.badUrl': "Invalid dolbye: source (dolbye:<pair>:<16|20|24>)",
+  'bridge.dolbye.noStream': "No Dolby E stream in this pair (ffmpeg s337m found nothing to decode)",
+  'bridge.dolbye.ended': "Dolby E decoder ended ({code})",
 } as const satisfies Messages;

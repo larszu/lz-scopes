@@ -16,7 +16,8 @@ import { GpuStats } from './gpuStats';
 import { LatencyMeter, type RtpStats } from './latency';
 import { effectiveWidth, mergeLowLatency, type LowLatencyConfig } from './lowLatency';
 import { meanLuma } from './luma';
-import { v210Bytes, v210Decoder, v210MeanLuma } from './v210';
+import { v210At, v210Bytes, v210Decoder, v210MeanLuma } from './v210';
+import { readAvCode } from '../server/avcode.mjs';
 import { t } from './i18n';
 import { bridgeMessage } from './i18n/bridgeMessage';
 import { streamRoute } from './streamRoute';
@@ -245,6 +246,8 @@ export class Source {
   /** listening to bridge sound (drift-compensated, io.ts StreamMonitor) */
   monitor: StreamMonitor | null = null;
   monitorError = '';
+  /** taps on the interleaved bridge PCM (Dolby E upload to the bridge, #234) */
+  pcmTaps = new Set<(pcm: Float32Array, channels: number) => void>();
   private lastFrame: { px: ArrayLike<number>; w: number; h: number; step: number; scale: number; roi: [number, number, number, number][] | null; decode: Decode } | null = null;
   private r103Cache = new Map<string, { key: string; at: number; res: R103Result }>();
   private cpuCache: { seq: string; at: number; f: { px: ArrayLike<number>; w: number; h: number; decode: Decode } | null } = { seq: '', at: -Infinity, f: null };
@@ -625,6 +628,9 @@ export class Source {
           // (src/main.ts) keeps slider, time code and the play button up to date on every frame.
         } else if (msg.type === 'tc') {
           this.tc = { ...msg, at: performance.now() };
+        } else if (msg.type === 'sadm') {
+          // S-ADM in 2110-41 of an st2110: service (#234, server/sadm.mjs)
+          if (this.audio) this.audio.sadm = msg.sadm ?? null;
         } else if (msg.type === 'vanc') {
           this.vanc = { packets: Array.isArray(msg.packets) ? msg.packets : [], at: performance.now() };
         } else if (msg.type === 'apts') {
@@ -670,6 +676,7 @@ export class Source {
             const pcm = new Float32Array(buf, 16, n * this.audio.channels);
             this.audio.pushInterleaved(pcm, first, pts0);
             this.monitor?.push(pcm);
+            for (const tap of this.pcmTaps) tap(pcm, this.audio.channels);
           }
           return;
         }
@@ -680,8 +687,9 @@ export class Source {
         // A/V offset: mean luma of every frame (also while frozen), stamped with its PTS;
         // the frame worker measured them already, including frames it replaced
         if (this.audio && this.width) {
-          if (ev.meta?.av) for (const [t, l] of ev.meta.av) this.audio.av.pushVideo(t, l);
-          else this.audio.av.pushVideo(pts, packed ? v210MeanLuma(px, this.width, this.height) : meanLuma(px, this.width, this.height, this.depth === 16 ? 65535 : 255, !!this.yuv));
+          if (ev.meta?.av) for (const [t, l, code] of ev.meta.av) this.audio.av.pushVideo(t, l, code ?? null);
+          else this.audio.av.pushVideo(pts, packed ? v210MeanLuma(px, this.width, this.height) : meanLuma(px, this.width, this.height, this.depth === 16 ? 65535 : 255, !!this.yuv),
+            readAvCode(packed ? v210At(px, this.width) : px, this.width, this.height, packed || this.depth === 16 ? 65535 : 255));
         }
         if (this.frozen) return;
         this.pack = packed ? 'v210' : null;
@@ -735,6 +743,12 @@ export class Source {
   sendBridge(msg: object): boolean {
     if (!this.ws) return false;
     this.ws.send(JSON.stringify(msg));
+    return true;
+  }
+  /** Send binary data on this source's bridge connection (Dolby E pair upload, #234). */
+  sendBridgeBinary(buf: ArrayBuffer): boolean {
+    if (!this.ws || this.status !== 'live' && this.status !== 'connecting') return false;
+    this.ws.send(buf);
     return true;
   }
   /** Media stream for MediaRecorder: camera/screen, video file or the pattern canvas; null for bridge sources. */

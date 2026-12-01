@@ -6,6 +6,7 @@
 import { bt709Oetf, hlgFromNits, pqEncode, type Colorspace } from './color';
 import { ledPatterns } from './led/patterns';
 import { avCalibration } from './audio/avcal';
+import { avCodeCells, avSecond } from '../server/avcode.mjs';
 import { CodeRaster, note16, patterns16, PLUGE_16, drawRaster, plugeBoxes, plugeRaster, toFrame16, type Frame16 } from './patterns16';
 import { smpteLzRaster } from './egg';
 import { ramp10Labels, ramp10Raster } from './deep';
@@ -277,6 +278,8 @@ function avSync(ctx: CanvasRenderingContext2D, w: number, h: number) {
   const ph = now % 1000;
   if (ph < AV_FLASH_MS) { fill(ctx, gray(1), 0, 0, w, h); return; }
   fill(ctx, gray(0), 0, 0, w, h);
+  // machine-readable second counter (#236, server/avcode.mjs): which flash this second belongs to
+  for (const c of avCodeCells(w, h, avSecond(now))) if (c.on) fill(ctx, gray(1), c.x, c.y, c.w, c.h);
   const y = h * 0.62, x0 = w * 0.1, x1 = w * 0.9;
   // early/late zones (#236): where the marker stands when the beep is heard in a recording.
   // Marker at +x ms = sound x ms after the picture = −x in the BT.1359-1 sign, so the

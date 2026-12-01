@@ -2,7 +2,7 @@
 //
 //   lz-decklink --list                       one JSON line: {"ok":true,"devices":[…]} or {"ok":false,"error":"…"}
 //   lz-decklink --reference <index>          one JSON line: genlock/reference status (#72), see reference()
-//   lz-decklink --capture <index> [--bits 8|10] [--input sdi|hdmi|optical|component|composite|svideo] [--audio 0|2|8|16]
+//   lz-decklink --capture <index> [--bits 8|10] [--input sdi|hdmi|optical|component|composite|svideo] [--audio 0|2|8|16|32|64]
 //                                            --audio n: embedded sound, up to n channels (AUDI records, see sendAudio)
 //                                            helper protocol on stdout (docs/frame-protocol.md):
 //                                            INFO / FRAM / STAT / ERR records
@@ -610,15 +610,18 @@ static int capture(int index, bool tenBit, const std::string& input, int wantAud
   if (!start) return fatal("decklink.noModes", "Device reports no video modes");
   const bool rgbStart = detected && (detectedFlags & bmdDetectedVideoInputRGB444) && start->GetDisplayMode() == (BMDDisplayMode)detected;
   const BMDPixelFormat pf = rgbStart ? bmdFormat10BitRGB : tenBit ? bmdFormat10BitYUV : bmdFormat8BitYUV;
-  // embedded sound: 48 kHz, 32 bit, the largest of 16/8/2 channels the device takes (SDI carries 16)
+  // embedded sound: 48 kHz, 32 bit, the largest of 64/32/16/8/2 channels the device reports
+  // (BMDDeckLinkMaximumAudioChannels) and accepts (#234). The SDK 12.0 headers do not restrict the
+  // count; which cards give 32 or 64 (12G/quad-link SDI) is not checked on hardware – a count the
+  // driver refuses falls back to the next smaller one.
   int64_t maxCh = 2;
   if (d->QueryInterface(IID_IDeckLinkProfileAttributes, (void**)&attr) == S_OK) { attr->GetInt(BMDDeckLinkMaximumAudioChannels, &maxCh); attr->Release(); }
   int channels = 0;
-  for (int c : { 16, 8, 2 }) if (!channels && c <= wantAudio && c <= maxCh) channels = c;
-  if (channels && in->EnableAudioInput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger, channels) != S_OK) {
-    writeText("STAT", "{\"code\":\"decklink.noAudio\",\"message\":\"Sound input cannot be opened - picture only\"}");
-    channels = 0;
+  for (int c : { 64, 32, 16, 8, 2 }) {
+    if (c > wantAudio || c > maxCh) continue;
+    if (in->EnableAudioInput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger, c) == S_OK) { channels = c; break; }
   }
+  if (wantAudio && !channels) writeText("STAT", "{\"code\":\"decklink.noAudio\",\"message\":\"Sound input cannot be opened - picture only\"}");
   Capture cb(in, tenBit, channels);
   in->SetCallback(&cb);
   if (in->EnableVideoInput(start->GetDisplayMode(), pf, detect ? bmdVideoInputEnableFormatDetection : bmdVideoInputFlagDefault) != S_OK)
@@ -655,6 +658,6 @@ int main(int argc, char** argv) {
     }
     return capture(std::atoi(argv[2]), tenBit, input, audio);
   }
-  fprintf(stderr, "usage: lz-decklink --list | --reference <index> | --capture <index> [--bits 8|10] [--input sdi|hdmi|…] [--audio 0|2|8|16]\n");
+  fprintf(stderr, "usage: lz-decklink --list | --reference <index> | --capture <index> [--bits 8|10] [--input sdi|hdmi|…] [--audio 0|2|8|16|32|64]\n");
   return 1;
 }

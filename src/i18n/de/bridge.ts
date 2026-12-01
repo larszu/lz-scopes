@@ -171,4 +171,7 @@ export default {
   'bridge.ios.decoderFailed': 'VideoToolbox: Dekoder nicht verfügbar ({status})',
   'bridge.ios.decodeFailed': 'VideoToolbox: Bild nicht dekodiert ({status})',
   'bridge.ios.frameServer': 'RTSP direkt: lokaler Bildserver startet nicht',
+  'bridge.dolbye.badUrl': "Ungültige dolbye:-Quelle (dolbye:<Paar>:<16|20|24>)",
+  'bridge.dolbye.noStream': "Kein Dolby-E-Strom in diesem Paar (ffmpeg s337m fand nichts zu dekodieren)",
+  'bridge.dolbye.ended': "Dolby-E-Decoder beendet ({code})",
 } satisfies Translation<typeof en>;

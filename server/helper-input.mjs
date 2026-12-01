@@ -243,7 +243,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
   /** INFO.audio → packetizer (new one when the format changes), or null. */
   const audioFormat = (info) => {
     const a = info?.audio;
-    const ok = wantSound && a && a.format === 's32le' && [2, 8, 16, 32].includes(Number(a.channels)) && Number(a.sampleRate) === 48000;
+    const ok = wantSound && a && a.format === 's32le' && [2, 8, 16, 32, 64].includes(Number(a.channels)) && Number(a.sampleRate) === 48000;
     if (!ok) { aud = null; return null; }
     if (!aud || aud.channels !== Number(a.channels)) {
       const channels = Number(a.channels);

@@ -338,4 +338,10 @@ export default {
   'help.sdi.check': "die ST-352-Zeile zeigt das Format, das die Quelle ausgibt (etwa 1080p50, 4:2:2, 10 bit), und keine gelbe Zeile, sobald Übertragung und Matrix übereinstimmen.",
   'help.sdi.pitfall': "Wandler und Recorder schreiben ST 352 oft um oder lassen es weg – eine fehlende oder falsche Kennung sagt mehr über die Kette als über die Kamera. Noch nicht mit einer Karte getestet (#116).",
   // --- end scope texts ---
+  'help.audio-room.one': "Raum-Meter: Pegel jedes Lautsprechers eines 7.1.4-, 9.1.6- oder 22.2-Programms in der Draufsicht mit den Höhenebenen.",
+  'help.audio-room.what': "Zeigt, ob ein immersives Programm auf allen Lautsprechern ankommt, auch in der Höhen- und der unteren Ebene – die Prüfung, bevor die Mischung auf Sendung oder in den Renderer geht.",
+  'help.audio-room.read': "Kreise: Lautsprecher an ihrer Position nach BS.2051, vorne oben; durchgezogener Ring Mittelebene, gestrichelt obere Ebene, gepunktet untere Ebene, Mitte = Decke (T+000). Füllung und Zahl: Effektivwert über 300 ms in dBFS (grün, bernstein über −9, rot über −1). LFE als Kästen unten.\nGut: jeder Lautsprecher, der Ton führen soll, ist gefüllt.",
+  'help.audio-room.try': "ST 2110-30 oder ein MADI-/Dante-Gerät mit 12 (7.1.4), 16 (9.1.6) oder 24 (22.2) Kanälen; ohne Layoutnamen im Strom die Belegung unter ⚙ wählen.",
+  'help.audio-room.check': "der EBU-Mehrkanal-Ident des Generators wandert im Uhrzeigersinn durch die Lautsprecher der Mittelebene:",
+  'help.audio-room.pitfall': "Die Kanalreihenfolge ist die von ffmpeg. Ein Strom in anderer Reihenfolge (z. B. Höhen vor den Surrounds) legt Pegel auf die falschen Lautsprecher – eigene Namen unter ⚙ eintragen.",
 } satisfies Translation<typeof en>;

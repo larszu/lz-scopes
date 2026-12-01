@@ -29,7 +29,10 @@ import { DEFAULT_SURFACE, SURFACE_RES, TOP_VIEW, type SurfaceAxis, type SurfaceS
 import { DEFAULT_CRT, PERSIST_CHOICES, PHOSPHORS, type CrtSettings, type Phosphor } from './crt';
 import type { Command } from '../server/control.mjs';
 import type { GenConfig } from './audio/dsp/signals';
-import { audioPanelSettings, audioRow, audioSourceControls, mountGenerator } from './audio/ui';
+import { burstName } from './audio/dsp/s337';
+import { audioPanelSettings, audioRow, audioSourceControls, mountGenerator, setDolbyEDecoder } from './audio/ui';
+import { dolbyEUrl, linkDolbyE } from './audio/dolbyeLink';
+import { setAvPathProvider } from './audio/panels';
 import { setClockHooks } from './clock/panel';
 import { genlockPanelSettings, setGenlockBridge } from './genlock';
 import { simulcastPanelSettings } from './simulcastPanel';
@@ -557,6 +560,17 @@ function addSource(kind: SourceKind, name?: string, url = '', settings?: Partial
 
 // platform shells open stream sources through this hook (src/streamRoute.ts; iOS auto streams)
 streamRoute.bindAdder((url, name) => { const s = addSource('stream', name, url); s.connectStream(url, bridgeUrl()); });
+
+// several paths of a service on one time axis (#236): every source with sound
+setAvPathProvider(() => sources.filter((s) => s.audio).map((s) => ({ name: s.name, a: s.audio! })));
+
+// Dolby E (#234): the pair goes up to the bridge, the decoded programs come back as a source
+setDolbyEDecoder((origin, pair, bits, programs) => {
+  const url = dolbyEUrl(pair, bits);
+  const s = addSource('stream', `Dolby E ${pair * 2 + 1}/${pair * 2 + 2}${programs ? ` (${programs})` : ''} · ${origin.name}`, url);
+  s.connectStream(url, bridgeUrl());
+  linkDolbyE(origin, s, pair, bits, () => sources.includes(s) && sources.includes(origin));
+});
 
 /**
  * A capture device (DeckLink, AJA, NDI, capture card) just went live: the unpinned panels switch to it,
@@ -2995,7 +3009,15 @@ function audioState() {
       return { avMeanMs: r1(h.meanMs), avMinMs: r1(h.minMs), avMaxMs: r1(h.maxMs), avDriftMsPerHour: r1(h.driftMsPerHour), avPairs: h.pairs, avBeyondDetect: h.beyondDetect, avBeyondAccept: h.beyondAccept, avSince: h.from };
     })(),
     /** ST 337 data in channel pairs (#234): pair 1 = channels 1/2 */
-    nonPcm: a.s337.result(a.fs).map((b) => ({ pair: b.pair + 1, type: b.name, dataType: b.dataType, bits: b.bits, stream: b.stream, codec: b.bsi?.codec ?? null, mode: b.bsi?.mode ?? null, dialnorm: b.bsi?.dialnorm ?? null })),
+    nonPcm: a.s337.result(a.fs).map((b) => ({
+      pair: b.pair + 1, type: b.name, dataType: b.dataType, bits: b.bits, stream: b.stream, codec: b.bsi ? burstName(b) : null, mode: b.bsi?.mode ?? null, dialnorm: b.bsi?.dialnorm ?? null,
+      // E-AC-3 + JOC (Dolby Atmos): object count; Dolby E: program configuration (#234)
+      objects: b.bsi?.objects ?? null,
+      dolbyE: b.dolbyE ? { programs: b.dolbyE.programs, config: b.dolbyE.config, channels: b.dolbyE.channels, fps: b.dolbyE.fps } : null,
+      sadm: b.sadm ?? null,
+    })),
+    /** S-ADM from 2110-41 of the same service (#234) */
+    sadm: a.sadm,
     identProblems: id.findings.filter((f) => f.level === 'bad').map((f) => f.text),
   };
 }

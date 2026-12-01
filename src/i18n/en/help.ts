@@ -338,4 +338,10 @@ export default {
   'help.sdi.check': "the ST 352 line shows the format the source outputs (for example 1080p50, 4:2:2, 10 bit) and no yellow line once transfer and matrix agree.",
   'help.sdi.pitfall': "Converters and recorders often rewrite or drop ST 352 – a missing or wrong flag says more about the chain than about the camera. Not yet tested with a card (#116).",
   // --- end scope texts ---
+  'help.audio-room.one': "Room meter: level of every loudspeaker of a 7.1.4, 9.1.6 or 22.2 programme in a top view with the height layers.",
+  'help.audio-room.what': "Shows whether an immersive programme arrives on all loudspeakers, including the height and bottom layers – the check before the mix goes on air or into the renderer.",
+  'help.audio-room.read': "Circles: loudspeakers at their BS.2051 position, front at the top; solid ring middle layer, dashed upper layer, dotted bottom layer, centre = top (T+000). Fill and number: RMS over 300 ms in dBFS (green, amber above −9, red above −1). LFE boxes at the bottom.\nGood: every loudspeaker that should carry sound is filled.",
+  'help.audio-room.try': "ST 2110-30 or a MADI/Dante device with 12 (7.1.4), 16 (9.1.6) or 24 (22.2) channels; choose the layout in ⚙ if the stream has no layout name.",
+  'help.audio-room.check': "the generator's EBU multichannel ident walks clockwise through the loudspeakers of the middle layer:",
+  'help.audio-room.pitfall': "The channel order is ffmpeg's. A stream in another order (e.g. heights before the surrounds) puts levels on the wrong loudspeakers – enter own labels in ⚙.",
 } satisfies Messages;

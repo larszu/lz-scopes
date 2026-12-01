@@ -175,7 +175,9 @@ export function parsePath(text) {
  * Flows of an st2110: URL (`st2110:?<query>`):
  *   sdp=<SDP text>            (repeatable; one SDP object per flow as ST 2110-10 asks)
  *   audio=<dest:port>[,<dest:port>] fmt=L24|L16|AM824 rate=48000 ch=2 order=SMPTE2110.(ST)
+ *     audio= repeatable (#234): several flows, channels side by side; ch/fmt/order/rate by position
  *   anc=<dest:port>[,<dest:port>]   rate=90000 by default (RFC 8331 §3.1)
+ *   fmx=<dest:port>[,<dest:port>]   ST 2110-41 Fast Metadata (S-ADM is looked for, server/sadm.mjs)
  *   iface=<local IPv4>, iface2=<local IPv4 for the second path>
  * The second address of a pair is the ST 2022-7 redundancy path.
  */
@@ -185,16 +187,23 @@ export function parseSt2110Url(url) {
   let flows = [];
   try { flows = flowsFromSdp(q.getAll('sdp')); } catch { return null; }
   const paths = (v) => (v ?? '').split(',').filter(Boolean).map(parsePath);
-  const a = q.get('audio');
-  if (a) {
+  // several audio= (#234: several flows of one service); ch, fmt, order, rate by position, else the first
+  const nth = (k, i) => { const all = q.getAll(k); return all[i] ?? all[0] ?? null; };
+  const audios = q.getAll('audio').filter(Boolean);
+  if (audios.length > 8) return null;
+  for (const [i, a] of audios.entries()) {
     const ps = paths(a);
-    const fmt = (q.get('fmt') ?? 'L24').toUpperCase();
+    const fmt = (nth('fmt', i) ?? 'L24').toUpperCase();
     if (!['L16', 'L24', 'AM824'].includes(fmt)) return null;
+    const order = nth('order', i);
     flows.push({
-      essence: fmt === 'AM824' ? 'audio31' : 'audio30', encoding: fmt, clock: Number(q.get('rate') ?? 48000), channels: Number(q.get('ch') ?? 2), ptime: null, pt: null,
-      fmtp: q.get('order') ? { 'channel-order': q.get('order') } : {}, name: '', mediaclk: '', tsRefclk: '', paths: ps,
+      essence: fmt === 'AM824' ? 'audio31' : 'audio30', encoding: fmt, clock: Number(nth('rate', i) ?? 48000), channels: Number(nth('ch', i) ?? 2), ptime: null, pt: null,
+      fmtp: order ? { 'channel-order': order } : {}, name: '', mediaclk: '', tsRefclk: '', paths: ps,
     });
   }
+  // ST 2110-41 Fast Metadata (S-ADM, #234)
+  const fmx = q.get('fmx');
+  if (fmx) flows.push({ essence: 'fmx41', encoding: 'ST2110-41', clock: 90000, channels: 1, ptime: null, pt: null, fmtp: {}, name: '', mediaclk: '', tsRefclk: '', paths: paths(fmx) });
   const anc = q.get('anc');
   if (anc) flows.push({ essence: 'anc40', encoding: 'SMPTE291', clock: Number(q.get('ancRate') ?? 90000), channels: 1, ptime: null, pt: null, fmtp: {}, name: '', mediaclk: '', tsRefclk: '', paths: paths(anc) });
   const iface = q.get('iface') ?? '', iface2 = q.get('iface2') ?? '';

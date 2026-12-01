@@ -238,6 +238,10 @@ async function measureFile(s: Source, f: File, rerender: () => void) {
   rerender();
 }
 
+let dolbyEDecoder: ((s: Source, pair: number, bits: 16 | 20 | 24, programs: string) => void) | null = null;
+/** main.ts: how a Dolby E pair becomes a decoded source of its own (src/audio/dolbyeLink.ts). */
+export function setDolbyEDecoder(fn: typeof dolbyEDecoder) { dolbyEDecoder = fn; }
+
 /** Compact row for every source that has sound: rate, I/LRA pause + reset, protocol, monitoring. */
 export function audioRow(s: Source, rerender: () => void): Node | null {
   const a = s.audio;
@@ -250,6 +254,12 @@ export function audioRow(s: Source, rerender: () => void): Node | null {
     button('PNG', () => protocolPng(s).then((b) => b && download(`${fileName(s)}.png`, b)), { small: true, title: t('audio.row.pngTitle') }),
     s.canMonitor && button('🎧', () => { s.setMonitor(!s.monitoring); rerender(); }, { small: true, pressed: s.monitoring, title: s.kind === 'stream' ? t('audio.row.monitorStream') : t('audio.row.monitorDefault') }),
   )];
+  // Dolby E in a pair of a bridge source: decode its programs through the bridge (#234)
+  if (s.kind === 'stream' && dolbyEDecoder) {
+    const de = a.s337.result(a.fs).filter((b) => b.dataType === 28);
+    if (de.length) rows.push(row(...de.map((b) => button(t('audio.row.decodeDolbyE', { pair: `${b.pair * 2 + 1}/${b.pair * 2 + 2}`, programs: b.dolbyE?.programs ?? '?' }),
+      () => dolbyEDecoder?.(s, b.pair, b.bits, b.dolbyE?.programs ?? ''), { small: true, title: t('audio.row.decodeDolbyETitle') }))));
+  }
   if (s.kind === 'stream' && s.monitoring) {
     const outs = select('', [['', t('audio.defaultOutput')]], (v) => { monitorSink.id = v; s.monitor?.setSink(v).then(rerender); }, t('audio.mon.outputTitle'));
     listDevices('audiooutput').then((d) => {
@@ -376,7 +386,15 @@ export function audioPanelSettings(p: PanelState, save: () => void, refresh: () 
   }
   if (p.scope === 'audio-meter') rows.push(hint(t('audio.set.meterHint')));
   if (p.scope === 'audio-loudness') rows.push(hint(t('audio.set.loudnessHint')));
+  if (p.scope === 'audio-room') {
+    row(t('audio.set.room'), pick('room', [['auto', t('audio.set.roomAuto')], ['7.1.4', '7.1.4 (BS.2051 J)'], ['9.1.6', '9.1.6'], ['22.2', '22.2 (BS.2051 H)']], (s) => s as 'auto'));
+    row(t('audio.set.labels'), textInput(v('labels'), (s) => { o.labels = s.trim(); save(); }, { placeholder: 'M+030, M-030, …', title: t('audio.set.labelsTitle'), mono: true }));
+    rows.push(hint(t('audio.set.roomHint')));
+  }
   if (p.scope === 'audio-check') {
+    row(t('audio.set.avGroups'), pick('avGroups', [['mix', t('audio.set.avMix')], ['pair', t('audio.set.avPair')], ['channel', t('audio.set.avChannel')]], (s) => s as 'mix'));
+    row(t('audio.set.avView'), pick('avView', [['offset', t('audio.set.avOffset')], ['paths', t('audio.set.avPaths')]], (s) => s as 'offset'));
+    if (v('avView') === 'paths') row(t('audio.set.avRef'), textInput(v('avRef'), (s) => { o.avRef = s.trim(); save(); }, { placeholder: t('audio.set.avRefPh'), title: t('audio.set.avRefTitle') }));
     rows.push(hint(t('audio.set.identHint')));
     rows.push(hint(t('audio.set.avHint')));
   }

@@ -4,7 +4,7 @@
 //   audio-spectrum  FFT spectrum, logarithmic frequency axis, slope, third-octave bands
 //   audio-phase     goniometer (M/S, mono vertical) + correlation meter
 //   audio-check     ident recognition (dsp/ident.ts) and A/V offset (dsp/avsync.ts, BT.1359)
-//   audio-surround, audio-field, audio-spl, audio-rta: soundPanels.ts
+//   audio-surround, audio-field, audio-spl, audio-rta: soundPanels.ts; audio-room: roomPanel.ts
 // plus drawAudioBar(), the compact level bar on picture panels.
 // Scales after EBU Tech 3341 p6–7: EBU +9 = −18 … +9 LU, EBU +18 = −36 … +18 LU,
 // 0 LU = −23 LUFS, one decimal, unit always shown.
@@ -12,14 +12,16 @@
 import { TP_MARK, type AudioAnalysis } from './analysis';
 import { spectrumDb, thirdOctaveBands, thirdOctaveCentres, tiltDb } from './dsp/fft';
 import { toDb } from './dsp/truepeak';
-import { AV_RATING_TEXT, BT1359, rateAv } from './dsp/avsync';
-import type { S337Burst } from './dsp/s337';
+import { AV_RATING_TEXT, BT1359, pathDelays, rateAv, type AvGroupMode } from './dsp/avsync';
+import { burstName, type S337Burst } from './dsp/s337';
+import { sadmLine } from '../../server/sadm.mjs';
 import { avCalibration } from './avcal';
 import type { Weighting } from './dsp/weighting';
 import type { TimeWeighting } from './dsp/spl';
 import { lang, t } from '../i18n';
-import { BAD, FONT, GRID, GRID_DIM, LABEL, OK, TEXT, WARN, dec, empty, fmt1, trim0, type Box } from './draw';
+import { BAD, FONT, GRID, GRID_DIM, LABEL, OK, TEXT, WARN, dec, empty, fmt1, say as sayAria, trim0, type Box } from './draw';
 import { drawField, drawRta, drawSpl, drawSurround } from './soundPanels';
+import { drawRoom } from './roomPanel';
 
 export { dec, fmt1 };
 
@@ -57,6 +59,12 @@ export interface AudioPanelOptions {
   xlin?: boolean;
   peakFall?: boolean;
   snaps?: RtaSnapshot[];
+  /** Audio-Prüfung (#236): A/V per channel group, view (one source / several paths), reference path name */
+  avGroups?: AvGroupMode;
+  avView?: 'offset' | 'paths';
+  avRef?: string;
+  /** room meter (#234): loudspeaker layout, 'auto' = from the stream */
+  room?: 'auto' | '7.1.4' | '9.1.6' | '22.2';
 }
 
 /** Stored RTA curve: band centres and levels in dB re full scale, Z-weighted, without calibration. */
@@ -65,6 +73,7 @@ export interface RtaSnapshot { name: string; at: number; f: number[]; db: number
 export const AUDIO_DEFAULTS: Required<AudioPanelOptions> = {
   scale: 'ebu9', rel: false, target: 'r128', span: 5, fft: 8192, tilt: 0, bands: false, chan: 'lr', floor: -100, smooth: 0.5, zoom: 0, corrMs: 600,
   labels: '', yaw: 30, fieldFrac: 3, ch: 0, weight: 'A', time: 'F', cal: 0, leqMin: 30, frac: 3, rtaWeight: 'Z', xlin: false, peakFall: true, snaps: [],
+  avGroups: 'mix', avView: 'offset', avRef: '', room: 'auto',
 };
 
 /** Channel names with the panel's own labels applied (#183). */
@@ -101,11 +110,12 @@ export function drawAudioPanel(ctx: CanvasRenderingContext2D, scope: string, a: 
   else if (scope === 'audio-loudness') drawHistory(ctx, a, { x: 0, y: 0, w, h }, o);
   else if (scope === 'audio-spectrum') drawSpectrum(ctx, a, { x: 0, y: 0, w, h }, o, key);
   else if (scope === 'audio-phase') drawPhase(ctx, a, { x: 0, y: 0, w, h }, o);
-  else if (scope === 'audio-check') drawCheck(ctx, a, { x: 0, y: 0, w, h });
+  else if (scope === 'audio-check') drawCheck(ctx, a, { x: 0, y: 0, w, h }, o);
   else if (scope === 'audio-surround') drawSurround(ctx, a, { x: 0, y: 0, w, h }, o, TARGETS[o.target].hint);
   else if (scope === 'audio-field') drawField(ctx, a, { x: 0, y: 0, w, h }, o, key);
   else if (scope === 'audio-spl') drawSpl(ctx, a, { x: 0, y: 0, w, h }, o, key);
   else if (scope === 'audio-rta') drawRta(ctx, a, { x: 0, y: 0, w, h }, o, key);
+  else if (scope === 'audio-room') drawRoom(ctx, a, { x: 0, y: 0, w, h }, o);
   ctx.restore();
   if (a.stale) {
     ctx.font = FONT; ctx.fillStyle = WARN; ctx.textAlign = 'right'; ctx.textBaseline = 'top';
@@ -481,11 +491,21 @@ export function drawAudioBar(ctx: CanvasRenderingContext2D, a: AudioAnalysis, b:
 export function nonPcmText(b: S337Burst, names: string[], fs: number): string {
   const pair = `${names[b.pair * 2] ?? b.pair * 2 + 1}/${names[b.pair * 2 + 1] ?? b.pair * 2 + 2}`;
   const per = b.period ? ` · ${fmt1((b.period / fs) * 1000)} ms` : '';
-  const bsi = b.bsi ? ` · ${b.bsi.codec} ${b.bsi.mode}${b.bsi.kbps ? ` ${b.bsi.kbps} kbit/s` : ''} · dialnorm ${b.bsi.dialnorm} dB` : '';
-  return t('audio.chk.nonPcm', { pair, type: b.name, bits: b.bits, stream: b.stream }) + per + bsi + (b.error ? ` · ${t('audio.chk.nonPcmError')}` : '');
+  const name = burstName(b);
+  const joc = name !== b.name ? (b.bsi?.objects ? ` · ${t('audio.chk.objects', { n: b.bsi.objects })}` : '') : '';
+  const bsi = b.bsi ? ` · ${name} ${b.bsi.mode}${b.bsi.kbps ? ` ${b.bsi.kbps} kbit/s` : ''} · dialnorm ${b.bsi.dialnorm} dB${joc}` : '';
+  const de = b.dolbyE ? ` · ${t('audio.chk.dolbyE', { programs: b.dolbyE.programs, n: b.dolbyE.nbPrograms, fps: dec(String(b.dolbyE.fps)) })}` : '';
+  const sadm = b.sadm ? ` · ${sadmLine(b.sadm)}` : '';
+  return t('audio.chk.nonPcm', { pair, type: b.name, bits: b.bits, stream: b.stream }) + per + bsi + de + sadm + (b.error ? ` · ${t('audio.chk.nonPcmError')}` : '');
 }
 
-function drawCheck(ctx: CanvasRenderingContext2D, a: AudioAnalysis, b: Box) {
+/** Paths of a service for the common time axis (#236): every source with sound (main.ts sets it). */
+let avPathSources: () => { name: string; a: AudioAnalysis }[] = () => [];
+export function setAvPathProvider(fn: typeof avPathSources) { avPathSources = fn; }
+
+const signedMs = (v: number | null) => (v === null ? '–' : `${v > 0.05 ? '+' : ''}${fmt1(v)}`);
+
+function drawCheck(ctx: CanvasRenderingContext2D, a: AudioAnalysis, b: Box, o: Required<AudioPanelOptions>) {
   const pad = 10, split = b.w >= 620;
   const left: Box = { x: b.x + pad, y: b.y + pad, w: split ? b.w / 2 - pad * 1.5 : b.w - 2 * pad, h: split ? b.h - 2 * pad : b.h * 0.5 - pad };
   const right: Box = split ? { x: b.x + b.w / 2 + pad / 2, y: b.y + pad, w: b.w / 2 - pad * 1.5, h: b.h - 2 * pad } : { x: b.x + pad, y: b.y + b.h * 0.5, w: b.w - 2 * pad, h: b.h * 0.5 - pad };
@@ -508,6 +528,7 @@ function drawCheck(ctx: CanvasRenderingContext2D, a: AudioAnalysis, b: Box) {
     ctx.fillText(nonPcmText(b, a.names, a.fs), left.x, y, left.w);
     y += 15;
   }
+  if (a.sadm) { ctx.fillStyle = TEXT; ctx.fillText(`2110-41: ${sadmLine(a.sadm)}`, left.x, y, left.w); y += 15; }
   y += 4;
   ctx.fillStyle = '#6b7078';
   ctx.fillText(t('audio.chk.header'), left.x, y); y += 14;
@@ -517,7 +538,10 @@ function drawCheck(ctx: CanvasRenderingContext2D, a: AudioAnalysis, b: Box) {
     y += 13;
   }
   // --- A/V offset
+  a.av.setGroups(o.avGroups, a.channels);
+  if (o.avView === 'paths') { drawAvPaths(ctx, a, right, o); return; }
   const av = a.av.result();
+  const aria: string[] = [];
   ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace'; ctx.fillStyle = TEXT;
   ctx.fillText(t('audio.av.title'), right.x, right.y);
   ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -525,6 +549,7 @@ function drawCheck(ctx: CanvasRenderingContext2D, a: AudioAnalysis, b: Box) {
   const say = (text: string, c = TEXT) => { ctx.fillStyle = c; ctx.fillText(text, right.x, ry, right.w); ry += 15; };
   if (av.problem) { say(av.problem, WARN); say(t('audio.av.bridgeOnly'), '#8a9098'); return; }
   if (av.medianMs === null) {
+    sayAria(ctx, [t('audio.av.noPair', { flashes: av.flashes, beeps: av.beeps })]);
     say(t('audio.av.noPair', { flashes: av.flashes, beeps: av.beeps }), '#8a9098');
     say(t('audio.av.howTo1'), '#8a9098');
     say(t('audio.av.howTo2'), '#8a9098');
@@ -540,6 +565,21 @@ function drawCheck(ctx: CanvasRenderingContext2D, a: AudioAnalysis, b: Box) {
   say(AV_RATING_TEXT[rating], rc);
   say(t('audio.av.median', { n: Math.min(10, av.pairs.length), min: fmt1(av.minMs), max: fmt1(av.maxMs) }), '#8a9098');
   if (av.frameMs) say(t('audio.av.resolution', { ms: fmt1(av.frameMs / 2), fps: fmt1(1000 / av.frameMs) }), '#8a9098');
+  aria.push(`A/V ${signedMs(av.medianMs)} ms`);
+  // second counter of the A/V pattern (#236): pairs beyond ±0.5 s are matched by it
+  if (av.videoCode != null || av.audioCode != null) {
+    const txt = t('audio.av.codes', { video: av.videoCode ?? '–', audio: av.audioCode ?? '–' });
+    say(txt, '#8a9098'); aria.push(txt);
+  }
+  // per channel / AES pair (#236)
+  const names = channelNames(a, o.labels);
+  for (const g of a.av.groupResults().slice(0, Math.max(0, Math.floor((right.y + right.h - ry - 120) / 15)))) {
+    const label = g.channels.map((c) => names[c] ?? String(c + 1)).join('/');
+    const txt = `${label}: ${g.medianMs === null ? t('audio.av.groupNone') : `${signedMs(g.medianMs)} ms`}${g.medianMs !== null && av.medianMs !== null && Math.abs(g.medianMs - av.medianMs) > 5 ? ` (Δ ${signedMs(g.medianMs - av.medianMs)})` : ''}`;
+    say(txt, g.medianMs === null ? '#6b7078' : rateAv(g.medianMs) === 'undetectable' ? TEXT : WARN);
+    aria.push(txt);
+  }
+  sayAria(ctx, aria);
   // scale −200 … +100 ms with the BT.1359 bands and the recent pairs
   const sc: Box = { x: right.x + 4, y: Math.min(ry + 8, right.y + right.h - 40), w: right.w - 8, h: 12 };
   const lo = -200, hi = 100, xs = (v: number) => sc.x + ((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * sc.w;
@@ -555,6 +595,50 @@ function drawCheck(ctx: CanvasRenderingContext2D, a: AudioAnalysis, b: Box) {
   ctx.fillStyle = '#6b7078';
   ctx.fillText(t('audio.av.legend', { ms: fmt1(cal.videoLeadMs) }) + (cal.note ? '' : t('audio.av.uncalibrated')), right.x, sc.y + sc.h + 17, right.w);
   drawAvHistory(ctx, a, { x: right.x, y: sc.y + sc.h + 34, w: right.w, h: right.y + right.h - (sc.y + sc.h + 34) });
+}
+
+/**
+ * Several paths of one service on one time axis (#236): every source with sound that has seen the
+ * second counter; delay of its beep (sound) and flash (picture) against the reference, measured as
+ * arrival time on this computer (dsp/avsync.ts pathDelays).
+ */
+function drawAvPaths(ctx: CanvasRenderingContext2D, a: AudioAnalysis, r: Box, o: Required<AudioPanelOptions>) {
+  const all = avPathSources().filter((p) => p.a.av.codeLog.size > 0 || p.a === a);
+  const ref = all.find((p) => o.avRef && p.name === o.avRef) ?? all.find((p) => p.a === a) ?? all[0];
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace'; ctx.fillStyle = TEXT;
+  ctx.fillText(t('audio.av.pathsTitle'), r.x, r.y, r.w);
+  ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+  if (!ref) return;
+  ctx.fillStyle = '#8a9098';
+  ctx.fillText(t('audio.av.pathsRef', { name: ref.name }), r.x, r.y + 18, r.w);
+  const rows = pathDelays({ name: ref.name, log: ref.a.av.codeLog }, all.map((p) => ({ name: p.name, log: p.a.av.codeLog })));
+  const aria: string[] = [];
+  const vals = rows.flatMap((x) => [x.audioMs, x.videoMs]).filter((v): v is number => v !== null);
+  const span = Math.max(100, ...vals.map((v) => Math.abs(v) * 1.2));
+  const ax: Box = { x: r.x + Math.min(160, r.w * 0.4), y: r.y + 40, w: r.w - Math.min(160, r.w * 0.4) - 8, h: 0 };
+  const xs = (v: number) => ax.x + ((v + span) / (2 * span)) * ax.w;
+  const rowH = 30;
+  ctx.strokeStyle = GRID; ctx.beginPath(); ctx.moveTo(xs(0) + 0.5, ax.y); ctx.lineTo(xs(0) + 0.5, ax.y + rows.length * rowH); ctx.stroke();
+  rows.forEach((p, i) => {
+    const y = ax.y + i * rowH;
+    const own = all[i].a.av.result();
+    ctx.fillStyle = TEXT; ctx.fillText(p.name, r.x, y, ax.x - r.x - 6);
+    ctx.fillStyle = '#8a9098';
+    const txt = t('audio.av.pathRow', { audio: signedMs(p.audioMs), video: signedMs(p.videoMs), av: signedMs(own.medianMs) });
+    ctx.fillText(txt, r.x, y + 13, ax.x - r.x - 6);
+    aria.push(`${p.name}: ${txt}`);
+    ctx.strokeStyle = GRID_DIM; ctx.beginPath(); ctx.moveTo(ax.x, y + 10.5); ctx.lineTo(ax.x + ax.w, y + 10.5); ctx.stroke();
+    if (p.audioMs !== null) { ctx.fillStyle = OK; ctx.beginPath(); ctx.arc(xs(p.audioMs), y + 10, 4, 0, Math.PI * 2); ctx.fill(); }
+    if (p.videoMs !== null) { ctx.fillStyle = '#3f8fd6'; ctx.fillRect(xs(p.videoMs) - 4, y + 6, 8, 8); }
+  });
+  const yb = ax.y + rows.length * rowH + 4;
+  ctx.fillStyle = LABEL; ctx.textAlign = 'center';
+  for (const v of [-span, -span / 2, 0, span / 2, span]) ctx.fillText(`${signedMs(Math.round(v))}`, xs(v), yb);
+  ctx.textAlign = 'left'; ctx.fillStyle = '#6b7078';
+  ctx.fillText(t('audio.av.pathsLegend'), r.x, yb + 16, r.w);
+  sayAria(ctx, aria.length ? aria : [t('audio.av.pathsNone')]);
+  if (!vals.length) { ctx.fillStyle = '#8a9098'; ctx.fillText(t('audio.av.pathsNone'), r.x, yb + 32, r.w); }
 }
 
 /** Long-run history (#236): one line of numbers, then min/max per minute of the last hour on the BT.1359 bands. */

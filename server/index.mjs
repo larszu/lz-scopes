@@ -53,6 +53,7 @@ import { EventLog, eventsCsv, observePtp, observeRtp, tapStream } from './eventl
 import { METRICS_CONTENT_TYPE, metricsAccess, metricsText } from './metrics.mjs';
 import { parseSt2110Url } from './sdp.mjs';
 import { services as st2110Services, startSt2110 } from './st2110stream.mjs';
+import { parseDolbyEUrl, startDolbyE } from './dolbye.mjs';
 import { savedPath } from './pcap.mjs';
 import { St2110Service } from './st2110/service.mjs';
 import { InterfaceLoad } from './st2110/netif.mjs';
@@ -102,6 +103,7 @@ export function validateInput(url) {
   if (/^ndi:[^\n\r\0]{1,200}$/.test(url) && !url.slice(4).startsWith('-')) return null;
   if (/^folder:[\w .-]{1,80}$/.test(url)) return null;
   if (/^st2110:[a-z0-9][a-z0-9-]{0,31}$/.test(url)) return null;
+  if (url.startsWith('dolbye:')) return parseDolbyEUrl(url) ? null : bmsg('dolbye.badUrl', 'Invalid dolbye: source (dolbye:<pair>:<16|20|24>)');
   if (REC_URL.test(url)) return null;
   if (url.startsWith('st2110:')) return parseSt2110Url(url) ? null : bmsg('st2110.badUrl', 'Invalid st2110: source (SDP or audio=/anc= with address:port)');
   if (MEDIA_URL.test(url)) return mediaFile(url) ? null : bmsg('media.notReleased', 'File no longer released – open it again');
@@ -569,6 +571,8 @@ async function startStream(ws, params) {
   if (/^st2110:[a-z0-9][a-z0-9-]{0,31}$/.test(url)) return startSt2110Input(ws, params, url);
   // ST 2110 audio/ANC from the network (#226, #227), own receive with ST 2022-7 and pcap (server/st2110stream.mjs)
   if (url.startsWith('st2110:')) return startSt2110(ws, url, { ptpNow: clockNow, allowCapture: ws.recordAllowed === true, fail });
+  // Dolby E programs of a pair the browser uploads (#234, server/dolbye.mjs)
+  if (url.startsWith('dolbye:')) return startDolbyE(ws, url, { ffmpeg: ffmpegCandidates()[0], fail });
   if (url.startsWith('rec:')) {
     const ffmpeg = ffmpegCandidates()[0];
     if (!ffmpeg) return fail(ws, bmsg('ffmpeg.missing', 'ffmpeg not found'));
@@ -1146,7 +1150,8 @@ function startDeckLink(ws, params, url) {
   const input = /^[a-z]{3,10}$/.test(params.get('input') ?? '') ? ['--input', params.get('input')] : [];
   startHelperStream(ws, {
     // embedded sound (up to 16 channels) when the page asks for it (frame protocol 2)
-    bin, args: ['--capture', index, '--bits', pixel, ...input, '--audio', params.get('audio') === '1' ? '16' : '0'], label: 'DeckLink', params, audio: true,
+    // up to 64 channels where the card reports them (#234, helpers/decklink); the helper picks the largest it can open
+    bin, args: ['--capture', index, '--bits', pixel, ...input, '--audio', params.get('audio') === '1' ? '64' : '0'], label: 'DeckLink', params, audio: true,
     ctx: { ffmpeg, fail, outputSize, decodeParams, applyDecodeOverride, deviceOptions, now: clockNow, recorder: helperRecorder(ws, url, ffmpeg) },
   });
 }

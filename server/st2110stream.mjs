@@ -10,7 +10,10 @@
 //   → {type:'pcap', state:'capturing'|'saved'|'ring'|'error', file?, packets?, bytes?, ring?, message?}
 
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { AudioPacketizer } from './proto2.mjs';
+import { AudioMerger } from './st2110/merge.mjs';
+import { SadmAssembler } from './sadm.mjs';
 import { parseSt2110Url } from './sdp.mjs';
 import { FlowReceiver, udwHex } from './st2110.mjs';
 import { PCAP_DIR, RingCapture, Snapshot, epochNs, ipv4Udp, pcapRecord, writeSaved } from './pcap.mjs';
@@ -29,16 +32,24 @@ export class St2110Service {
   constructor(cfg, { send = () => {}, sendBin = () => {}, ptpNow = null, allowCapture = true } = {}) {
     this.id = `s${nextId++}`; this.cfg = cfg; this.send = send; this.sendBin = sendBin; this.ptpNow = ptpNow; this.allowCapture = allowCapture;
     this.snapshot = null; this.ring = null; this.receivers = [];
+    // several audio flows (#234): all of the first flow's sample rate, channels side by side
     const audio = cfg.flows.find((f) => f.essence.startsWith('audio'));
+    this.audioFlows = audio ? cfg.flows.filter((f) => f.essence.startsWith('audio') && f.clock === audio.clock) : [];
     this.audioFlow = audio ?? null;
-    this.packetizer = audio ? new AudioPacketizer(audio.clock, audio.channels, (b) => this.sendBin(b)) : null;
+    this.channels = this.audioFlows.reduce((n, f) => n + f.channels, 0);
+    this.packetizer = audio ? new AudioPacketizer(audio.clock, this.channels, (b) => this.sendBin(b)) : null;
+    this.merger = this.audioFlows.length > 1 ? new AudioMerger(this.audioFlows, (pcm, pos) => this.audio(pcm, pos)) : null;
     this.audioGaps = 0;
     this.lastVanc = 0; this.lastVancKey = '';
+    // S-ADM in 2110-41 Fast Metadata (#234, server/sadm.mjs)
+    this.sadm = null; this.sadmKey = ''; this.sadmAsm = new SadmAssembler((b) => gunzipSync(b));
     for (const f of cfg.flows) {
+      const k = this.audioFlows.indexOf(f);
       const r = new FlowReceiver(f, {
         iface: cfg.iface, iface2: cfg.iface2,
         onRaw: (i, b, rinfo) => this.tap(f, i, b, rinfo),
-        onAudio: f === audio ? (pcm, index) => this.audio(pcm, index) : undefined,
+        onAudio: k < 0 ? undefined : this.merger ? (pcm, index, ts0) => this.merger.push(k, pcm, index, ts0) : (pcm, index) => this.audio(pcm, index),
+        onFmx: f.essence === 'fmx41' ? (d) => this.fmx(d) : undefined,
         onAnc: f.essence === 'anc40' ? (a) => this.anc(f, a) : undefined,
         onError: (m) => this.send({ type: 'stats', message: m.message, code: m.code, params: m.params }),
       });
@@ -55,12 +66,14 @@ export class St2110Service {
   }
   /** info message of the frame protocol: sound only (width 0), proto 2 */
   info() {
-    const a = this.audioFlow, r = this.receivers.find((x) => x.flow === a);
+    const a = this.audioFlow, rs = this.audioFlows.map((f) => this.receivers.find((x) => x.flow === f));
     return {
       type: 'info', proto: 2, width: 0, height: 0, sourceWidth: 0, sourceHeight: 0, depth: 8, fps: 0, codec: 'st2110',
       audio: a ? {
-        sampleRate: a.clock, channels: a.channels, format: 'f32le', layout: r?.layout ?? '', codec: a.encoding, sourceSampleRate: a.clock, sourceChannels: a.channels,
-        channelOrder: r?.order.map((g) => ({ symbol: g.symbol, channels: g.channels, undeclared: !!g.undeclared })) ?? [],
+        // one flow: its layout; several: channels in flow order, the layout name only for one flow
+        sampleRate: a.clock, channels: this.channels, format: 'f32le', layout: rs.length === 1 ? rs[0]?.layout ?? '' : '', codec: a.encoding, sourceSampleRate: a.clock, sourceChannels: this.channels,
+        channelOrder: rs.flatMap((r) => r?.order.map((g) => ({ symbol: g.symbol, channels: g.channels, undeclared: !!g.undeclared })) ?? []),
+        flows: this.audioFlows.length,
       } : null,
       st2110: { id: this.id, flows: this.cfg.flows.map((f) => ({ essence: f.essence, encoding: f.encoding, clock: f.clock, channels: f.channels, paths: f.paths.length, name: f.name })), capture: this.allowCapture },
     };
@@ -73,6 +86,18 @@ export class St2110Service {
       p.flush(); p.index = index; this.audioGaps++;
     }
     p.push(Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength));
+  }
+  /** 2110-41 data items: an S-ADM document is reported when it changes (at most once a second otherwise) */
+  fmx({ items }) {
+    for (const it of items) {
+      const s = this.sadmAsm.push(it.data);
+      if (!s) continue;
+      this.sadm = s;
+      const key = JSON.stringify(s), now = Date.now();
+      if (key === this.sadmKey && now - (this.sadmAt ?? 0) < 1000) continue;
+      this.sadmKey = key; this.sadmAt = now;
+      this.send({ type: 'sadm', sadm: s });
+    }
   }
   anc(flow, { packets, ts, field }) {
     const list = packets.slice(0, 64).map((x) => ({ did: x.did, sdid: x.sdid, line: x.line, stream: x.s ? x.stream : 0, data: udwHex(x.udw), ...(x.checksumOk ? {} : { checksum: false }) }));
@@ -101,7 +126,7 @@ export class St2110Service {
   stats() {
     return {
       flows: this.receivers.map((r) => r.status()),
-      audioGaps: this.audioGaps, audioSent: this.packetizer?.packets ?? 0,
+      audioGaps: this.audioGaps, audioSent: this.packetizer?.packets ?? 0, audioFilled: this.merger?.filled ?? 0, sadm: this.sadm,
       capture: { snapshot: !!this.snapshot, ring: this.ring ? this.ring.status() : null },
     };
   }

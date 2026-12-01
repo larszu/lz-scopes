@@ -51,7 +51,7 @@ export async function launchApp(opts: { profile?: string; port?: number; lang?: 
     // Linux CI (xvfb, no GPU): no SUID sandbox helper, WebGL through SwiftShader
     args: [ROOT, ...(process.platform === 'linux' ? ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : process.env.LZS_E2E_SWIFTSHADER === '1' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])],
     cwd: ROOT,
-    env: { ...process.env, LZS_PORT: String(port), LZS_USER_DATA: profile, LZS_LANG: opts.lang ?? 'de', ELECTRON_ENABLE_LOGGING: '0', ...(opts.hidden ? { LZS_HIDDEN: '1' } : {}), ...opts.env },
+    env: { ...process.env, LZS_PORT: String(port), LZS_USER_DATA: profile, LZS_LANG: opts.lang ?? 'de', LZS_PTP_MONITOR: '0', ELECTRON_ENABLE_LOGGING: '0', ...(opts.hidden ? { LZS_HIDDEN: '1' } : {}), ...opts.env },
     timeout: 120_000,
   });
   const page = await app.firstWindow({ timeout: 120_000 });

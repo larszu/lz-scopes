@@ -10,6 +10,7 @@
 // the control token).
 
 import { NetInputs, INPUT_ID } from './inputs.mjs';
+import { InputRings } from './inputRing.mjs';
 import { NmosNode } from './nmos.mjs';
 import { Sender, videoFlow, audioFlow, ancFlow, sdiFlow, VIDEO_FORMATS } from './generator.mjs';
 
@@ -68,6 +69,7 @@ export class St2110Service {
   constructor({ dir, inputs = 2 } = {}) {
     this.inputs = new NetInputs({ dir, count: inputs, onChange: (inp) => this.nmos?.inputChanged(inp) });
     this.generators = new GeneratorPool({ onChange: () => this.nmos?.changed() });
+    this.rings = new InputRings({ file: (id) => this.inputs.file(id) });
     this.nmos = null;
   }
   async startNmos({ port, host = '0.0.0.0', registry = '', mdns = true }) {

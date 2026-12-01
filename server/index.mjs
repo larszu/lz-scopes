@@ -53,7 +53,10 @@ import { EventLog, eventsCsv, observePtp, observeRtp, tapStream } from './eventl
 import { METRICS_CONTENT_TYPE, metricsAccess, metricsText } from './metrics.mjs';
 import { parseSt2110Url } from './sdp.mjs';
 import { services as st2110Services, startSt2110 } from './st2110stream.mjs';
-import { savedPath } from './pcap.mjs';
+import { savedPath, writeSaved } from './pcap.mjs';
+import { AutoCapture } from './autocapture.mjs';
+import { OpsConfig, parseRtpWatch } from './opsConfig.mjs';
+import { TrapSender } from './snmp.mjs';
 import { St2110Service } from './st2110/service.mjs';
 import { InterfaceLoad } from './st2110/netif.mjs';
 
@@ -1247,7 +1250,7 @@ function startSt2110Input(ws, params, url) {
   if (!ffmpeg) return fail(ws, bmsg('ffmpeg.missing', 'ffmpeg not found'));
   const receiver = fileURLToPath(new URL('./st2110/receiver.mjs', import.meta.url));
   startHelperStream(ws, {
-    bin: process.execPath, args: [receiver, '--sdp-file', st2110().inputs.file(id), ...(inp.iface ? ['--iface', inp.iface] : [])],
+    bin: process.execPath, args: [receiver, '--sdp-file', st2110().inputs.file(id), ...(inp.iface ? ['--iface', inp.iface] : []), ...st2110().rings.args(id)],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, label: 'ST 2110', params,
     ctx: { ffmpeg, fail, outputSize, decodeParams, applyDecodeOverride, deviceOptions, now: clockNow, recorder: helperRecorder(ws, url, ffmpeg), onStats: (st) => st2110().inputs.setStats(id, st) },
   });
@@ -1276,8 +1279,61 @@ let streamSeq = 0;
 const STARTED = Date.now();
 let VERSION = '';
 try { VERSION = createRequire(import.meta.url)('../package.json').version ?? ''; } catch { /* not packaged with it */ }
-// PTP and RTP are polled once a second while the clock panel keeps the monitors running
+// PTP and RTP are polled once a second while a monitor runs: the permanent one (settings below) or
+// the one the clock panel keeps open
 setInterval(() => { observePtp(EVENTS, ptpMon ? ptpMon.status() : null); observeRtp(EVENTS, rtpMon ? rtpMon.status() : null); }, 1000).unref();
+
+// ---- operations settings (server/opsConfig.mjs, #239, #232): permanent PTP/RTP monitor,
+// SNMP traps, automatic pcap save on an event. GET/PUT /api/events/settings.
+// Command line / environment: --no-ptp-monitor (LZS_PTP_MONITOR=0), --rtp-watch <group:port[@num/den]> (LZS_RTP_WATCH)
+const cliOps = () => ({ ptpMonitor: !args.includes('--no-ptp-monitor') && process.env.LZS_PTP_MONITOR !== '0', rtpWatch: arg('rtp-watch', process.env.LZS_RTP_WATCH ?? '') });
+let OPS = new OpsConfig({ start: cliOps() });
+let trapSender = null, rtpFromPanel = false, rtpKey = '';
+EVENTS.on((e) => trapSender?.onEvent(e));
+
+/** Rings that an automatic save reads: the audio/ANC services and the network video inputs. */
+const captureRings = () => [
+  ...[...st2110Services.values()].filter((s) => s.ring).map((s) => ({ id: s.id, save: (w) => s.ring.save(w) })),
+  ...(ST2110 ? ST2110.rings.active().map((id) => ({ id, save: (w) => ST2110.rings.save(id, w) })) : []),
+];
+const AUTO = new AutoCapture({ log: EVENTS, rings: captureRings, write: (name, data) => writeSaved(name, data), settings: () => OPS.get().autoCapture });
+
+/** Brings monitors and traps in line with the settings (start and every change). */
+function applyOps() {
+  const s = OPS.get();
+  trapSender?.stop(); trapSender = null;
+  if (s.snmp.enabled && s.snmp.target) trapSender = new TrapSender({ target: s.snmp.target, community: s.snmp.community, base: s.snmp.oid, kinds: s.snmp.kinds, started: STARTED });
+  if (s.ptpMonitor) { if (!ptpMon) ensurePtp('', false).catch(() => {}); }
+  else if (!clockClients.size) { ptpMon?.stop(); ptpMon = null; ptpKey = ''; }
+  // an RTP stream the clock panel chose stays; the permanent one comes back when the panel lets go
+  if (!rtpFromPanel) {
+    const want = parseRtpWatch(s.rtpWatch);
+    const key = want ? `${want.group}:${want.port}@${want.rateNum}/${want.rateDen}` : '';
+    if (key !== rtpKey || (!key && rtpMon)) {
+      rtpMon?.stop(); rtpMon = null; rtpKey = key;
+      if (want) rtpMon = new RtpMonitor({ group: want.group, port: want.port, iface: '', rateNum: want.rateNum, rateDen: want.rateDen, ptpNow: () => clockNow().seconds }).start();
+    }
+  }
+}
+OPS.on(applyOps);
+
+function handleOpsSettings(req, res) {
+  const send = (code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
+  const problem = accessProblem(req);
+  if (problem) return send(problem.status, { ok: false, error: problem.error });
+  const status = () => ({ trapsSent: trapSender?.sent ?? 0, trapError: trapSender?.error ?? '', autoSaved: AUTO.saved, ptpRunning: !!ptpMon?.running, rtpRunning: !!rtpMon });
+  if (req.method === 'GET') return send(200, { ok: true, settings: OPS.get(), status: status() });
+  if (req.method !== 'PUT' && req.method !== 'POST') return send(405, { ok: false, error: 'GET or PUT' });
+  if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return send(415, { ok: false, error: 'Content-Type: application/json' });
+  let body = '';
+  req.on('data', (d) => { body += d; if (body.length > 16 * 1024) req.destroy(); });
+  req.on('end', () => {
+    let m;
+    try { m = JSON.parse(body); } catch { return send(400, { ok: false, error: 'Invalid JSON' }); }
+    const r = OPS.update(m);
+    send(r.errors.length ? 400 : 200, { ok: !r.errors.length, ...(r.errors.length ? { error: r.errors.join('; ') } : {}), settings: r.settings, status: status() });
+  });
+}
 
 function handleOps(req, res, path) {
   const problem = metricsAccess({ remote: req.socket.remoteAddress, token: CONTROL_TOKEN, presented: presentedToken(req), origin: req.headers.origin, host: req.headers.host });
@@ -1303,6 +1359,7 @@ function handleOps(req, res, path) {
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? '/', 'http://x').pathname;
   if (path === '/allow') return handleAllow(req, res);
+  if (path === '/api/events/settings') return handleOpsSettings(req, res);
   if (path === '/metrics' || path === '/api/events') return handleOps(req, res, path);
   if (path === '/api/clock-access') {
     if (req.method === 'OPTIONS') {
@@ -1536,7 +1593,10 @@ clockWss.on('connection', (ws) => {
       cfg = { iface, delayReq: m.delayReq === true };
       ensurePtp(cfg.iface, cfg.delayReq).catch(() => {});
     } else if (m.type === 'rtp') {
-      rtpMon?.stop(); rtpMon = null;
+      rtpMon?.stop(); rtpMon = null; rtpKey = '';
+      // the panel's choice rules while it is open; "off" gives the permanent watch back
+      rtpFromPanel = !m.off;
+      if (m.off) applyOps();
       const port = Number(m.port), num = Number(m.rateNum) || 25, den = Number(m.rateDen) || 1;
       if (!m.off && isMulticastV4(m.group) && port >= 1024 && port <= 65535) {
         rtpMon = new RtpMonitor({ group: m.group, port, iface: cfg.iface, rateNum: num, rateDen: den, ptpNow: () => clockNow().seconds }).start();
@@ -1546,7 +1606,12 @@ clockWss.on('connection', (ws) => {
   ws.on('close', () => {
     clearInterval(tick);
     clockClients.delete(ws);
-    if (!clockClients.size) clockStopTimer = setTimeout(() => { ptpMon?.stop(); ptpMon = null; ptpKey = ''; rtpMon?.stop(); rtpMon = null; }, 5000);
+    if (!clockClients.size) clockStopTimer = setTimeout(() => {
+      // the permanent monitor (settings) keeps running; otherwise the panel's monitors stop with it
+      rtpMon?.stop(); rtpMon = null; rtpKey = ''; rtpFromPanel = false;
+      if (!OPS.get().ptpMonitor) { ptpMon?.stop(); ptpMon = null; ptpKey = ''; }
+      applyOps();
+    }, 5000);
   });
 });
 
@@ -1592,6 +1657,16 @@ function handleSt2110Http(req, res, path) {
     req.on('end', () => {
       let m;
       try { m = JSON.parse(body); } catch { return send(400, { ok: false, error: 'Invalid JSON' }); }
+      // a network video input (st2110:net1 …): its helper process keeps the ring (#232)
+      const inputId = String(m?.id ?? '');
+      if (st2110().inputs.get(inputId)) {
+        if (path === '/api/st2110/ring') return send(200, { ok: true, ring: st2110().rings.set(inputId, m.mode === 'on', { seconds: Number(m.seconds) || 60, mb: Number(m.mb) || 200 }) });
+        const data = st2110().rings.status(inputId) ? st2110().rings.save(inputId) : null;
+        if (!data || data.length <= 24) return send(409, { ok: false, error: st2110().rings.status(inputId) ? 'Nothing captured yet (is the input connected and receiving?)' : 'Rolling capture is off' });
+        const name = `lz-scopes-${inputId}-ring-${new Date().toISOString().replace(/[:]/g, '-').replace(/\..*$/, '')}.pcap`;
+        writeSaved(name, data);
+        return send(200, { ok: true, file: name, bytes: data.length, url: `/api/st2110/file?name=${encodeURIComponent(name)}` });
+      }
       const svc = st2110Services.get(String(m?.id ?? '')) ?? (st2110Services.size === 1 ? [...st2110Services.values()][0] : null);
       if (!svc) return send(404, { ok: false, error: 'No such service' });
       try {
@@ -1770,6 +1845,8 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
   // a file that is not there must not keep the bridge from starting (CLI, LZS_MEDIA_FILE)
   if (mediaFiles) for (const f of mediaFiles) { try { addMediaFile(f); } catch (e) { console.warn(`media file not released: ${e.message}`); } }
   if (controlToken !== undefined) CONTROL_TOKEN = controlToken;
+  if (configDir) OPS = new OpsConfig({ file: join(configDir, 'events.json'), start: cliOps() });
+  OPS.on(applyOps);
   if (configDir && !ST2110) ST2110 = new St2110Service({ dir: join(configDir, 'st2110') });
   DEV = dev;
   return new Promise((ok, fail) => {
@@ -1778,6 +1855,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
       const p = server.address().port;
       // the iPhone/iPad app finds a bridge that listens on the network via Bonjour (server/bonjour.mjs)
       const mdns = await announce({ port: p, host });
+      applyOps();
       // NMOS node (IS-04/IS-05) only on request: it opens its own port on the network
       let nmos = null;
       if (nmosPort > 0) {

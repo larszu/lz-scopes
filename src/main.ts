@@ -2260,7 +2260,7 @@ function drawAll(now: number) {
     strips.set(s, { step: Math.min(had?.step ?? Infinity, so.step), span: Math.max(had?.span ?? 0, so.count * so.step) });
     if (so.wave === 'luma' || (so.wave === 'auto' && !s.audio)) s.sampleHistory(now);
   }
-  strips.forEach(({ step, span }, s) => s.sampleStills(now, Math.ceil(span / step), step));
+  strips.forEach(({ step, span }, s) => s.sampleStills(now, Math.ceil(span / step) + 1, step));
 
   // CRT persistence still fading: redraw those panels although nothing else changed
   for (const k of renderer.settling) panelSigs.delete(Number(k.slice(1)));

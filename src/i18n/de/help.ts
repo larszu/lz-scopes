@@ -337,5 +337,11 @@ export default {
   'help.sdi.try': "Einen DeckLink-Eingang hinzufügen (Quellen → DeckLink…) mit SDI-Signal und dieses Panel öffnen.",
   'help.sdi.check': "die ST-352-Zeile zeigt das Format, das die Quelle ausgibt (etwa 1080p50, 4:2:2, 10 bit), und keine gelbe Zeile, sobald Übertragung und Matrix übereinstimmen.",
   'help.sdi.pitfall': "Wandler und Recorder schreiben ST 352 oft um oder lassen es weg – eine fehlende oder falsche Kennung sagt mehr über die Kette als über die Kamera. Noch nicht mit einer Karte getestet (#116).",
+  'help.greenscreen.one': 'Prüft einen grünen oder blauen Screen fürs Chroma-Keying: gleichmäßiges Licht, Farbe, Spill auf dem Vordergrund, Matte-Qualität und ein Live-Key.',
+  'help.greenscreen.what': 'Ein Key ist nur so sauber wie der Screen und das Licht auf der Person. Das Panel misst den Screen gegen seinen eigenen Median, markiert Spill und zeigt das Ergebnis mit Ersatzhintergrund; mehrere Kameras lassen sich vergleichen.',
+  'help.greenscreen.read': 'Heatmap: Grün ist gleichmäßig, Blau dunkler, Rot heller als der Median des Screens.\nSpill: Gelb bis Rot auf Vordergrund und Kanten.\nKey-Qualität: graue Matte, magentafarbene Kanten, bernsteinfarbene Lecks.\nDie Zahlen: Farbton, Sättigung, Helligkeitsstreuung in Blenden, Spill-Anteil, Kanten-Anteil.',
+  'help.greenscreen.try': 'Testbild „Greenscreen (ungleichmäßig, mit Person)“, dann die Ansicht von Gleichmäßigkeit auf Spill und Live-Key stellen.',
+  'help.greenscreen.check': 'Die Heatmap zeigt eine helle Mitte und eine dunkle ferne Ecke, das Urteil lautet „ungleichmäßig“; die Spill-Ansicht markiert den Rand der Person.',
+  'help.greenscreen.pitfall': 'Der Screen wird an seiner Farbe erkannt: eine grüne Wand, grüne Kleidung oder eine grüne Spiegelung zählen als Screen.',
   // --- end scope texts ---
 } satisfies Translation<typeof en>;

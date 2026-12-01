@@ -57,6 +57,8 @@ import { lightControlState } from './opple/target';
 import { isLight, LIGHT_SCOPES, lightPanelSettings } from './opple/panelSettings';
 import { ledSettings, pictureSize } from './led/wall';
 import { Renderer, type PictureMode, type SkinRange } from './renderer';
+import { gsSettingsRows, zoneSettingsRows } from './greenscreen/ui';
+import { isZoneMode } from './greenscreen/zones';
 import { GREEN_DEFAULT } from './match/core';
 import { greenSettings, matchPanelSettings, targetEditor, type MatchUi } from './match/ui';
 import { openChartCorners } from './match/chartUi';
@@ -1712,6 +1714,9 @@ function panelSettings(p: PanelState): Node[] {
     global(SET.skinHue);
     rows.push(hint(t('skinall.hint')));
   }
+  if (p.scope === 'greenscreen') {
+    rows.push(...gsSettingsRows(p.gs, { set: (patch, rebuild) => { p.gs = { ...p.gs, ...patch }; save(); if (rebuild) refreshPanelSettings(p); }, sources, http: () => bridgeUrl().replace(/^ws/, 'http') }));
+  }
   if (p.scope === 'drift') {
     const dr = p.drift ?? {};
     const chosen = new Set(dr.sources ?? []);
@@ -1773,7 +1778,9 @@ function panelSettings(p: PanelState): Node[] {
     row(t('panel.hdr10'), button(t('panel.hdr10Reset'), () => { panelSource(p)?.resetLightLevel(); }, { small: true, title: t('panel.hdr10Title') }));
   }
   if (p.scope === 'picture') {
-    row('Overlay', select(p.picture, [['normal', t('panel.ov.normal')], ['false', t('settings.scopes.falseColour')], ['zebra', 'Zebra'], ['clip', 'Clipping'], ['skin', t('panel.ov.skin')], ['green', t('panel.ov.green')], ['luma', 'Luma'], ['gamut', t('panel.ov.gamut')], ['r103', 'EBU R 103'], ['neutral', t('panel.ov.neutral')], ['peaking', t('focus.overlay')]], (v) => { p.picture = v as PictureMode; save(); refreshHeads(); }));
+    row('Overlay', select(p.picture, [['normal', t('panel.ov.normal')], ['false', t('settings.scopes.falseColour')], ['zebra', 'Zebra'], ['clip', 'Clipping'], ['skin', t('panel.ov.skin')], ['green', t('panel.ov.green')], ['luma', 'Luma'], ['gamut', t('panel.ov.gamut')], ['r103', 'EBU R 103'], ['neutral', t('panel.ov.neutral')], ['peaking', t('focus.overlay')],
+      ['zone916', t('scope.ov.zone916')], ['zone45', t('scope.ov.zone45')], ['zone11', t('scope.ov.zone11')], ['thirds', t('scope.ov.thirds')], ['letterbox', t('scope.ov.letterbox')]], (v) => { p.picture = v as PictureMode; save(); refreshHeads(); refreshPanelSettings(p); }));
+    if (isZoneMode(p.picture)) rows.push(...zoneSettingsRows(p.picture, p.zone?.ratio, (r) => { p.zone = { ...p.zone, ratio: r }; save(); }, { http: () => bridgeUrl().replace(/^ws/, 'http') }));
     const ab = p.ab ?? { mode: 'off' as const, b: 'stage:cst', pos: 0.5, gain: 4 };
     const setAb = (patch: Partial<NonNullable<PanelState['ab']>>, rebuild = false) => {
       const wasOn = splitOn(p);

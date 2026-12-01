@@ -7,6 +7,7 @@ import { kWeightingPowerGain } from './dsp/kweight';
 import { DEFAULT_GEN, expectedSine, type GenConfig, type Signal } from './dsp/signals';
 import { LoudnessMeter } from './dsp/loudness';
 import { LevelMeter } from './dsp/meters';
+import { BALLISTICS, type Ballistic } from './dsp/ballistics';
 import { ALL_CASES, type CaseResult } from './dsp/testsignals';
 import { canDownmix, listenFor, parseListen } from './dsp/downmix';
 import { toDb } from './dsp/truepeak';
@@ -306,6 +307,10 @@ export function audioPanelSettings(p: PanelState, save: () => void, refresh: () 
   const row = (label: string, ...kids: Kid[]) => rows.push(field(label, ...kids));
   const pick = <K extends keyof AudioPanelOptions>(k: K, opts: [string, string][], parse: (s: string) => AudioPanelOptions[K]) =>
     select(String(v(k)), opts, (s) => { o[k] = parse(s); save(); });
+  if (p.scope === 'audio-meter') {
+    row(t('audio.set.ballistic'), pick('ballistic', BALLISTICS.map((b) => [b, t(`audio.bal.${b}`)] as [string, string]), (s) => s as Ballistic));
+    rows.push(hint(t('audio.set.ballisticHint')));
+  }
   if (p.scope === 'audio-meter' || p.scope === 'audio-loudness') {
     row(t('audio.set.scale'), pick('scale', [['ebu9', 'EBU +9 (−18 … +9 LU)'], ['ebu18', 'EBU +18 (−36 … +18 LU)']], (s) => s as 'ebu9'));
     row(t('audio.set.display'), pick('rel', [['false', t('audio.set.abs')], ['true', t('audio.set.rel')]], (s) => s === 'true'));
@@ -326,6 +331,7 @@ export function audioPanelSettings(p: PanelState, save: () => void, refresh: () 
     rows.push(hint(t('audio.set.phaseHint')));
   }
   if (p.scope === 'audio-meter' || p.scope === 'audio-surround') {
+    row(t('audio.set.map'), textInput(v('map'), (s) => { o.map = s.trim(); save(); refresh(); }, { placeholder: '1,2,3,4,5,6', title: t('audio.set.mapTitle'), mono: true }));
     row(t('audio.set.labels'), textInput(v('labels'), (s) => { o.labels = s.trim(); save(); }, { placeholder: 'L, R, C, LFE, Ls, Rs', title: t('audio.set.labelsTitle'), mono: true }));
   }
   if (p.scope === 'audio-surround' || p.scope === 'audio-field') {

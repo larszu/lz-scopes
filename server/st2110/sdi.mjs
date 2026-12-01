@@ -12,6 +12,11 @@
 // From knowledge, not from a document opened here (SMPTE ST 274/296/292-1 are not free):
 // - horizontal totals (PL) per format and rate, HD-SDI word interleave C/Y (Cb Y Cr Y …,
 //   TRS doubled: 3FF 3FF 000 000 000 000 XYZ XYZ), LN/CRC words after EAV, XYZ = 1 F V H P3 P2 P1 P0 0 0.
+// - SMPTE ST 292-1 line CRC: CRC-18, generator x^18 + x^5 + x^4 + 1, one for the Y and one for the
+//   C word stream, start value 0, bits fed LSB first; it covers the active video words after the
+//   SAV through EAV and LN1 and sits right after LN (CR0 = CRC bits 0–8, CR1 = bits 9–17, b9 = NOT b8).
+//   In a frame that starts with EAV this is the active picture of the block before. Checked only
+//   against this file's own generator, not against a third-party device.
 //   The XYZ example 0x2D8 of Fig. 5 (F=0, V=1, H=1) is a unit test of the protection bits.
 
 export const HBRMT_PAYLOAD = 1376;
@@ -82,6 +87,36 @@ export function xyz(f, v, h) {
   return 0x200 | (f << 8) | (v << 7) | (h << 6) | ((v ^ h) << 5) | ((f ^ h) << 4) | ((f ^ v) << 3) | ((f ^ v ^ h) << 2);
 }
 
+/** CRC-18 table for one 10-bit word, LSB first (reflected form of x^18 + x^5 + x^4 + 1 = 0x23000). */
+const CRC_TABLE = Uint32Array.from({ length: 1024 }, (_, w) => {
+  let crc = w;
+  for (let b = 0; b < 10; b++) crc = crc & 1 ? (crc >>> 1) ^ 0x23000 : crc >>> 1;
+  return crc;
+});
+/** CRC-18 (x^18 + x^5 + x^4 + 1, LSB first) over every second word of `words` from `from` (excl. `to`). */
+export function crc18(words, from, to, crc = 0) {
+  for (let i = from; i < to; i += 2) crc = (crc >>> 10) ^ CRC_TABLE[(crc ^ words[i]) & 0x3ff];
+  return crc;
+}
+/** CRC → the two 10-bit words CR0, CR1 (b9 = NOT b8). */
+export const crcWords = (crc) => { const nb8 = (w) => w | ((((w >> 8) & 1) ^ 1) << 9); return [nb8(crc & 0x1ff), nb8((crc >> 9) & 0x1ff)]; };
+
+/**
+ * Y and C CRC of the line block `l` (starting with EAV): the active words of block l−1 (the last
+ * block for the first), then EAV and LN of block l. Returns { y, c }.
+ */
+export function lineCrc(words, g, l) {
+  const prev = ((l - 1 + g.lines) % g.lines) * g.wordsPerLine, base = l * g.wordsPerLine;
+  const actStart = prev + g.wordsPerLine - g.width * 2, actEnd = prev + g.wordsPerLine;
+  const out = {};
+  for (const [k, off] of [['c', 0], ['y', 1]]) {
+    let crc = crc18(words, actStart + off, actEnd);
+    crc = crc18(words, base + off, base + 12, crc); // EAV (8) and LN (4), interleaved C/Y
+    out[k] = crc;
+  }
+  return out;
+}
+
 /** 10-bit words packed MSB first (§6.5) → Uint16Array. */
 export function unpackWords(bytes, count) {
   const out = new Uint16Array(count);
@@ -114,7 +149,7 @@ export class SdiAssembler {
   constructor({ onFrame, onFormat = () => {}, deliverBroken = false }) {
     Object.assign(this, { onFrame, onFormat, deliverBroken });
     this.geo = null; this.key = ''; this.chunks = []; this.bytes = 0; this.gap = false; this.lastSeq = null; this.frCount = null;
-    this.frames = 0; this.broken = 0; this.packets = 0; this.unsupported = 0; this.trsErrors = 0;
+    this.frames = 0; this.broken = 0; this.packets = 0; this.unsupported = 0; this.trsErrors = 0; this.crcErrors = 0;
   }
   push(pkt) {
     this.packets++;
@@ -143,10 +178,10 @@ export class SdiAssembler {
     this.chunks = []; this.bytes = 0; this.gap = false; this.frCount = null;
     if (broken) this.broken++;
     if (broken && !this.deliverBroken) return;
-    const { v210, trsErrors } = extractActive(data, g);
-    this.trsErrors += trsErrors;
+    const { v210, trsErrors, crcErrors } = extractActive(data, g);
+    this.trsErrors += trsErrors; this.crcErrors += crcErrors;
     this.frames++;
-    this.onFrame(v210, { geometry: g, broken, trsErrors });
+    this.onFrame(v210, { geometry: g, broken, trsErrors, crcErrors });
   }
 }
 
@@ -156,10 +191,13 @@ export function extractActive(data, g) {
   const activeWords = g.width * 2;
   const rowWords = Math.ceil(g.width / 48) * 32;
   const out = new Uint32Array(rowWords * g.height);
-  let trsErrors = 0;
+  let trsErrors = 0, crcErrors = 0;
   const rows = [0, 0];
   for (let l = 0; l < g.lines; l++) {
     const base = l * g.wordsPerLine;
+    // line CRC (ST 292-1) of the Y and C streams: words 12–15 after the EAV
+    const crc = lineCrc(words, g, l), [yc0, yc1] = crcWords(crc.y), [cc0, cc1] = crcWords(crc.c);
+    if (words[base + 12] !== cc0 || words[base + 13] !== yc0 || words[base + 14] !== cc1 || words[base + 15] !== yc1) crcErrors++;
     // EAV at the start of every line (the frame starts with the EAV before line 1)
     if (words[base] !== 0x3ff || words[base + 1] !== 0x3ff || words[base + 2] || words[base + 3] || words[base + 4] || words[base + 5] || !((words[base + 6] >> 6) & 1)) { trsErrors++; continue; }
     const sav = base + g.wordsPerLine - activeWords - 8;
@@ -174,14 +212,14 @@ export function extractActive(data, g) {
     let s = sav + 8, wi = row * rowWords;
     for (let k = 0; k < activeWords; k += 3, s += 3) out[wi++] = words[s] | ((words[s + 1] ?? 0) << 10) | ((words[s + 2] ?? 0) << 20);
   }
-  return { v210: Buffer.from(out.buffer), trsErrors };
+  return { v210: Buffer.from(out.buffer), trsErrors, crcErrors };
 }
 
 /**
  * One SDI frame (10-bit words) from active rows (`row(i)` → Uint16Array of Cb Y Cr Y …), for
  * the generator. HANC/VANC carry blanking (C 200h, Y 040h). [Wissen] Active line ranges of
  * ST 274/296: 1080p lines 42–1121, 1080i 21–560 and 584–1123, 720p 26–745. LN carries the line
- * number; the CRC words are a fixed 200h (not computed – a gateway that checks CRC counts errors).
+ * number; the CRC words follow ST 292-1 (lineCrc, computed once the whole frame is laid out).
  */
 export function buildSdiFrame(g, row) {
   const words = new Uint16Array(g.wordsPerLine * g.lines);
@@ -199,7 +237,7 @@ export function buildSdiFrame(g, row) {
     // LN0: b8–b2 = L6–L0; LN1: b5–b2 = L10–L7; b9 = NOT b8
     const ln0 = ((line & 0x7f) << 2), ln1 = (((line >> 7) & 15) << 2);
     const nb8 = (w) => w | ((((w >> 8) & 1) ^ 1) << 9);
-    words.set([nb8(ln0), nb8(ln0), nb8(ln1), nb8(ln1), 0x200, 0x200, 0x200, 0x200], base + 8);
+    words.set([nb8(ln0), nb8(ln0), nb8(ln1), nb8(ln1)], base + 8);
     const sav = base + g.wordsPerLine - activeWords - 8;
     for (let i = base + 16; i < sav; i += 2) { words[i] = 0x200; words[i + 1] = 0x040; }
     words.set([0x3ff, 0x3ff, 0, 0, 0, 0, savw, savw], sav);
@@ -209,6 +247,11 @@ export function buildSdiFrame(g, row) {
     } else {
       for (let i = sav + 8; i < base + g.wordsPerLine; i += 2) { words[i] = 0x200; words[i + 1] = 0x040; }
     }
+  }
+  // CRC needs the active words of the block before: second pass over the finished frame
+  for (let l = 0; l < g.lines; l++) {
+    const crc = lineCrc(words, g, l), [y0, y1] = crcWords(crc.y), [c0, c1] = crcWords(crc.c);
+    words.set([c0, y0, c1, y1], l * g.wordsPerLine + 12);
   }
   return words;
 }

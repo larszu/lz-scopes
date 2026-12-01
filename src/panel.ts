@@ -43,6 +43,7 @@ import { drawSimulcastPanel, type SimulcastSettings } from './simulcastPanel';
 import { drawEncoderPanel, type EncoderSettings } from './encoderPanel';
 import { drawLensPanel, type LensSettings } from './lensPanel';
 import { drawSdiPanel } from './sdiPanel';
+import { drawNetTimingPanel } from './st2110Timing';
 import { num, t } from './i18n';
 import { IDENTITY, isIdentity, viewRect, waveRange, type View, type ViewLimits } from './view';
 import { GHOST_CSS, GHOST_TINT, deltaRows, ghostChannels, hasGhost, histOf, levelDeltas, traceLevels } from './ghost';
@@ -657,6 +658,8 @@ export function panelSignature(p: PanelState, src: Source | null, body: Rect, o:
     : p.scope === 'cie' && p.gamutShare !== false ? `|c${Math.floor(Date.now() / 500)}`
     // SDI signal info: VANC records arrive beside the frames and go stale
     : p.scope === 'sdi' ? `|v${src?.vanc?.at ?? 0}:${Math.floor(Date.now() / 1000)}`
+    // packet timing: the bridge sends new numbers once a second (#229)
+    : p.scope === 'ipnet' ? `|n${Math.floor(Date.now() / 500)}`
     // picture history: new stills, sound at 20 Hz of audio time, luma samples
     : p.scope === 'strip' ? `|p${src?.stills.version}:${src?.audio ? Math.floor(src.audio.frames / (src.audio.fs / 20)) : ''}:${src?.history.version}`
     : p.scope === 'qclog' ? `|q${qcLog.version}:${Math.floor(Date.now() / 1000)}` : '';
@@ -774,6 +777,11 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
     renderer.clearRect(body);
     const { all, list } = chartSources(p, o);
     drawChartPanel(ctx, body.w, body.h, p.chart, all, list, o.ref?.source()?.id, o.emptyText ?? t('panel.draw.addSource'));
+    return;
+  }
+  if (p.scope === 'ipnet') {
+    renderer.clearRect(body);
+    drawNetTimingPanel(ctx, body.w, body.h, src, o.emptyText ?? t('panel.draw.addSource'));
     return;
   }
   if (p.scope === 'sdi') {

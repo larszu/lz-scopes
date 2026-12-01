@@ -27,6 +27,7 @@ import { performance } from 'node:perf_hooks';
 import { parseRtp, seqDiff, ReorderBuffer } from './rtp.mjs';
 import { parseChannelOrder, layoutOf } from './sdp.mjs';
 import { bmsg, field } from './messages.mjs';
+import { FlowStats } from './st2110/timing.mjs';
 
 // ---- 2110-30 / -31 audio
 
@@ -282,6 +283,8 @@ export class FlowReceiver {
     Object.assign(this, { flow, iface, iface2, onAudio, onAnc, onFmx, onRaw, onError });
     this.sockets = []; this.errors = [];
     this.dup = new DupEvaluator({ clock: flow.clock, paths: flow.paths.length });
+    // packet timing of the merged flow (first copies), as for video (#229): IAT, burstiness, loss per second
+    this.timing = new FlowStats({ clock: flow.clock || 48000 });
     this.reorder = new ReorderBuffer((pkt, gap) => this.deliver(pkt, gap), { window: 64, maxWaitMs: 20 });
     this.packets = 0; this.badRtp = 0; this.ptMismatch = 0; this.payloadErrors = 0; this.ssrc = null; this.ssrcChanges = 0;
     this.audio = flow.essence?.startsWith('audio') ? { v: 0, b: 0, parity: 0, frames: 0, ts0: null, wraps: 0, lastTs: null, expected: null, overlap: 0 } : null;
@@ -334,7 +337,7 @@ export class FlowReceiver {
     if (this.ssrc !== null && r.ssrc !== this.ssrc) this.ssrcChanges++;
     this.ssrc = r.ssrc;
     this.packets++;
-    if (this.dup.push(i, r, rx, b.length)) this.reorder.push(r);
+    if (this.dup.push(i, r, rx, b.length)) { this.timing.packet(rx / 1000, r, b.length); this.reorder.push(r); }
   }
   deliver(r, gap) {
     try {
@@ -395,7 +398,7 @@ export class FlowReceiver {
       packets: this.packets, badRtp: this.badRtp, ptMismatch: this.ptMismatch, payloadErrors: this.payloadErrors, ssrcChanges: this.ssrcChanges,
       lost: this.reorder.lost, reordered: this.reorder.reordered,
       dup: f.paths.length > 1 ? this.dup.status(now) : null,
-      jitterMs: (this.dup.path[0].jitter / f.clock) * 1000,
+      jitterMs: (this.dup.path[0].jitter / f.clock) * 1000, timing: this.timing.status(),
       ...(this.audio ? { audio: { frames: this.audio.frames, validity: this.audio.v, blocks: this.audio.b, parity: this.audio.parity, overlap: this.audio.overlap, order: this.order.map((g) => g.symbol) } } : {}),
       ...(this.anc ? { anc: { frames: this.anc.frames, packets: this.anc.packets, checksum: this.anc.checksum, parity: this.anc.parity, fieldErr: this.anc.fieldErr, types: Object.fromEntries(this.anc.types) } } : {}),
       ...(this.fmx ? { fmx: { items: this.fmx.items, types: Object.fromEntries(this.fmx.types) } } : {}),

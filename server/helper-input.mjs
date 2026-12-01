@@ -33,6 +33,8 @@ export const HELPER_PIXELS = {
   // NDI P216: 16-bit Y plane, then interleaved 16-bit CbCr (4:2:2)
   p216le: { args: ['-f', 'rawvideo', '-pix_fmt', 'p216le'], bytes: (w, h) => w * h * 4 },
   rgb48le: { args: ['-f', 'rawvideo', '-pix_fmt', 'rgb48le'], bytes: (w, h) => w * h * 6 },
+  // ST 2110-20 4:4:4 Y'CbCr (server/st2110/video.mjs): planes Y, Cb, Cr, codes shifted to 16 bit
+  yuv444p16le: { args: ['-f', 'rawvideo', '-pix_fmt', 'yuv444p16le'], bytes: (w, h) => w * h * 6 },
   bgra: { args: ['-f', 'rawvideo', '-pix_fmt', 'bgra'], bytes: (w, h) => w * h * 4 },
   bgr0: { args: ['-f', 'rawvideo', '-pix_fmt', 'bgr0'], bytes: (w, h) => w * h * 4 },
   rgba: { args: ['-f', 'rawvideo', '-pix_fmt', 'rgba'], bytes: (w, h) => w * h * 4 },
@@ -403,9 +405,16 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
         helperDropped += broken;
         const was = losing;
         losing = broken > 0;
+        // the flow with its packet timing goes to the browser every second (timing panel, #229)
+        const net = c.flow ? { st2110: { flows: [c.flow], audioGaps: 0, audioSent: 0, capture: null } } : {};
         if (broken > 0) status = bmsg('st2110.broken', `ST 2110: ${broken} incomplete frames in the last second (${c.timing?.lost ?? 0} packets lost so far)`, { n: broken, lost: Number(c.timing?.lost) || 0 });
         else if (was) status = bmsg('st2110.recovered', 'ST 2110: complete frames again');
-        else return;
+        else {
+          if (c.flow && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, helper: helperStats, ...net }));
+          return;
+        }
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, ...toMsg(status), helper: helperStats, ...net }));
+        return;
       } else if (m.code === 'ndi.stats') {
         // NDI counters once a second: losses go into `dropped`; text only while pictures get lost
         const c = m.params ?? {};

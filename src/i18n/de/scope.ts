@@ -41,6 +41,7 @@ export default {
   'scope.name.encoder': 'Encoder-Konfidenz',
   'scope.name.lens': 'Objektiv-Fingerabdruck',
   'scope.name.sdi': 'SDI-Signalinfo',
+  'scope.name.ipnet': 'Paket-Timing (ST 2110)',
   'scope.name.audio-meter': 'Audio Pegel & Lautheit',
   'scope.name.audio-loudness': 'Audio Lautheitsverlauf',
   'scope.name.audio-spectrum': 'Audio Spektrum',

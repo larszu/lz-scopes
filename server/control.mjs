@@ -14,7 +14,7 @@ export const OVERLAY_SCOPES = ['wf-luma', 'wf-color', 'wf-skin', 'wf-rgb', 'para
 export const AUDIO_SCOPES = ['audio-meter', 'audio-loudness', 'audio-spectrum', 'audio-phase', 'audio-check', 'audio-surround', 'audio-field', 'audio-spl', 'audio-rta'];
 /** Opple Light Master views (src/opple/scopes.ts) */
 export const LIGHT_SCOPES = ['light-cie', 'light-vector', 'light-bands', 'light-trend', 'light-map', 'light-spectrum', 'light-swatch'];
-export const PANEL_SCOPES = ['picture', ...OVERLAY_SCOPES, 'vector3', 'wf-green', 'match', 'diamond', 'cube', 'surface', 'satlum', 'chplot', 'minmax', 'timeline', 'strip', 'qclog', 'stats', 'simulcast', 'encoder', 'lens', 'sdi', 'tiles', 'noise', 'wshading', 'skinall', 'chart', 'drift', 'shguide', ...AUDIO_SCOPES, 'clock', 'genlock', ...LIGHT_SCOPES];
+export const PANEL_SCOPES = ['picture', ...OVERLAY_SCOPES, 'vector3', 'wf-green', 'match', 'diamond', 'cube', 'surface', 'satlum', 'chplot', 'minmax', 'timeline', 'strip', 'qclog', 'stats', 'simulcast', 'encoder', 'lens', 'sdi', 'ipnet', 'tiles', 'noise', 'wshading', 'skinall', 'chart', 'drift', 'shguide', ...AUDIO_SCOPES, 'clock', 'genlock', ...LIGHT_SCOPES];
 export const OUTPUT_VIEWS = ['grid', 'panel', 'clean', 'overlay'];
 export const TRANSPORT_OPS = ['play', 'pause', 'toggle', 'stop', 'next', 'prev', 'forward', 'rewind', 'start', 'end'];
 const MODES = ['toggle', 'on', 'off'];
@@ -58,8 +58,17 @@ export const COMMANDS = {
   'ring.save': 'Save the ring buffers of all sources with one time mark: pre (s, optional), post (s, optional)',
   'record.mark': 'Marker in the running recordings: label (optional), source (optional; none = all)',
   'record.event': 'Event in the companion file of the running recordings: kind (letters, digits, _ . -), data (JSON value), source (optional)',
+  'st2110.gen.list': 'ST 2110 test signal generators of the bridge: list (result: id, label, kind, running)',
+  'st2110.gen.start': 'Start a ST 2110 generator of the bridge: id (gen1 …, restarts it) or a new one: kind video|audio|anc|sdi, host, port, host2/port2 (ST 2022-7, optional), format, sampling, depth, packing, channels, signal tone|glits|blits, freq, levelDb, fps (25, 29.97 …)',
+  'st2110.gen.stop': 'Stop a ST 2110 generator of the bridge: id (optional; none = all)',
   'setting': `Set a global setting: key (${SETTING_KEYS.join(', ')}), value (choice, number, true/false, or [lo, hi] for skinLuma); state.settings lists keys, values and choices`,
 };
+
+/** Commands the bridge executes itself (the ST 2110 generators live there, not in the main window). */
+export const BRIDGE_COMMANDS = ['st2110.gen.list', 'st2110.gen.start', 'st2110.gen.stop'];
+export const GEN2110_KINDS = ['video', 'audio', 'anc', 'sdi'];
+export const GEN2110_SIGNALS = ['tone', 'glits', 'blits'];
+export const GEN2110_SAMPLINGS = ['YCbCr-4:2:2', 'YCbCr-4:4:4', 'RGB'];
 
 const isStr = (v) => typeof v === 'string';
 const ref = (v) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 999) || (isStr(v) && v.trim().length > 0 && v.length <= 120);
@@ -205,6 +214,30 @@ export function validateCommand(raw) {
       if (!isStr(c.kind) || !/^[\w.-]{1,40}$/.test(c.kind)) errors.push('kind: letters, digits, _ . - (max. 40)'); else out.kind = c.kind;
       const text = JSON.stringify(c.data ?? null);
       if (text.length > 16 * 1024) errors.push('data: at most 16 KB as JSON'); else out.data = c.data ?? null;
+      break;
+    }
+    case 'st2110.gen.list': break;
+    case 'st2110.gen.stop': case 'st2110.gen.start': {
+      if (c.id !== undefined && c.id !== '') {
+        if (!isStr(c.id) || !/^gen\d{1,4}$/.test(c.id)) errors.push('id: gen1, gen2 …'); else out.id = c.id;
+        break;
+      }
+      if (cmd === 'st2110.gen.stop') break;
+      // a new generator: the bridge checks formats and ranges (server/st2110/service.mjs flowOf)
+      if (!GEN2110_KINDS.includes(/** @type {string} */ (c.kind))) errors.push(`kind: ${GEN2110_KINDS.join(', ')}`); else out.kind = c.kind;
+      const ip = (v) => isStr(v) && /^(\d{1,3}\.){3}\d{1,3}$/.test(v);
+      const port = (v) => Number.isInteger(Number(v)) && Number(v) >= 1024 && Number(v) <= 65535;
+      if (!ip(c.host) || !port(c.port)) errors.push('host: IPv4 address, port: 1024–65535'); else { out.host = c.host; out.port = Number(c.port); }
+      if (c.host2 !== undefined && c.host2 !== '') { if (!ip(c.host2) || (c.port2 !== undefined && c.port2 !== '' && !port(c.port2))) errors.push('host2/port2: IPv4 address and port'); else { out.host2 = c.host2; if (c.port2 !== undefined && c.port2 !== '') out.port2 = Number(c.port2); } }
+      if (c.format !== undefined && c.format !== '') { if (!isStr(c.format) || !/^[\w.]{1,16}$/.test(c.format)) errors.push('format: e.g. 1080p25'); else out.format = c.format; }
+      if (c.sampling !== undefined && c.sampling !== '') { if (!GEN2110_SAMPLINGS.includes(/** @type {string} */ (c.sampling))) errors.push(`sampling: ${GEN2110_SAMPLINGS.join(', ')}`); else out.sampling = c.sampling; }
+      if (c.depth !== undefined && c.depth !== '') { if (![8, 10, 12].includes(Number(c.depth))) errors.push('depth: 8, 10 or 12'); else out.depth = Number(c.depth); }
+      if (c.packing !== undefined && c.packing !== '') { if (c.packing !== 'row' && c.packing !== 'block') errors.push('packing: row or block'); else out.packing = c.packing; }
+      if (c.signal !== undefined && c.signal !== '') { if (!GEN2110_SIGNALS.includes(/** @type {string} */ (c.signal))) errors.push(`signal: ${GEN2110_SIGNALS.join(', ')}`); else out.signal = c.signal; }
+      if (c.channels !== undefined && c.channels !== '') { const n = Number(c.channels); if (!Number.isInteger(n) || n < 1 || n > 64) errors.push('channels: 1 … 64'); else out.channels = n; }
+      if (c.freq !== undefined && c.freq !== '') { const f = Number(c.freq); if (!Number.isFinite(f) || f < 10 || f > 20000) errors.push('freq: 10 … 20000 Hz'); else out.freq = f; }
+      if (c.levelDb !== undefined && c.levelDb !== '') { const l = Number(c.levelDb); if (!Number.isFinite(l) || l < -60 || l > 0) errors.push('levelDb: −60 … 0'); else out.levelDb = l; }
+      if (c.fps !== undefined && c.fps !== '') { if (!['24', '25', '29.97', '30', '50', '59.94', '60'].includes(String(c.fps))) errors.push('fps: 24, 25, 29.97, 30, 50, 59.94, 60'); else out.fps = String(c.fps); }
       break;
     }
     case 'setting': {

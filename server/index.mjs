@@ -46,6 +46,7 @@ import { readStamp, stampAge } from './stamp.mjs';
 import { startOwnRtp } from './rtsp.mjs';
 import { announce } from './bonjour.mjs';
 import { cameraBridges } from './cameraBridges.mjs';
+import { CompanionRegistry, companionHttp } from './companionApi.mjs';
 import { recordRoots, freeBytes } from './record.mjs';
 import { StreamRecorder, handleUploadSocket } from './recorder.mjs';
 import { REC_URL, listRecordings, startPlayback } from './playback.mjs';
@@ -1232,6 +1233,11 @@ function startNdi(ws, params, url) {
 // ---- ST 2110-20 / ST 2022-6 network inputs (server/st2110/, #228, #240)
 /** Created on first use; startBridge puts the SDP files into the config folder. */
 let ST2110 = null;
+// Companion modules for live shading (#274): <configDir>/companion-modules.json once startBridge knows the profile
+let COMPANION = null;
+const companion = () => (COMPANION ??= new CompanionRegistry({}));
+// module processes never outlive LZ Scopes
+process.once('exit', () => { for (const it of COMPANION?.items.values() ?? []) it.conn.child?.kill(); });
 const st2110 = () => (ST2110 ??= new St2110Service({}));
 
 /**
@@ -1334,6 +1340,7 @@ const server = createServer((req, res) => {
   }
   const mj = /^\/out\/([\w-]+)\.mjpeg$/.exec(path);
   if (mj) return serveMjpeg(mj[1], res);
+  if (path === '/api/companion' || path.startsWith('/api/companion/')) return companionHttp(companion(), accessProblem)(req, res, path);
   if (path === '/api/camera-bridges') {
     // LZ Camera Bridges found via DNS-SD (server/cameraBridges.mjs) – names and addresses only
     return cameraBridges().then((list) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(list)); });
@@ -1771,6 +1778,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
   if (mediaFiles) for (const f of mediaFiles) { try { addMediaFile(f); } catch (e) { console.warn(`media file not released: ${e.message}`); } }
   if (controlToken !== undefined) CONTROL_TOKEN = controlToken;
   if (configDir && !ST2110) ST2110 = new St2110Service({ dir: join(configDir, 'st2110') });
+  if (configDir && !COMPANION) COMPANION = new CompanionRegistry({ configDir, modulesDir: process.env.LZS_COMPANION_MODULES || undefined });
   DEV = dev;
   return new Promise((ok, fail) => {
     server.once('error', fail);
@@ -1784,7 +1792,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
         try { nmos = await st2110().startNmos({ port: nmosPort, registry: nmosRegistry }); } catch (e) { console.warn(`NMOS node not started: ${e.message}`); }
       }
       ok({ port: p, bonjour: mdns?.name ?? null, nmos: nmos ? nmos.port : null, close: () => {
-        mdns?.stop(); server.close(); ST2110?.stop();
+        mdns?.stop(); server.close(); ST2110?.stop(); void COMPANION?.stopAll();
         // open sockets end too, and with them their ffmpeg processes (stream, playback, recording)
         for (const w of [wss, outWss, clockWss, meterWss, uploadWss, ctlWss]) for (const c of w.clients) c.terminate();
       } });

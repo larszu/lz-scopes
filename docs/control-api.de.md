@@ -171,6 +171,22 @@ curl -s -X PATCH -H "$J" -d '{"running":false}' $S/generators/gen1
 
 `kind`: `video` (ST 2110-20; `format`, `depth` 8/10, `matrix` bt709/bt2020), `audio` (ST 2110-30; `channels` 1–64, `freq`, `levelDb`), `anc` (ST 2110-40, Timecode; `fps`), `sdi` (ST 2022-6; `format` 720p/1080p, `fps`). `host2`/`port2` senden dieselben Pakete ein zweites Mal (ST 2022-7). Mit `--nmos-port <n>` gestartet, bietet die Bridge die Eingänge zusätzlich als NMOS-Receiver (IS-04/IS-05) und die Generatoren als Sender an; `--nmos-registry <url>` legt die Registry fest, sonst wird sie per DNS-SD gesucht.
 
+## Companion-Module für Touch Shading
+
+Die andere Richtung: LZ Scopes führt Bitfocus-Companion-Module (`@companion-module/base` 1.x) aus, die der Nutzer selbst installiert hat, und shadet Kameras über deren Aktionen (#274, [docs/research/companion-module-host.md](research/companion-module-host.md)). Gleiche Zugangsregel wie oben; POST nur mit `Content-Type: application/json`.
+
+| Methode und Pfad | Inhalt | Antwort |
+|---|---|---|
+| `GET /api/companion` | – | `{ ok, modulesDir, connections: [...] }` – je Verbindung Zustand, Modulstatus, Konfiguration (ohne Geheimfelder), Aktionen, Feedbacks, Variablen mit Werten, Protokoll, Zuordnung |
+| `POST /api/companion/load` | `{ path }` oder `{ npm }`, `label?`, `config?` | `{ ok, connection }` |
+| `POST /api/companion/config` | `{ id, config, secrets?, label? }` | `{ ok, connection }` |
+| `POST /api/companion/action` | `{ id, actionId, options }` | `{ ok }` oder der Fehler des Moduls |
+| `POST /api/companion/feedback` | `{ id, feedbackId, options }` | `{ ok, instance }` – Wert in `feedbackValues` |
+| `POST /api/companion/mapping` | `{ id, mapping }` | `{ ok, connection }` (gespeichert, nichts gesendet) |
+| `POST /api/companion/restart` / `unload` | `{ id }` | `{ ok }` |
+
+Ein npm-Name wird nur in `modulesDir/node_modules` gesucht; LZ Scopes installiert nichts.
+
 ## Companion-Modul
 
 `companion/` enthält das Modul `companion-module-lz-scopes` (API `@companion-module/base` ~1.14.1, wie das Modul in lz-camera-bridge) mit Aktionen für die Befehle oben (außer `record.event`), Feedbacks (Aufnahme läuft, Ringpuffer läuft, Verbunden, Eingefroren, Quelle aktiv, Clipping/Y′ über Schwelle, Layout, Szene, Ausgabe offen, Stream läuft, Panel maximiert, Videodatei läuft, Tongenerator läuft, I/LRA angehalten, Max True Peak über Schwelle, Ident-Befund), Variablen (auch Lautheit M/S/I/LRA, True Peak, A/V-Versatz, Ident, laufende Aufnahmen und Aufnahmedauer) und Presets.

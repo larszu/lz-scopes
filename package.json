@@ -46,6 +46,7 @@
     "@capacitor/cli": "^8.5.2",
     "@capacitor/core": "^8.5.2",
     "@capacitor/ios": "^8.5.2",
+    "@companion-module/base": "~1.14.1",
     "@playwright/test": "^1.63.0",
     "@types/node": "^26.6.3",
     "@types/ws": "^8.18.2",

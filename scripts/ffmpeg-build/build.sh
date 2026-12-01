@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# LZ Scopes' own minimal ffmpeg build: FFmpeg + x264 + x265 (10 bit) + libsrt + mbedTLS + zlib,
-# everything static, GPLv3, no nonfree. Sources and checksums: sources.txt (same folder).
+# LZ Scopes' own minimal ffmpeg build: FFmpeg + x264 + x265 (10 bit) + libsrt + mbedTLS + zlib
+# + SVT-JPEG-XS (JPEG XS decoder for ST 2110-22 and VSF TR-07, #233), everything static, GPLv3, no nonfree. Sources and checksums: sources.txt (same folder).
 #
 #   scripts/ffmpeg-build/build.sh <target> [out-dir]
 #     darwin-arm64   on an Apple Silicon Mac (macos-latest)
@@ -24,7 +24,7 @@ OUT="${2:-$BASE/out}"
 SRC="$BASE/sources"
 WORK="$BASE/$TARGET"
 PREFIX="$WORK/prefix"
-LZS_REV="lzs2" # bump when the build changes without a new FFmpeg version
+LZS_REV="lzs3" # bump when the build changes without a new FFmpeg version
 JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
@@ -51,7 +51,7 @@ while IFS='|' read -r file url sum _lic; do
   [[ "$got" == "$sum" ]] || { echo "SHA-256 $file: $got, erwartet $sum" >&2; exit 1; }
 done < "$HERE/sources.txt"
 [[ "$TARGET" == --sources-only ]] && { echo "Quellen → $SRC"; exit 0; }
-# archive of a library by name prefix (ffmpeg, x264, x265, srt, mbedtls, zlib)
+# archive of a library by name prefix (ffmpeg, x264, x265, srt, mbedtls, zlib, SVT-JPEG-XS)
 srcfile() { echo "$SRC/$(grep -v '^#' "$HERE/sources.txt" | cut -d'|' -f1 | grep -m1 "^$1[-_]")"; }
 FFVER="$(basename "$(srcfile ffmpeg)" .tar.xz)"; FFVER="${FFVER#ffmpeg-}"
 
@@ -139,12 +139,30 @@ if [[ $TARGET == win32-x64 ]]; then
 fi
 grep -h "^Libs" "$PREFIX/lib/pkgconfig/x265.pc" "$PREFIX/lib/pkgconfig/srt.pc"
 
+# ---- SVT-JPEG-XS (JPEG XS, BSD-2-Clause-Patent; on x86 with Google's cpuinfo, BSD-2-Clause)
+# ffmpeg 9.0 wants SvtJpegxs >= 0.10.0. Library only: no apps, no tests, no LTO (static archive
+# for another linker), no PGO.
+d=$(unpack SVT-JPEG-XS)
+cmake -S "$WORK/build/$d" -B "$WORK/build/$d/b" "${CMAKE_ARGS[@]}" -DBUILD_APPS=OFF -DBUILD_TESTING=OFF -DJPEGXS_LTO=OFF -DNATIVE=OFF
+cmake --build "$WORK/build/$d/b" -j"$JOBS" && cmake --install "$WORK/build/$d/b"
+# static linking: cpuinfo (x86) is a separate archive the .pc file does not name
+if [[ -f "$WORK/build/$d/b/third_party/cpuinfo/libcpuinfo.a" ]]; then
+  install -m644 "$WORK/build/$d/b/third_party/cpuinfo/libcpuinfo.a" "$PREFIX/lib/" 2>/dev/null || cp "$WORK/build/$d/b/third_party/cpuinfo/libcpuinfo.a" "$PREFIX/lib/"
+fi
+pc="$PREFIX/lib/pkgconfig/SvtJpegxs.pc"
+if ! grep -q "lSvtJpegxs" "$pc"; then echo "SvtJpegxs.pc ohne -lSvtJpegxs" >&2; exit 1; fi
+if [[ -f "$PREFIX/lib/libcpuinfo.a" ]] && ! nm "$PREFIX/lib/libSvtJpegxs.a" 2>/dev/null | grep -q ' T cpuinfo_initialize'; then
+  sed -i.bak "s|^Libs.private:.*|& -lcpuinfo|" "$pc" && rm -f "$pc.bak"
+fi
+[[ $TARGET == win32-x64 ]] && { sed -i.bak "s|-lpthread||" "$pc"; rm -f "$pc.bak"; }
+cat "$pc"
+
 # ---- FFmpeg
 d=$(unpack ffmpeg)
 (cd "$WORK/build/$d" && ./configure --prefix="$PREFIX" --pkg-config=pkg-config --pkg-config-flags=--static \
   --extra-version="$LZS_REV" --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib" \
   --enable-gpl --enable-version3 --disable-autodetect --disable-debug --disable-doc --disable-ffplay \
-  --enable-zlib --enable-mbedtls --enable-libsrt --enable-libx264 --enable-libx265 "${FF_ARGS[@]}" \
+  --enable-zlib --enable-mbedtls --enable-libsrt --enable-libx264 --enable-libx265 --enable-libsvtjpegxs "${FF_ARGS[@]}" \
   || { tail -50 ffbuild/config.log; exit 1; })
 make -C "$WORK/build/$d" -j"$JOBS"
 make -C "$WORK/build/$d" install

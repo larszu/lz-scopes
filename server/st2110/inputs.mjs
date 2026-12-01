@@ -6,7 +6,8 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseSdp2110, pictureSections } from './sdp.mjs';
+import { parseSdp2110 } from './sdp.mjs';
+import { pictureFlows } from './jpegxs.mjs';
 
 export const INPUT_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
@@ -32,7 +33,7 @@ export class NetInputs {
     if (!inp) throw new Error(`no input ${id}`);
     if (sdp !== null) {
       if (typeof sdp !== 'string' || sdp.length > 65536) throw new Error('SDP missing or too long');
-      if (!pictureSections(parseSdp2110(sdp)).primary) throw new Error('SDP has no ST 2110-20 or ST 2022-6 video section');
+      if (!pictureFlows(sdp).primary) throw new Error('SDP has no ST 2110-20, ST 2110-22 or ST 2022-6 video section');
     }
     // write next to it and rename: the watching receiver never reads half a file
     const tmp = `${this.file(id)}.tmp`;
@@ -55,9 +56,9 @@ export function summary(sdp) {
   if (!sdp || !sdp.trim()) return null;
   try {
     const s = parseSdp2110(sdp);
-    const { primary: p, secondary } = pictureSections(s);
+    const { primary: p, secondary } = pictureFlows(sdp);
     if (!p) return null;
-    const fmt = p.kind === 'video' ? `${p.width}×${p.height}${p.interlace ? 'i' : 'p'} ${p.rate ? (p.rate.num / p.rate.den).toFixed(2).replace(/\.00$/, '') : '?'} ${p.sampling} ${p.depth} bit${p.tcs && p.tcs !== 'SDR' ? ` ${p.tcs}` : ''}` : 'ST 2022-6';
+    const fmt = p.kind === 'jxsv' ? `JPEG XS ${p.width}×${p.height}${p.interlace ? 'i' : 'p'} ${p.rate ? (p.rate.num / p.rate.den).toFixed(2).replace(/\.00$/, '') : '?'}${p.sampling ? ` ${p.sampling}` : ''}` : p.kind === 'video' ? `${p.width}×${p.height}${p.interlace ? 'i' : 'p'} ${p.rate ? (p.rate.num / p.rate.den).toFixed(2).replace(/\.00$/, '') : '?'} ${p.sampling} ${p.depth} bit${p.tcs && p.tcs !== 'SDR' ? ` ${p.tcs}` : ''}` : 'ST 2022-6';
     return { name: s.name, kind: p.kind, format: fmt, address: `${p.group}:${p.port}`, source: p.source, dup: !!secondary };
   } catch { return null; }
 }

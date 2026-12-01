@@ -39,6 +39,9 @@ export const HELPER_PIXELS = {
   rgb0: { args: ['-f', 'rawvideo', '-pix_fmt', 'rgb0'], bytes: (w, h) => w * h * 4 },
   nv12: { args: ['-f', 'rawvideo', '-pix_fmt', 'nv12'], bytes: (w, h) => w * h * 3 / 2 },
   yuv420p: { args: ['-f', 'rawvideo', '-pix_fmt', 'yuv420p'], bytes: (w, h) => w * h * 3 / 2 },
+  // ST 2110-22: one JPEG XS codestream per FRAM (server/st2110/jpegxs.mjs), decoded by libsvtjpegxs;
+  // compressed, so the size varies (bytes: only the scale for the write-queue limit)
+  jpegxs: { args: ['-f', 'jpegxs_pipe'], bytes: (w, h) => w * h, variable: true },
 };
 
 /**
@@ -133,7 +136,7 @@ export function helperFormat(info) {
   if (!(w >= 16 && w <= 8192 && h >= 16 && h <= 8192)) return { error: bmsg('helper.size', `Invalid picture size from the helper: ${w}×${h}`, { w, h }) };
   const num = Math.round(Number(info.fpsNum) || 0), den = Math.round(Number(info.fpsDen) || 1);
   const rate = num > 0 && den > 0 ? `${num}/${den}` : '25';
-  return { width: w, height: h, rate, fps: num > 0 && den > 0 ? Math.round((num / den) * 1000) / 1000 : 0, bytes: px.bytes(w, h), input: [...px.args, '-video_size', `${w}x${h}`, '-framerate', rate, '-i', 'pipe:0'] };
+  return { width: w, height: h, rate, fps: num > 0 && den > 0 ? Math.round((num / den) * 1000) / 1000 : 0, bytes: px.bytes(w, h), variable: !!px.variable, input: [...px.args, '-video_size', `${w}x${h}`, '-framerate', rate, '-i', 'pipe:0'] };
 }
 
 /**
@@ -374,7 +377,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       // pictures again: a "no input signal" from the lock-up phase no longer applies
       if (status && (status.code === 'decklink.noSignal' || status.code === 'aja.noSignal')) status = '';
       if ((!ff && !pack) || !fmt) return;
-      if (payload.length !== fmt.bytes) { status = bmsg('helper.frameSize', `Picture size does not match (${payload.length} instead of ${fmt.bytes} bytes)`, { got: payload.length, want: fmt.bytes }); return; }
+      if (!fmt.variable && payload.length !== fmt.bytes) { status = bmsg('helper.frameSize', `Picture size does not match (${payload.length} instead of ${fmt.bytes} bytes)`, { got: payload.length, want: fmt.bytes }); return; }
       // newest picture wins: skip when ffmpeg is still busy with the previous ones
       const pts = nextPts; nextPts = NaN;
       if (pack) {

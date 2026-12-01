@@ -50,6 +50,13 @@ Mit den Fremd-Builds blieb eine Lücke: Die Bibliotheks-Tarballs wurden nicht mi
 - **ffprobe** wird weiter mitgeliefert, weil der Container-Timecode davon abhängt.
 - **Windows:** mingw-w64 winpthreads (MIT, Lizenztext in licenses/ffmpeg/) und die GCC-Laufzeit (Runtime Library Exception) sind statisch gelinkt.
 
+## JPEG XS: SVT-JPEG-XS (Build lzs3, 01.12.2026, #233)
+
+- **Was:** SVT-JPEG-XS 0.10.0 (Intel/OpenVisualCloud, GitHub-Archiv des Tags `v0.10.0`, SHA-256 in `sources.txt`), statisch, nur die Bibliothek (`BUILD_APPS=OFF`, ohne Tests, LTO und PGO). ffmpeg bekommt `--enable-libsvtjpegxs` und damit Decoder und Encoder `libsvtjpegxs`. Den Encoder nutzt nur der Test (eigenes Testmaterial).
+- **Lizenz:** BSD-2-Clause-Patent (`LICENSE.md` des Tarballs, gelesen): BSD-2-Clause plus ausdrückliche Patentlizenz der Beitragenden für ihre Beiträge; laut Lizenztext GPL-2.0-verträglich, damit auch mit dem GPLv3-Build. Auf x86 wird Googles **cpuinfo** (`third_party/cpuinfo`, BSD-2-Clause) mitgelinkt, auf arm64 nicht. Pflicht: Copyright- und Lizenztext in der Doku der Binärweitergabe – `licenses/ffmpeg/BSD-2-Clause-Patent-svt-jpegxs.md` und `licenses/ffmpeg/BSD-2-Clause-cpuinfo.txt`, beide gehen nach `<resources>/ffmpeg/licenses/`.
+- **Patente – offen:** Die Patentlizenz gilt nur für Patente der Beitragenden an ihrem Code. JPEG XS selbst ist patentbelastet; für den Standard gibt es einen Patentpool [Wissen, nicht nachgesehen]. Ob ein reiner Decoder in einem Messwerkzeug dort lizenzpflichtig ist, wurde nicht geprüft. **Vor dem Ausliefern (Workflow mit `publish=true`, dann `ffmpeg-builds.json` auf lzs3) entscheidet Lars.** Bis dahin bleibt lzs2 gepinnt; der Bau von lzs3 läuft nur als Prüfung im PR.
+- **Nicht nonfree:** `--enable-libsvtjpegxs` braucht weder `--enable-nonfree` noch `--enable-version3`; die Prüfung in `build.sh` (kein nonfree) und `ffmpeg-fetch.mjs` gilt unverändert.
+
 ## Quellen (geöffnet)
 
 - ffmpeg-static `b6.1.1`-Binaries (github.com/eugeneware/ffmpeg-static/releases), Konfigurationszeilen selbst ausgelesen

@@ -116,8 +116,11 @@ jobs:
       - name: Xvfb (Linux smoke start)
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q xvfb
-      - name: Helpers (DeckLink, AJA, NDI; macOS universal)
-        run: node scripts/build-helpers.mjs decklink aja ndi
+      # st2110rx (Linux only) without AF_XDP: no libxdp/libbpf dependency in the shipped binary
+      - name: Helpers (DeckLink, AJA, NDI, ST 2110 receive on Linux; macOS universal)
+        env:
+          LZS_ST2110RX_XDP: '0'
+        run: node scripts/build-helpers.mjs decklink aja ndi st2110rx
       - name: Helpers built and runnable without driver
         shell: bash
         run: |
@@ -162,6 +165,7 @@ jobs:
             test -x "$res/app.asar.unpacked/helpers/bin/lz-decklink"
             test -x "$res/app.asar.unpacked/helpers/bin/lz-aja"
             test -x "$res/app.asar.unpacked/helpers/bin/lz-ndi"
+            test -x "$res/app.asar.unpacked/helpers/bin/lz-st2110rx"
             ls release/*.AppImage release/*.deb release/latest-linux*.yml
             "$exe" -hide_banner -devices | grep -E '^ D[E ] +alsa '
           else

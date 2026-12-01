@@ -39,6 +39,14 @@ Grenzen: Ein Node-Thread schafft kleine Bilder und Teststreams. 1080p50 sind run
 
 **Stufe 2 (offen):** Empfang unter Linux mit Kernel-Bypass, z. B. AF_XDP oder Intel Media Transport Library (MTL, BSD-3-Clause), als eigener Helfer in `helpers/` mit demselben Protokoll. Erst damit sind 1080p50/59,94 und UHD realistisch. Auf dem Mac nicht vorgesehen.
 
+### Empfangshelfer unter Linux (#228 Stufe 2, Zeitstempel für #229/#231)
+
+`helpers/st2110rx/lz-st2110rx.c` (C, ohne SDK) empfängt mit `recvmmsg()` und `SO_TIMESTAMPING` und reicht jedes RTP-Paket mit Zeitstempel, DSCP und TTL an `receiver.mjs` (über `server/st2110/rxhelper.mjs`; Format in `docs/frame-protocol.de.md`). Die Bridge nimmt ihn unter Linux von selbst, wenn er gebaut ist, sonst wie bisher Nodes Sockets.
+- **Zeitstempel:** Hardware, wenn die Karte `HWTSTAMP_FILTER_ALL` kann und der Helfer `CAP_NET_ADMIN` hat, sonst der Software-Stempel des Kernels (beim Eintreffen im Netzstapel, nicht erst im JavaScript-Rückruf). Die Art steht je Paket dabei; `timing.timestamps` zeigt `hardware` oder `software`, `rx.stamp` unterscheidet `kernel`/`user`.
+- **DSCP und TTL** kommen über `IP_RECVTOS`/`IP_RECVTTL` und stehen jetzt in `timing.dscp`/`timing.ttl` (nur mit dem Helfer).
+- **AF_XDP** (wenn libxdp/libbpf beim Bau da sind): ein von Hand assembliertes XDP-Programm leitet nur die Pakete des Flows um, alles andere geht an den Kernel. Zeitstempel dort Userspace (Software).
+- **Gemessen (01.12.2026):** Der JavaScript-Teil (RTP lesen, 2110-20 → v210, Timing) schafft auf einem M-Mac rund 90 000 Pakete/s auf einem Thread (`scripts/st2110rx/consume-bench.mjs`); 1080p25 braucht 108 000/s, 1080p50 216 000/s. Der Helfer nimmt Node das Empfangen ab, für 1080p muss aber auch das Zusammensetzen in C laufen. Der eigene Generator (Node) schafft im Container 1080p nicht einmal im Senden (`scripts/st2110rx/bench.mjs`: alle Pakete zu spät) und taugt dafür nicht als Last.
+
 ### Paket-Timing (#229)
 
 `server/st2110/timing.mjs`, je Flow:

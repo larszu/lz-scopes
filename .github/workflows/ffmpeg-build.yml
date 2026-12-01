@@ -1,7 +1,7 @@
 name: ffmpeg build
 
 # LZ Scopes' own minimal ffmpeg (scripts/ffmpeg-build/): FFmpeg + x264 + x265 10 bit + libsrt
-# + mbedTLS + zlib, static, GPLv3, no nonfree. Every target is built and tested on its own OS
+# + mbedTLS + zlib + SVT-JPEG-XS, static, GPLv3, no nonfree. Every target is built and tested on its own OS
 # (licence, SRT, v210/HEVC 10 over TCP and SRT: test/ffmpeg.test.ts, test/out10.test.ts);
 # Linux additionally: ALSA input device, linux-arm64 on an emulated Raspberry Pi CPU (QEMU).
 #
@@ -74,7 +74,7 @@ jobs:
           mkdir -p "vendor/ffmpeg/${{ matrix.test }}"
           unzip -o ffbuild/out/*.zip -d "vendor/ffmpeg/${{ matrix.test }}"
           vendor/ffmpeg/${{ matrix.test }}/ffmpeg -hide_banner -version | head -3
-          npx vitest run test/ffmpeg.test.ts test/out10.test.ts
+          npx vitest run test/ffmpeg.test.ts test/out10.test.ts test/jpegxs.test.ts
       - name: Linux - ALSA input device, dynamic libraries
         if: startsWith(matrix.target, 'linux-')
         run: |
@@ -126,7 +126,7 @@ jobs:
           npm ci
           7z x -y -ovendor/ffmpeg/win32-x64 ffbuild/out/*.zip
           vendor/ffmpeg/win32-x64/ffmpeg.exe -hide_banner -version | head -3
-          npx vitest run test/ffmpeg.test.ts test/out10.test.ts
+          npx vitest run test/ffmpeg.test.ts test/out10.test.ts test/jpegxs.test.ts
 
   publish:
     needs: [build, test-windows]
@@ -153,7 +153,7 @@ jobs:
           (cd ffdist && sha256sum *.zip; cd ../ffsrc && sha256sum *) > SHA256SUMS
           cat SHA256SUMS
           {
-            echo "Own ffmpeg build of LZ Scopes: FFmpeg + x264 + x265 (10 bit) + libsrt + mbedTLS + zlib, static, GPL-3.0-or-later, no nonfree."
+            echo "Own ffmpeg build of LZ Scopes: FFmpeg + x264 + x265 (10 bit) + libsrt + mbedTLS + zlib + SVT-JPEG-XS, static, GPL-3.0-or-later, no nonfree."
             echo
             echo "Built by .github/workflows/ffmpeg-build.yml from scripts/ffmpeg-build/ at ${GITHUB_SHA}. The source archives below are the exact, SHA-256-checked inputs (GPLv3 section 6d)."
             echo "Not an app release; the desktop app pins these files in scripts/ffmpeg-builds.json."

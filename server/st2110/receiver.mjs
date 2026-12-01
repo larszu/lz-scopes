@@ -9,16 +9,19 @@
 // JavaScript callback, not of the network card). Enough for test streams and small pictures;
 // 1080p50 (≈ 216 000 packets/s) is beyond one Node thread. Kernel bypass (AF_XDP, DPDK or the
 // Media Transport Library) is a later, Linux-only stage (docs/research/st2110-netz.md).
+// Stage 2 (Linux): the receive helper lz-st2110rx (rxhelper.mjs) replaces the sockets when it is
+// there – recvmmsg with kernel or hardware time stamps, optionally AF_XDP.
 
 import dgram from 'node:dgram';
 import { readFileSync, watchFile, unwatchFile } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseRtp } from '../rtp.mjs';
-import { parseSdp2110, pictureSections } from './sdp.mjs';
 import { VideoAssembler } from './video.mjs';
 import { SdiAssembler } from './sdi.mjs';
 import { VideoTiming, FlowStats } from './timing.mjs';
 import { createClock } from './clock.mjs';
+import { RxHelper, rxHelperPath } from './rxhelper.mjs';
+import { JxsDepacketizer, pictureFlows } from './jpegxs.mjs';
 
 const isMulticast = (a) => /^(22[4-9]|23\d)\./.test(a ?? '');
 
@@ -41,14 +44,27 @@ export class DupMerger {
  * `socketFactory` and `clock` exist for tests.
  */
 export class Receiver {
-  constructor(sdpText, { iface = '', onInfo = () => {}, onFrame = () => {}, onError = () => {}, clock = createClock(), socketFactory = () => dgram.createSocket({ type: 'udp4', reuseAddr: true }) } = {}) {
-    Object.assign(this, { iface, onInfo, onFrame, onError, clock, socketFactory });
-    const sdp = parseSdp2110(sdpText);
-    const { primary, secondary } = pictureSections(sdp);
-    if (!primary) throw new Error('SDP has no ST 2110-20 or ST 2022-6 video section');
+  constructor(sdpText, { iface = '', onInfo = () => {}, onFrame = () => {}, onError = () => {}, clock = createClock(), socketFactory = () => dgram.createSocket({ type: 'udp4', reuseAddr: true }), rxHelper = rxHelperPath() } = {}) {
+    Object.assign(this, { iface, onInfo, onFrame, onError, clock, socketFactory, rxHelper });
+    this.rx = null; this.rxFallback = null;
+    // ST 2110-22 (JPEG XS, jpegxs.mjs) when the SDP has no uncompressed picture
+    const { primary, secondary } = pictureFlows(sdpText);
+    if (!primary) throw new Error('SDP has no ST 2110-20, ST 2110-22 or ST 2022-6 video section');
     this.section = primary; this.secondary = secondary; this.sockets = []; this.started = 0; this.lastPacketAt = 0;
     this.merger = new DupMerger((buf, t) => this.onPacket(buf, t));
-    if (primary.kind === 'video') {
+    if (primary.kind === 'jxsv') {
+      // codestreams go to ffmpeg as they are (helper pixel "jpegxs": jpegxs_pipe + libsvtjpegxs)
+      if (!primary.width || !primary.height) throw new Error('ST 2110-22 SDP without width/height');
+      this.timing = new FlowStats({ epochSec: clock.epochSec });
+      this.assembler = new JxsDepacketizer((cs) => this.onFrame(cs, {}));
+      const rate = primary.rate ?? { num: 25, den: 1 };
+      this.info = {
+        width: primary.width, height: primary.height, fpsNum: rate.num, fpsDen: rate.den, pixel: 'jpegxs',
+        matrix: primary.matrix ?? (primary.height <= 576 ? 'bt601' : 'bt709'), range: primary.fullRange ? 'pc' : 'tv', transfer: primary.transfer, primaries: primary.primaries ?? 'unknown',
+        name: `ST 2110-22 JPEG XS ${primary.width}×${primary.height}${primary.interlace ? 'i' : 'p'}${primary.sampling ? ` ${primary.sampling}` : ''}${primary.depth ? ` ${primary.depth} bit` : ''}`,
+        interlaced: primary.interlace, st2110: { kind: 'jxsv', sampling: primary.sampling, depth: primary.depth, colorimetry: primary.colorimetry, tcs: primary.tcs, tp: primary.tp, packetmode: primary.packetmode },
+      };
+    } else if (primary.kind === 'video') {
       if (!primary.pgroup || primary.sampling !== 'YCbCr-4:2:2') throw new Error(`ST 2110-20 ${primary.sampling} ${primary.depth} bit: only YCbCr-4:2:2 8/10/12 bit is received so far`);
       if (!primary.rate) throw new Error('SDP without exactframerate');
       this.assembler = new VideoAssembler({ width: primary.width, height: primary.height, interlace: primary.interlace, sampling: primary.sampling, depth: primary.depth }, (b, m) => this.onFrame(b, m));
@@ -74,7 +90,7 @@ export class Receiver {
   async start() {
     this.started = this.clock.now();
     const legs = [this.section, this.secondary].filter(Boolean);
-    await Promise.all(legs.map((leg, i) => this.open(leg, i)));
+    if (!(await this.openHelper(legs))) await Promise.all(legs.map((leg, i) => this.open(leg, i)));
     if (this.info) this.onInfo(this.info);
     return this;
   }
@@ -98,23 +114,47 @@ export class Receiver {
       });
     });
   }
+  /** Linux receive helper (rxhelper.mjs); false → Node sockets (missing, or failed and not required). */
+  async openHelper(legs) {
+    if (!this.rxHelper) return false;
+    const rx = new RxHelper(this.rxHelper, {
+      legs, iface: this.iface, epochSec: this.clock.epochSec,
+      onPacket: (leg, buf, t) => this.merger.push(leg, buf, t),
+      onError: (m) => this.onError(m),
+    });
+    try { await rx.start(); this.rx = rx; return true; } catch (e) {
+      rx.stop();
+      if (process.env.LZS_ST2110_RX === 'helper') throw e;
+      this.rxFallback = e.message;
+      return false;
+    }
+  }
   onPacket(buf, t) {
     const pkt = parseRtp(buf);
     if (!pkt) return;
-    this.lastPacketAt = t;
+    // the helper's stamps may come from a PHC on its own time base: "no packets" is judged on this clock
+    this.lastPacketAt = this.rx ? this.clock.now() : t;
     this.timing.packet(t, pkt, buf.length);
     this.assembler.push(pkt);
   }
   recvBuffer() { try { return this.sockets[0]?.getRecvBufferSize() ?? null; } catch { return null; } }
-  stop() { for (const s of this.sockets) { try { s.close(); } catch { /* */ } } this.sockets = []; }
+  stop() { this.rx?.stop(); this.rx = null; for (const s of this.sockets) { try { s.close(); } catch { /* */ } } this.sockets = []; }
   status() {
     const a = this.assembler;
     return {
       kind: this.section.kind, group: this.section.group, port: this.section.port, source: this.section.source, dup: !!this.secondary,
       frames: a.frames, broken: a.broken, packets: a.packets, malformed: a.malformed ?? 0, trsErrors: a.trsErrors ?? 0,
       secondaryUsed: this.merger.fromSecondary, legDuplicates: this.merger.duplicates, recvBuffer: this.recvBuffer(),
-      clock: this.clock.source, timing: this.timing.status(),
+      clock: this.clock.source, timing: this.timingStatus(),
+      rx: this.rx ? this.rx.status() : { path: 'node', timestamps: 'software', ...(this.rxFallback ? { fallback: this.rxFallback } : {}) },
     };
+  }
+  /** Timing values; with the helper the kind of time stamp, DSCP and TTL come from it. */
+  timingStatus() {
+    const t = this.timing.status();
+    if (!this.rx) return t;
+    const r = this.rx.status();
+    return { ...t, timestamps: r.timestamps ?? t.timestamps, dscp: r.dscp, ttl: r.ttl };
   }
 }
 

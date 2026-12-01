@@ -136,6 +136,31 @@ For helper sources `stats` additionally contains `phase`: position of frame arri
 
 `--list` instead prints one JSON line `{"ok":true,"devices":[…]}` or `{"ok":false,"error":"…"}`. The bridge pipes the frames through ffmpeg (`-f v210` or `-f rawvideo -pix_fmt …` from stdin) and the same scaling as for streams; towards the browser, protocol 1 applies. For testing without hardware: `test/fixtures/fake-helper.mjs`.
 
+`pixel` `jpegxs` (ST 2110-22, `server/st2110/jpegxs.mjs`): every `FRAM` is one JPEG XS codestream of varying size; the bridge decodes it with `-f jpegxs_pipe` (ffmpeg with libsvtjpegxs, own build from lzs3).
+
+### ST 2110 receive helper (`lz-st2110rx` → bridge, Linux)
+
+Under Linux the ST 2110 receiver (`server/st2110/receiver.mjs`) starts `helpers/bin/lz-st2110rx` when it is there (`server/st2110/rxhelper.mjs`; `LZS_ST2110_RX=node` forces Node's sockets, `=helper` makes a failing helper an error instead of a fallback). The helper receives the legs of a flow (`--leg group:port[:source]`, up to two for ST 2022-7, `--iface <IPv4>`) and passes every RTP packet on with its receive time stamp; pictures are still assembled in Node. Records, same framing as above:
+
+- `RXHI` (JSON, once): `{"version","path":"sockets"|"xdp","timestamps":"hardware"|"software","ifname","hw":{"wanted","ok","phc","reason"},"xdp":{"built","active","zerocopy","queues","reason"},"legs":[{"group","port","source"?}]}`.
+- `PKTS` (binary): consecutive packets, each a 16-byte header plus the UDP payload (the RTP packet):
+
+| Offset | Type | Content |
+|---|---|---|
+| 0 | int64 LE | receive time in ns since 1970-01-01 in the clock of the kind below |
+| 8 | uint16 LE | payload length n |
+| 10 | uint8 | leg (0, 1) |
+| 11 | uint8 | bits 0–1 kind: 0 user space (`CLOCK_REALTIME` at the batch, AF_XDP), 1 kernel software stamp (`CLOCK_REALTIME`, UTC), 2 hardware stamp of the network card (its PTP hardware clock, TAI when ptp4l disciplines it); bit 7 TOS valid, bit 6 TTL valid |
+| 12 | uint8 | IP TOS (DSCP = TOS >> 2) |
+| 13 | uint8 | IP TTL |
+| 14 | uint16 | 0 |
+| 16 | n bytes | UDP payload |
+
+- `RXST` (JSON, once a second): `{"packets","bytes","kernelDrops","truncated","hardware","software","user"}` – totals; `kernelDrops` from `SO_RXQ_OVFL` (socket buffer overflows).
+- `ERR ` (JSON `{"message","code"}`): fatal, the helper exits; before `RXHI` the receiver falls back to Node.
+
+The receiver converts the stamps to its TAI time base (software: + TAI − UTC; hardware: as is when the PHC is within 1 s of the system's TAI, otherwise the offset is measured once and removed, `phcSynced: false`). `st2110.stats` then carries `rx` (`path`, `timestamps`, `stamp`, `hw`, `xdp`, `kernelDrops`, `dscp`, `ttl`) and `timing.timestamps`/`dscp`/`ttl` from the helper. Details: `helpers/st2110rx/README.md` (German).
+
 ## Timecode (optional)
 
 `info` can contain `timecode` (start timecode of the container, ffprobe tag, e.g. MOV tmcd), `startTime` (s), `frameRate` (`"30000/1001"`) and `sourceFps`. The bridge puts `showinfo=checksum=0` in front of the scaler and reads from it, per source frame, `pts_time` and the side data “GOP timecode” (MPEG-2) or “SMPTE 12-1 timecode” (SEI). The client computes the current timecode as `tc + (pts − tcPts) × fps`, without side data as `timecode + (pts − startTime) × fps`. Turn it off with `&tc=0`. Hosts that send no `tc` remain compatible.

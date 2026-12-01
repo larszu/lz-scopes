@@ -12,6 +12,10 @@
 // DeckLink: the Desktop Video SDK is a free download from Blackmagic Design after
 // registration and is not part of this repository. macOS and Linux build here with
 // clang++/g++; Windows needs MIDL (see helpers/decklink/README.md).
+//
+// ST 2110 receive helper (Linux only): plain C, no SDK. With libxdp + libbpf (pkg-config) it gets
+// the AF_XDP path as well; without them it is built without it (helpers/st2110rx/README.md).
+// LZS_ST2110RX_XDP=0 forces the build without AF_XDP, =1 makes missing libraries an error.
 
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
@@ -104,7 +108,25 @@ function buildNdi() {
   }
 }
 
+function buildSt2110rx() {
+  if (process.platform !== 'linux') return console.log('st2110rx: nur Linux');
+  const src = join(root, 'helpers', 'st2110rx', 'lz-st2110rx.c'), out = join(bin, 'lz-st2110rx');
+  const cc = process.env.CC || 'gcc';
+  const flags = ['-std=gnu11', '-O2', '-Wall', '-Wextra'];
+  const wantXdp = process.env.LZS_ST2110RX_XDP;
+  let xdp = null;
+  if (wantXdp !== '0') {
+    try {
+      const pc = (a) => execFileSync('pkg-config', [a, 'libxdp', 'libbpf'], { encoding: 'utf8' }).trim().split(/\s+/).filter(Boolean);
+      xdp = { cflags: pc('--cflags'), libs: pc('--libs') };
+    } catch { if (wantXdp === '1') throw new Error('st2110rx: libxdp/libbpf nicht gefunden (pkg-config)'); }
+  }
+  if (xdp) run(cc, [...flags, '-DLZ_ST2110RX_XDP', ...xdp.cflags, src, ...xdp.libs, '-o', out]);
+  else { console.log('st2110rx: ohne AF_XDP (libxdp/libbpf fehlen)'); run(cc, [...flags, src, '-o', out]); }
+}
+
 if (want('ndi')) buildNdi();
 if (want('decklink')) buildDeckLink();
 if (want('aja')) buildAja();
 if (want('colorsync')) buildColorSync();
+if (want('st2110rx')) buildSt2110rx();

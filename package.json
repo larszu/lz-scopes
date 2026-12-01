@@ -26,6 +26,8 @@
     "companion:build": "npm --prefix companion run build",
     "ios:sync": "npm run build && cap sync ios",
     "ios:open": "cap open ios",
+    "android:sync": "npm run build && cap sync android",
+    "android:open": "cap open android",
     "build:camera-bridge": "node scripts/build-camera-bridge.mjs",
     "luts:fetch": "node scripts/luts-fetch.mjs",
     "luts:bbc": "node scripts/bbc-luts-fetch.mjs"
@@ -43,6 +45,7 @@
   },
   "devDependencies": {
     "@capacitor-community/bluetooth-le": "^8.3.0",
+    "@capacitor/android": "^8.5.2",
     "@capacitor/cli": "^8.5.2",
     "@capacitor/core": "^8.5.2",
     "@capacitor/ios": "^8.5.2",

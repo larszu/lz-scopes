@@ -1,0 +1,65 @@
+name: Android
+
+# Builds the Android app (Capacitor, android/) as an unsigned debug APK and uploads it as an
+# artefact. Signing, Play Store and the Play developer account: docs/android.md.
+# The repo is public, Linux minutes are free.
+
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'src/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/android.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'src/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync android
+      - name: Build the debug APK (unsigned release is not built, the debug key is the Gradle default)
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug
+      - name: APK size and contents
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          ls -la "$APK"
+          unzip -l "$APK" | grep -E "assets/public/index.html|classes.dex|AndroidManifest" || true
+          "$ANDROID_HOME"/build-tools/*/aapt2 dump permissions "$APK" 2>/dev/null | sort | head -30 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lz-scopes-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7

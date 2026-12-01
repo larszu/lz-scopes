@@ -18,7 +18,9 @@ import { avCalibration } from './avcal';
 import type { Weighting } from './dsp/weighting';
 import type { TimeWeighting } from './dsp/spl';
 import { lang, t } from '../i18n';
-import { BAD, FONT, GRID, GRID_DIM, LABEL, OK, TEXT, WARN, dec, empty, fmt1, trim0, type Box } from './draw';
+import { BAD, FONT, GRID, GRID_DIM, LABEL, OK, TEXT, WARN, dec, empty, fmt1, say, trim0, type Box } from './draw';
+import { ballisticDb, type Ballistic } from './dsp/ballistics';
+import { resolveChannelMap } from './channelMap';
 import { drawField, drawRta, drawSpl, drawSurround } from './soundPanels';
 
 export { dec, fmt1 };
@@ -40,6 +42,10 @@ export interface AudioPanelOptions {
   corrMs?: number;
   /** own channel names, comma separated, in stream order; empty entries keep the layout name (#183) */
   labels?: string;
+  /** level meter display: sample peak (default), VU (IEC 60268-17), PPM Type I (DIN) or IIa (BBC/EBU), IEC 60268-10 (#183) */
+  ballistic?: Ballistic;
+  /** channel routing: slot k of the layout shows stream channel map[k], e.g. "1,2,5,6,3,4"; empty = as streamed (#183) */
+  map?: string;
   /** stereo field: rotation of the 3D view in degrees, band width 1/1 or 1/3 octave (#186) */
   yaw?: number;
   fieldFrac?: number;
@@ -63,7 +69,7 @@ export interface AudioPanelOptions {
 export interface RtaSnapshot { name: string; at: number; f: number[]; db: number[]; on?: boolean }
 
 export const AUDIO_DEFAULTS: Required<AudioPanelOptions> = {
-  scale: 'ebu9', rel: false, target: 'r128', span: 5, fft: 8192, tilt: 0, bands: false, chan: 'lr', floor: -100, smooth: 0.5, zoom: 0, corrMs: 600,
+  ballistic: 'peak', map: '', scale: 'ebu9', rel: false, target: 'r128', span: 5, fft: 8192, tilt: 0, bands: false, chan: 'lr', floor: -100, smooth: 0.5, zoom: 0, corrMs: 600,
   labels: '', yaw: 30, fieldFrac: 3, ch: 0, weight: 'A', time: 'F', cal: 0, leqMin: 30, frac: 3, rtaWeight: 'Z', xlin: false, peakFall: true, snaps: [],
 };
 
@@ -144,6 +150,8 @@ function drawMeter(ctx: CanvasRenderingContext2D, a: AudioAnalysis, b: Box, o: R
   const bw = Math.max(n > 16 ? 1 : 4, Math.min(22, (pk.w - 4) / n - gap));
   const every = n > 16 ? Math.max(1, Math.ceil(16 / (bw + gap))) : 1;
   const names = channelNames(a, o.labels);
+  const map = resolveChannelMap(o.map, n);
+  const bank = o.ballistic === 'peak' ? null : a.ballistic(o.ballistic);
   // AES3 pairs 1/2, 3/4, … above the bars of multichannel streams (each AES3 signal carries two
   // channels); with very many narrow bars (> 16) only where a pair label still fits
   if (n > 2 && (n <= 16 || 2 * (bw + gap) >= 22)) {
@@ -154,9 +162,12 @@ function drawMeter(ctx: CanvasRenderingContext2D, a: AudioAnalysis, b: Box, o: R
       ctx.fillStyle = '#8a9098'; ctx.fillText(c + 1 < n ? `${c + 1}/${c + 2}` : String(c + 1), (x0 + x1) / 2, pk.y - 24);
     }
   }
+  const said: string[] = [];
   for (let c = 0; c < n; c++) {
     const x = pk.x + 3 + c * (bw + gap);
-    const sp = toDb(lv.peakOver(c, 100)), tp = toDb(lv.truePeakOver(c, 100)), hold = toDb(lv.truePeakOver(c, 3000));
+    const sc = map[c];
+    const sp = bank ? ballisticDb(bank.value(sc)) : toDb(lv.peakOver(sc, 100)), tp = toDb(lv.truePeakOver(sc, 100)), hold = toDb(lv.truePeakOver(sc, 3000));
+    said.push(`${names[c]} ${fmt1(sp)} dBFS`);
     ctx.fillStyle = '#15181c'; ctx.fillRect(x, pk.y, bw, pk.h);
     // segments by colour: green below −18, amber up to −1, red above
     const seg = (from: number, to: number, col: string) => {
@@ -169,15 +180,16 @@ function drawMeter(ctx: CanvasRenderingContext2D, a: AudioAnalysis, b: Box, o: R
     if (Number.isFinite(hold)) { ctx.fillStyle = hold > TP_MAX ? BAD : '#cfd3d8'; ctx.fillRect(x, yDb(hold) - 0.5, bw, 1); }
     ctx.fillStyle = TEXT; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     if (c % every === 0) ctx.fillText(names[c] ?? String(c + 1), x + bw / 2, pk.y + pk.h + 4);
-    const mtp = toDb(lv.maxTP[c]);
+    const mtp = toDb(lv.maxTP[sc]);
     if (bw >= 20 || n === 1) {
       ctx.fillStyle = mtp > TP_MAX ? BAD : TEXT; ctx.textBaseline = 'bottom';
       ctx.fillText(Number.isFinite(mtp) ? fmt1(mtp).replace(/,\d$/, '') : '–', x + bw / 2, pk.y - 4);
     }
-    if (lv.clips[c]) { ctx.fillStyle = BAD; ctx.fillRect(x, pk.y - 20, bw, 4); }
+    if (lv.clips[sc]) { ctx.fillStyle = BAD; ctx.fillRect(x, pk.y - 20, bw, 4); }
   }
+  say(ctx, [t(`audio.bal.${o.ballistic}`), ...said]);
   ctx.fillStyle = LABEL; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  ctx.fillText('dBFS', b.x + pad, b.y + b.h - 12);
+  ctx.fillText(o.ballistic === 'peak' ? 'dBFS' : `dBFS · ${t(`audio.bal.short.${o.ballistic}`)}`, b.x + pad, b.y + b.h - 12, pk.x + pk.w - b.x - pad + 20);
 
   // --- loudness bars M, S, I on the EBU scale
   const lb: Box = { x: pk.x + pk.w + 30 + 26, y: b.y + top, w: loudW - 56, h: hPlot };

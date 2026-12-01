@@ -104,7 +104,27 @@ body { background: var(--surface-0); overflow: hidden; }
 
 /* ---------------------------------------------------------------- source cards */
 .src { border: var(--src-border); border-top: var(--src-top); border-radius: var(--radius-lg); padding: 7px; display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; background: var(--surface-2); }
-.src-head { display: flex; align-items: center; gap: 6px; }
+.src-head { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.src { gap: 0; padding: 4px 6px; margin-bottom: 4px; }
+.src-body { display: flex; flex-direction: column; gap: 5px; padding: 6px 0 4px; }
+.src-body[hidden] { display: none; }
+.src-head .src-toggle { flex: none; min-width: 24px; padding: 0 4px; background: transparent; border-color: transparent; color: var(--text-muted); }
+.src-head .src-fmt { color: var(--text-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
+.src-head .src-fmt:empty { display: none; }
+.src-head .pop-trigger { background: transparent; border-color: transparent; color: var(--text-muted); }
+.src-menu .popover-body { gap: 4px; min-width: 160px; }
+.src-menu { min-width: 180px; }
+.src.open { background: var(--surface-2); }
+.src:not(.open) .src-head { min-height: var(--control-h); }
+.src-search { width: 100%; }
+.src-search[hidden] { display: none; }
+.src-group { display: flex; flex-direction: column; }
+.src-ghead { display: flex; align-items: center; gap: 6px; width: 100%; background: transparent; border-color: transparent; padding: 2px 4px; color: var(--text-muted); font-size: var(--fs-sm); font-weight: 700; text-transform: uppercase; letter-spacing: var(--kicker-track); text-align: left; }
+.src-ghead:hover { color: var(--text); }
+.src-gname { flex: 1; }
+.src-gcount { font-variant-numeric: tabular-nums; font-weight: 400; }
+.src-gbody { display: flex; flex-direction: column; }
+.src-gbody[hidden] { display: none; }
 .src .idx { color: var(--text); font-family: var(--mono); font-weight: 600; padding-left: 5px; border-left: 3px solid var(--src-col, transparent); }
 /* source identity colour (#252): the panel's source select carries the colour of its source card */
 select.srcsel { border-left: 3px solid var(--src-col, transparent); }
@@ -527,3 +547,7 @@ dialog.dlsetup .dlsetup-next { border-color: var(--primary-border); }
 dialog.dlsetup .dlsetup-body { margin-top: 4px; line-height: 1.45; }
 /* "Freeze" while on: accent like a primary button, so a frozen picture is never mistaken for live (#256) */
 #freeze[aria-pressed='true'] { background: var(--primary-bg); border-color: var(--primary-border); color: var(--primary-text); font-weight: 700; }
+
+/* "+ Quelle": the title folds the add buttons away */
+.add .add-title { background: transparent; border-color: transparent; font-weight: 700; text-align: left; padding: 0 2px; cursor: pointer; }
+.add.closed .add-group { display: none; }

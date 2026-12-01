@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp } from './app';
+import { type App, expectOk, launchApp, openCard } from './app';
 
 // LUT-Sammlung → BBC-HDR-LUT in LUT 1 (#210). Der Download von GitHub wird abgefangen und mit
 // einem 2³-Identitätswürfel beantwortet: geprüft wird der Weg in der App, nicht das Netz.
@@ -18,7 +18,7 @@ test('BBC-LUT 7a landet in LUT 1, LUT-Ausgang auf PQ', async () => {
     await r.fulfill({ status: 200, contentType: 'text/plain', body: ['LUT_3D_SIZE 2', ...rows, ''].join('\n') });
   });
   expectOk(await a.control({ cmd: 'pattern.select', pattern: 'steps11' }));
-  const card = page.locator('#source-list .src').first();
+  const card = await openCard(page.locator('#source-list .src').first());
   await card.locator('details.src-colour > summary').click();
   await card.locator('details.chain > summary').click();
   await card.locator('details.chain button', { hasText: 'LUT-Sammlung' }).click();

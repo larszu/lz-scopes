@@ -1,7 +1,7 @@
 // Shared helpers for the E2E tests: start the desktop app with its own profile and port,
 // drive it over the control API (docs/control-api.md), read panel pixels.
 
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron as electron, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -234,4 +234,17 @@ export async function startMediamtx(bin: string, opts: { srt?: boolean } = {}): 
 export async function menuClick(a: App, id: string) {
   await until(() => a.app.evaluate(({ Menu }, id) => !!Menu.getApplicationMenu()?.getMenuItemById(id), id), 30_000, `Menüpunkt ${id}`);
   await a.app.evaluate(({ Menu }, id) => Menu.getApplicationMenu()!.getMenuItemById(id)!.click(), id);
+}
+
+/** Unfold a source card of the sidebar (cards start folded to one row; a new source starts unfolded). */
+export async function openCard(card: Locator): Promise<Locator> {
+  await card.waitFor();
+  if (!(await card.evaluate((el) => el.classList.contains('open')))) await card.locator('.src-toggle').first().click();
+  return card;
+}
+
+/** Choose a source in a panel head's picker (value = source id, `all:<id>` or `follow:<n>`); the picker is a dropdown with search. */
+export async function pickSource(page: Page, value: string, head = 0): Promise<void> {
+  await page.locator('.phead .picker-trigger').nth(head).click();
+  await page.locator(`.picker-pop:popover-open .pk-item[data-value="${value}"]`).click();
 }

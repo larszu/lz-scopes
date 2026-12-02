@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { type App, expectOk, launchApp, singlePanel, until } from './app';
 
-// Bildhistorie (#196): sechs Standbilder im Abstand von 1 s, darunter die Wellenform. Testbild
+// Bildhistorie (#196): lückenloser Filmstreifen aus Standbildern im Abstand von 1 s (läuft fortlaufend
+// nach links), darunter Sekundenachse, Wellenform und Signalangaben. Testbild
 // erst Weiß, dann Schwarz: kurz nach dem Wechsel sind die linken (älteren) Kacheln noch weiß,
 // die rechte (jetzt) schwarz. Der Wechsel des Testbilds startet die Quelle neu – die Standbilder
 // bleiben dabei stehen (Beleg für das, was vor einem Neustart ankam). Gelesen aus den Pixeln der 2D-Ebene des Panels.
@@ -9,6 +10,18 @@ import { type App, expectOk, launchApp, singlePanel, until } from './app';
 let a: App;
 test.beforeAll(async () => { a = await launchApp(); });
 test.afterAll(async () => { await a?.close(); });
+
+/** Rechte Kante des hellen Bereichs in der Bildreihe, 0 … 1 der Panelbreite (−1: nichts hell). */
+async function brightEdge(): Promise<number> {
+  return a.page.evaluate(() => {
+    const el = [...document.querySelectorAll<HTMLElement>('.panel')].find((p) => p.getBoundingClientRect().width > 4)!;
+    const c = el.querySelector<HTMLCanvasElement>('canvas.overlay')!;
+    const dpr = c.width / c.getBoundingClientRect().width;
+    const px = c.getContext('2d', { willReadFrequently: true })!.getImageData(0, Math.round(20 * dpr), c.width, 1).data;
+    for (let x = c.width - 1; x >= 0; x--) if ((px[x * 4] + px[x * 4 + 1] + px[x * 4 + 2]) / 3 > 150) return x / c.width;
+    return -1;
+  });
+}
 
 /** Mittlere Helligkeit der Standbildreihe in sechs gleich breiten Streifen (0 … 255). */
 async function tileLevels(): Promise<number[]> {
@@ -39,6 +52,11 @@ test('Bildhistorie: Wechsel wandert von rechts nach links durch die Standbilder'
   expectOk(await a.control({ cmd: 'pattern.select', pattern: 'black' }));
   const mixed = await until(async () => { const l = await tileLevels(); return l[5] < 40 && l[0] > 200 ? l : false; }, 20_000, 'rechts schwarz, links noch weiß');
   expect(mixed[0]).toBeGreaterThan(mixed[5]);
+  // das Bild rückt fortlaufend nach: die Kante zwischen Weiß und Schwarz wandert in einer Sekunde um ein Sechstel nach links
+  const e1 = await until(async () => { const e = await brightEdge(); return e > 0.3 && e < 0.95 ? e : false; }, 20_000, 'Kante im Streifen');
+  await a.page.waitForTimeout(1000);
+  const e2 = await brightEdge();
+  expect(e2).toBeLessThan(e1 - 0.08);
   // nach sechs Sekunden ist auch das älteste Standbild schwarz
   await until(async () => { const l = await tileLevels(); return l.every((v) => v < 40) ? l : false; }, 30_000, 'alle Kacheln schwarz');
   // Einstellungen einmal bedienen: drei Standbilder füllen die Breite mit größeren Kacheln

@@ -2,7 +2,8 @@
 //   GET    /api/st2110                        inputs, generators, NMOS state
 //   PUT    /api/st2110/inputs/<id>            SDP as body (application/sdp or JSON {sdp}) → connect
 //   DELETE /api/st2110/inputs/<id>            disconnect
-//   POST   /api/st2110/generators             JSON {kind, format?, depth?, channels?, freq?, levelDb?, host, port, host2?, port2?, ttl?, iface?}
+//   POST   /api/st2110/generators             JSON {kind, format?, depth?, channels?, freq?, levelDb?, signal?, host, port, host2?, port2?, ttl?, iface?}
+//                                             signal 'avsync' (video, audio): A/V marker with second counter (#236)
 //   PATCH  /api/st2110/generators/<id>        JSON {running?}
 //   DELETE /api/st2110/generators/<id>
 //   GET    /api/st2110/generators/<id>.sdp    SDP of a generator
@@ -23,9 +24,9 @@ export function flowOf(spec) {
   const kind = spec.kind ?? 'video';
   if (kind === 'video') {
     if (spec.format && !(spec.format in VIDEO_FORMATS)) throw new Error(`format: one of ${Object.keys(VIDEO_FORMATS).join(', ')}`);
-    return videoFlow({ format: spec.format ?? '1080p25', depth: spec.depth === 8 ? 8 : 10, matrix: spec.matrix === 'bt2020' ? 'bt2020' : 'bt709' });
+    return videoFlow({ format: spec.format ?? '1080p25', depth: spec.depth === 8 ? 8 : 10, matrix: spec.matrix === 'bt2020' ? 'bt2020' : 'bt709', signal: spec.signal === 'avsync' ? 'avsync' : 'bars' });
   }
-  if (kind === 'audio') return audioFlow({ channels: Number(spec.channels) || 2, freq: Number(spec.freq) || 1000, levelDb: Number.isFinite(spec.levelDb) ? Math.min(0, spec.levelDb) : -18 });
+  if (kind === 'audio') return audioFlow({ channels: Number(spec.channels) || 2, freq: Number(spec.freq) || 1000, levelDb: Number.isFinite(spec.levelDb) ? Math.min(0, spec.levelDb) : -18, signal: spec.signal === 'avsync' ? 'avsync' : 'sine' });
   if (kind === 'anc') return ancFlow({ rate: { num: Number(spec.fps) || 25, den: 1 } });
   if (kind === 'sdi') return sdiFlow({ frame: spec.format === '720p' ? 0x30 : 0x21, frate: { 50: 0x12, 25: 0x18, 60: 0x10 }[Number(spec.fps) || 25] ?? 0x18 });
   throw new Error('kind: video, audio, anc or sdi');

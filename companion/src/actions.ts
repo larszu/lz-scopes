@@ -16,7 +16,7 @@ export const SCOPES: { id: string; label: string }[] = [
   { id: 'audio-spectrum', label: 'Audio Spectrum' }, { id: 'audio-phase', label: 'Audio Goniometer' },
   { id: 'clock', label: 'Clock / Time Code' }, { id: 'genlock', label: 'Reference / Genlock' },
   { id: 'audio-check', label: 'Audio Ident & A/V Offset' },
-  { id: 'audio-surround', label: 'Audio Surround' }, { id: 'audio-field', label: 'Audio Stereo Field' }, { id: 'audio-spl', label: 'Sound Level' }, { id: 'audio-rta', label: 'Audio RTA' },
+  { id: 'audio-surround', label: 'Audio Surround' }, { id: 'audio-field', label: 'Audio Stereo Field' }, { id: 'audio-spl', label: 'Sound Level' }, { id: 'audio-rta', label: 'Audio RTA' }, { id: 'audio-room', label: 'Audio Room (7.1.4/9.1.6/22.2)' },
   { id: 'light-cie', label: 'Light: Chromaticity (CIE)' }, { id: 'light-vector', label: 'Light: Vectorscope' },
   { id: 'light-bands', label: 'Light: Filter Channels' }, { id: 'light-trend', label: 'Light: Timeline' }, { id: 'light-map', label: 'Light: Measuring Field' }, { id: 'light-spectrum', label: 'Light: Wavelengths' }, { id: 'light-swatch', label: 'Light: Colour Swatch' },
 ]

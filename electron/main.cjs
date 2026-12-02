@@ -133,6 +133,13 @@ async function createWindow() {
     const r = await dialog.showOpenDialog(mainWindow, { title: text('recordFolder'), properties: ['openDirectory', 'createDirectory'] });
     return r.canceled || !r.filePaths[0] ? null : addRecordDir(r.filePaths[0]);
   });
+  // folder of a Bitfocus Companion module the user installed himself (#274); the path goes to
+  // /api/companion/load, which checks companion/manifest.json before anything runs
+  ipcMain.handle('lzs:companion-folder', async () => {
+    const { dialog } = require('electron');
+    const r = await dialog.showOpenDialog(mainWindow, { title: text('companionFolder'), properties: ['openDirectory'] });
+    return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+  });
   ipcMain.handle('lzs:capture-sources', async () => {
     const list = await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 320, height: 180 }, fetchWindowIcons: false });
     return list.map((s) => ({ id: s.id, name: s.name, thumb: s.thumbnail.toDataURL() }));

@@ -11,10 +11,10 @@
 export const CODECS10 = ['hevc10', 'hevc422', 'v210', 'prores'];
 
 export const OVERLAY_SCOPES = ['wf-luma', 'wf-color', 'wf-skin', 'wf-rgb', 'parade', 'yrgb', 'ycbcr', 'vector', 'hls', 'cie', 'hist'];
-export const AUDIO_SCOPES = ['audio-meter', 'audio-loudness', 'audio-spectrum', 'audio-phase', 'audio-check', 'audio-surround', 'audio-field', 'audio-spl', 'audio-rta'];
+export const AUDIO_SCOPES = ['audio-meter', 'audio-loudness', 'audio-spectrum', 'audio-phase', 'audio-check', 'audio-surround', 'audio-field', 'audio-spl', 'audio-rta', 'audio-room'];
 /** Opple Light Master views (src/opple/scopes.ts) */
 export const LIGHT_SCOPES = ['light-cie', 'light-vector', 'light-bands', 'light-trend', 'light-map', 'light-spectrum', 'light-swatch'];
-export const PANEL_SCOPES = ['picture', ...OVERLAY_SCOPES, 'vector3', 'wf-green', 'match', 'diamond', 'cube', 'surface', 'satlum', 'chplot', 'minmax', 'timeline', 'strip', 'qclog', 'stats', 'simulcast', 'encoder', 'lens', 'sdi', 'tiles', 'noise', 'wshading', 'skinall', 'chart', 'drift', 'shguide', ...AUDIO_SCOPES, 'clock', 'genlock', ...LIGHT_SCOPES];
+export const PANEL_SCOPES = ['picture', ...OVERLAY_SCOPES, 'vector3', 'wf-green', 'match', 'diamond', 'cube', 'surface', 'satlum', 'chplot', 'minmax', 'timeline', 'strip', 'qclog', 'stats', 'simulcast', 'encoder', 'lens', 'sdi', 'tiles', 'noise', 'wshading', 'skinall', 'chart', 'drift', 'shguide', 'greenscreen', ...AUDIO_SCOPES, 'clock', 'genlock', ...LIGHT_SCOPES];
 export const OUTPUT_VIEWS = ['grid', 'panel', 'clean', 'overlay'];
 export const TRANSPORT_OPS = ['play', 'pause', 'toggle', 'stop', 'next', 'prev', 'forward', 'rewind', 'start', 'end'];
 const MODES = ['toggle', 'on', 'off'];
@@ -34,6 +34,7 @@ export const COMMANDS = {
   'panel.split': 'A/B split of a picture panel (#177): panel, mode toggle|on|off, source (B, optional), spread (true = the other unpinned panels follow, optional)',
   'panel.follow': 'A panel follows a picture panel, its A/B split included (#177): panel, follow (picture panel; 0 = its own source again)',
   'panel.group': 'Source group of a panel (#238): panel, group (A, B, C, D or none). Panels of a group are bound to one source together: switching it in one switches all, "all panels" and new devices leave the group alone',
+  'panel.captions': 'Captions on a picture panel (#235): panel, captions (off, cc1–cc4, s1–s6, tt = newest teletext subtitle page, tt:801 = that page)',
   'layout.preset': 'Layout preset: preset (1–6, id such as lc or label such as 2×2)',
   'layout.load': 'Load a saved layout configuration: name',
   'panel.scope': 'Scope of a panel: panel, scope',
@@ -136,6 +137,11 @@ export function validateCommand(raw) {
     case 'panel.group':
       check(reqRef('panel'));
       if (!['A', 'B', 'C', 'D', 'none'].includes(/** @type {string} */ (c.group))) errors.push('group: A, B, C, D or none'); else out.group = c.group;
+      break;
+    case 'panel.captions':
+      check(reqRef('panel'));
+      if (typeof c.captions !== 'string' || !/^(off|cc[1-4]|s[1-6]|tt|tt:[1-8][0-9a-f]{2})$/i.test(c.captions)) errors.push('captions: off, cc1–cc4, s1–s6, tt, tt:<page>');
+      else out.captions = c.captions.toLowerCase();
       break;
     case 'layout.preset': check(reqRef('preset')); break;
     case 'layout.load': check(reqRef('name')); break;

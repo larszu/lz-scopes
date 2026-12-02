@@ -266,10 +266,20 @@ export function wordBytes(words: number[], bits: number): Uint8Array {
   return out;
 }
 
-const gunzip = async (b: Uint8Array): Promise<Uint8Array> => {
+const gunzipOnce = async (b: Uint8Array): Promise<Uint8Array> => {
   const ds = new DecompressionStream('gzip');
   const out = new Response(new Blob([b as BlobPart]).stream().pipeThrough(ds));
   return new Uint8Array(await out.arrayBuffer());
+};
+
+/** The burst is padded to whole words, so up to 3 bytes may follow the gzip member; some
+ *  runtimes (Node 24) reject such trailing bytes. Retry with the padding cut off. */
+const gunzip = async (b: Uint8Array): Promise<Uint8Array> => {
+  let err: unknown;
+  for (let cut = 0; cut <= 3 && b.length - cut > 18; cut++) {
+    try { return await gunzipOnce(cut ? b.subarray(0, b.length - cut) : b); } catch (e) { err ??= e; }
+  }
+  throw err;
 };
 
 /** Data types that are sound (not searched for S-ADM): null, AC-3, pause, MPEG 4–9, E-AC-3, Dolby E. */

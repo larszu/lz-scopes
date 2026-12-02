@@ -31,6 +31,19 @@ export class InputRings {
     return want;
   }
   status(id) { return this.state.get(id) ?? null; }
+  /**
+   * Snapshot: switch the ring on for `seconds` (if it was off), then return what arrived in that time
+   * as one pcap; a ring that was on stays on and the last `seconds` are returned.
+   */
+  async snapshot(id, { seconds = 5, mb = 50 } = {}) {
+    const was = this.status(id);
+    const t0 = Date.now();
+    if (!was) this.set(id, true, { seconds: Math.max(5, seconds), mb });
+    await new Promise((r) => setTimeout(r, Math.min(60, Math.max(0.5, seconds)) * 1000));
+    const data = this.save(id, { fromMs: Math.max(t0, Date.now() - seconds * 1000), toMs: Infinity });
+    if (!was) this.set(id, false);
+    return data;
+  }
   /** Ids with a ring switched on (the automatic save looks at these). */
   active() { return [...this.state.keys()]; }
   /** pcap of the ring (optionally one time window); null when the helper wrote nothing yet. */

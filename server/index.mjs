@@ -1282,7 +1282,15 @@ function startSt2110Input(ws, params, url) {
       const name = `lz-scopes-${id}-ring-${new Date().toISOString().replace(/[:]/g, '-').replace(/\..*$/, '')}.pcap`;
       writeSaved(name, data2);
       reply({ state: 'saved', file: name, bytes: data2.length });
-    } else reply({ state: 'error', ...bmsg('st2110.noSnapshot', 'A video input has the rolling capture only (switch it on, then save)') });
+    } else if (m.cmd === 'snapshot') {
+      reply({ state: 'capturing', seconds: Number(m.seconds) || 5 });
+      rings.snapshot(id, { seconds: Number(m.seconds) || 5, mb: Number(m.mb) || 50 }).then((d) => {
+        if (!d || d.length <= 24) return reply({ state: 'error', ...bmsg('st2110.nothingYet', 'Nothing captured yet: no packets arrived since the rolling capture was switched on') });
+        const name = `lz-scopes-${id}-snapshot-${new Date().toISOString().replace(/[:]/g, '-').replace(/\..*$/, '')}.pcap`;
+        writeSaved(name, d);
+        reply({ state: 'saved', file: name, bytes: d.length });
+      }, () => reply({ state: 'error', message: 'snapshot failed' }));
+    }
   });
   startHelperStream(ws, {
     bin: process.execPath, args: [receiver, '--sdp-file', st2110().inputs.file(id), ...(inp.iface ? ['--iface', inp.iface] : []), ...st2110().rings.args(id)],
@@ -1686,6 +1694,15 @@ function handleSt2110Http(req, res, path) {
     return readFile(p).then((d) => pcap(q.get('name'), d), () => send(404, { ok: false, error: 'No such capture' }));
   }
   if (path === '/api/st2110/pcap' && req.method === 'GET') {
+    const inId = q.get('id') ?? '';
+    if (st2110().inputs.get(inId)) {
+      return st2110().rings.snapshot(inId, { seconds: Number(q.get('seconds')) || 5, mb: Number(q.get('mb')) || 50 }).then((d) => {
+        if (!d || d.length <= 24) return send(409, { ok: false, error: 'Nothing captured (is the input connected and a source open?)' });
+        const name = `lz-scopes-${inId}-snapshot-${new Date().toISOString().replace(/[:]/g, '-').replace(/\..*$/, '')}.pcap`;
+        writeSaved(name, d);
+        return pcap(name, d);
+      });
+    }
     const svc = st2110Services.get(q.get('id') ?? '') ?? (st2110Services.size === 1 ? [...st2110Services.values()][0] : null);
     if (!svc) return send(404, { ok: false, error: 'No such service (GET /api/st2110 lists them)' });
     return svc.takeSnapshot({ seconds: Number(q.get('seconds')) || 5, mb: Number(q.get('mb')) || 50 })

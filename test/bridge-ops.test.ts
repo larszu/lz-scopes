@@ -157,6 +157,10 @@ describe('pcap of the network video input and the automatic save (#232)', () => 
       const recs = readPcap(file).records;
       expect(recs.length).toBeGreaterThan(100);
       expect(recs[0].data.readUInt16BE(22)).toBe(port);
+      // snapshot of the video input: a pcap of the next second
+      const snap = await fetch(`${base}/api/st2110/pcap?id=net1&seconds=1`);
+      expect(snap.status).toBe(200);
+      expect(readPcap(Buffer.from(await snap.arrayBuffer())).records.length).toBeGreaterThan(20);
       // the flow ends: the automatic save follows after the post-roll and is named in the event log
       ws.close();
       const entry = await until(async () => {

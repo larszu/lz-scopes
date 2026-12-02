@@ -54,7 +54,7 @@ Scopes that measure instead of guessing: waveform, parade, vectorscope, histogra
 
 [Latest release](https://github.com/larszu/lz-scopes/releases/latest) for macOS, Windows and Linux (x64 and arm64). The desktop app brings everything with it, ffmpeg included – RTSP and SRT work straight away. Without installing: the [web version](https://larszu.github.io/lz-scopes/) (test patterns, camera, screen, files).
 
-Linux packages, iPhone/iPad and the fine print: [details → install](docs/details.md#download-and-install).
+Linux packages, iPhone/iPad, Android and the fine print: [details → install](docs/details.md#download-and-install).
 
 ## Quick start
 

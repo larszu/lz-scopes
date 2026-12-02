@@ -42,6 +42,7 @@ import { PATTERNS, RESOLUTIONS, patternById } from './patterns';
 import { addUserImages, favouritePatterns, isFavourite, loadUserPatterns, onUserPatternsChange, setFavourite } from './userPatterns';
 import { openAvClip } from './avClip';
 import { openTestImages, openTestVideos, type TestMediaHost } from './testMedia';
+import { attachHeadSwipe } from './headSwipe';
 import { PRESETS, createDock, panelId, panelIdx, presetIcon } from './dock';
 import { attachLongPress } from './longPress';
 import { WIDGET_SCOPES, decodeWorkspace, encodeWorkspace, freeName, iframeSnippet, nextName, shareFromHash, shareUrl, widgetUrl } from './workspace';
@@ -1320,6 +1321,8 @@ function panelElement(idx: number): HTMLElement {
     const head = h('div', { class: 'phead', 'data-panel': String(idx), ondblclick: () => toggleSolo(idx),
       oncontextmenu: (e: Event) => { e.preventDefault(); views.get(idx)?.pop?.open(); } });
     const el = h('div', { class: 'panel', 'data-panel': String(idx) }, head, body);
+    // swipe up / down on the head = full screen and back (#185)
+    attachHeadSwipe(head, () => dock.isMaximized(idx), () => toggleSolo(idx));
     // double click: reset a zoomed view, otherwise solo
     body.addEventListener('dblclick', (e) => { if ((e.target as HTMLElement).closest('.zoomchip')) return; resetView(idx); });
     shading.attach(body, idx, p);

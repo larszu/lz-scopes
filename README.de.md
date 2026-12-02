@@ -53,7 +53,7 @@ Scopes, die messen statt schätzen: Waveform, Parade, Vectorscope, Histogramm, C
 
 [Neuestes Release](https://github.com/larszu/lz-scopes/releases/latest) für macOS, Windows und Linux (x64 und arm64). Die Desktop-App bringt alles mit, auch ffmpeg – RTSP und SRT laufen sofort. Ohne Installation: [Web-Fassung](https://larszu.github.io/lz-scopes/) (Testbilder, Kamera, Bildschirm, Dateien).
 
-Linux-Pakete, iPhone/iPad und die Feinheiten: [Einzelheiten → Installation](docs/details.de.md#download-und-installation).
+Linux-Pakete, iPhone/iPad, Android und die Feinheiten: [Einzelheiten → Installation](docs/details.de.md#download-und-installation).
 
 ## Schnellstart
 

@@ -32,7 +32,7 @@ Every command is a JSON object with `cmd`. Panels, sources, presets and scenes c
 | `panel.follow` | `panel`, `follow` (picture panel whose source – and split – this panel shows; `0` = its own source again) |
 | `layout.preset` | `preset`: 1–6, id (`lc`) or label (`2x2`, `Colorist`) |
 | `layout.load` | `name` of a saved layout configuration |
-| `panel.scope` | `panel`, `scope` (`picture`, `wf-luma`, `wf-color`, `wf-skin`, `wf-rgb`, `parade`, `yrgb`, `ycbcr`, `vector`, `hls`, `cie`, `diamond`, `cube`, `surface`, `satlum`, `chplot`, `minmax`, `timeline`, `strip`, `qclog`, `hist`, `stats`, `tiles`, `noise`, `wshading`, `skinall`, `chart`, `drift`, `audio-meter`, `audio-loudness`, `audio-spectrum`, `audio-phase`, `audio-check`, `audio-surround`, `audio-field`, `audio-spl`, `audio-rta`, `clock`, `genlock`) |
+| `panel.scope` | `panel`, `scope` (`picture`, `wf-luma`, `wf-color`, `wf-skin`, `wf-rgb`, `parade`, `yrgb`, `ycbcr`, `vector`, `hls`, `cie`, `diamond`, `cube`, `surface`, `satlum`, `chplot`, `minmax`, `timeline`, `strip`, `qclog`, `hist`, `stats`, `tiles`, `noise`, `wshading`, `skinall`, `chart`, `drift`, `audio-meter`, `audio-loudness`, `audio-spectrum`, `audio-phase`, `audio-check`, `audio-surround`, `audio-field`, `audio-spl`, `audio-rta`, `clock`, `genlock`, `sdi`, `ipnet` (packet timing ST 2110)) |
 | `panel.maximize` | `panel`, `mode` `toggle`\|`on`\|`off`; `off` without `panel` = restore |
 | `freeze` | `mode` `toggle`\|`on`\|`off`; all sources at the same moment of the scene (measured latency taken out) |
 | `qc.clear` | – (clear the QC log; state `qc`: `active`, `total`, `last`) |
@@ -54,7 +54,12 @@ Every command is a JSON object with `cmd`. Panels, sources, presets and scenes c
 | `ring.save` | `pre` (s, optional), `post` (s, optional; post-roll): save every ring buffer with the same time mark; without them the values from Settings → Recording |
 | `record.mark` | `label` optional (none = M1, M2 …), `source` optional (none = all running recordings): marker in the companion file |
 | `record.event` | `kind` (letters, digits, `_ . -`), `data` (any JSON value up to 16 KB), `source` optional: event in the companion file, e.g. paint changes |
+| `st2110.gen.list` | – (result: the bridge's ST 2110 test signal generators `[{id, label, kind, running}]`) |
+| `st2110.gen.start` | `id` (`gen1` …, starts it again) or a new one: `kind` (`video`, `audio`, `anc`, `sdi`), `host`, `port`, optional `host2`/`port2` (ST 2022-7), `format`, `sampling` (`YCbCr-4:2:2`, `YCbCr-4:4:4`, `RGB`), `depth` 8/10/12, `packing` (`row`, `block`), `channels`, `signal` (`tone`, `glits`, `blits`), `freq`, `levelDb`, `fps` (`24`, `25`, `29.97`, `30`, `50`, `59.94`, `60`; 29.97/59.94 = drop-frame ATC) |
+| `st2110.gen.stop` | `id` optional (without = all) |
 | `setting` | `key` (`theme`, `scheme`, `sidebar`, `display`, `hdrPreview`, `unit`, `tint`, `precision`, `falseColour`, `skinLuma`, `skinHue`, `zebra`, `stage`, `deRef`, `lowLatency`, `refSource` (source id or empty = off), `refMode` (`live`/`frozen`), `refOpacity` (5…100 %)), `value`: one of the choices, a number in range, `true`/`false`, or `[lo, hi]` for `skinLuma`. The same description renders the settings window and the panel ⚙ rows (src/ui/schema.ts); `state.settings` lists keys, values, choices and ranges |
+
+The `st2110.gen.*` commands run in the bridge itself (no main window needed); `state.st2110gen` lists the generators for feedbacks.
 
 Answer: `{ ok, result?, error?, state }`. `error` is an English text naming the command and the problem (e.g. `source.select: source missing`, `Token missing or wrong`). Status `400` = invalid command, `422` = cannot be executed (e.g. unknown scene), `503` = no main window, `401`/`403` = access denied. Scripts should rely on `ok` and the status code, not on the wording.
 
@@ -170,11 +175,11 @@ curl -s $S/generators/gen1.sdp                                              # SD
 curl -s -X PATCH -H "$J" -d '{"running":false}' $S/generators/gen1
 ```
 
-`kind`: `video` (ST 2110-20; `format`, `depth` 8/10, `matrix` bt709/bt2020), `audio` (ST 2110-30; `channels` 1–64, `freq`, `levelDb`), `anc` (ST 2110-40 time code; `fps`), `sdi` (ST 2022-6; `format` 720p/1080p, `fps`). `host2`/`port2` send the same packets a second time (ST 2022-7). The bridge started with `--nmos-port <n>` also offers the inputs as NMOS receivers (IS-04/IS-05) and the generators as senders; `--nmos-registry <url>` sets the registry, otherwise it is searched via DNS-SD.
+`kind`: `video` (ST 2110-20; `format`, `sampling` YCbCr-4:2:2/YCbCr-4:4:4/RGB, `depth` 8/10/12, `packing` row/block, `matrix` bt709/bt2020), `audio` (ST 2110-30; `channels` 1–64, `signal` tone/glits/blits, `freq`, `levelDb`), `anc` (ST 2110-40 time code; `fps`, 29.97/59.94 count drop frame), `sdi` (ST 2022-6 with line CRC; `format` 720p/1080p, `fps`). The same as control commands `st2110.gen.start/stop/list` (above, Companion). Inputs: `net1`, `net2` picture, `aud1` sound, `anc1` ancillary data. `host2`/`port2` send the same packets a second time (ST 2022-7). The bridge started with `--nmos-port <n>` also offers the inputs as NMOS receivers (IS-04/IS-05) and the generators as senders; `--nmos-registry <url>` sets the registry, otherwise it is searched via DNS-SD. Receivers exist for picture, sound and ancillary inputs; IS-05 bulk activation (`/bulk/receivers`, `/bulk/senders`) is served. `node scripts/nmos-testing.mjs` runs AMWA nmos-testing (IS-04-01, IS-05-01) against the node.
 
 ## Companion module
 
-`companion/` contains the module `companion-module-lz-scopes` (API `@companion-module/base` ~1.14.1, like the module in lz-camera-bridge) with actions for the commands above (except `record.event`), feedbacks (recording, ring buffer running, connected, frozen, source active, clipping/Y′ above threshold, layout, scene, output open, stream running, panel maximised, video file playing, tone generator running, I/LRA paused, max true peak above threshold, ident result), variables (including loudness M/S/I/LRA, true peak, A/V offset, ident, running recordings and recording time) and presets.
+`companion/` contains the module `companion-module-lz-scopes` (API `@companion-module/base` ~1.14.1, like the module in lz-camera-bridge) with actions for the commands above (except `record.event`), feedbacks (recording, ring buffer running, connected, frozen, source active, clipping/Y′ above threshold, layout, scene, output open, stream running, panel maximised, video file playing, tone generator running, ST 2110 test signal running (bridge), I/LRA paused, max true peak above threshold, ident result), variables (including loudness M/S/I/LRA, true peak, A/V offset, ident, running recordings and recording time) and presets.
 
 ```bash
 cd companion

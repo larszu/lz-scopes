@@ -1,19 +1,25 @@
 #!/usr/bin/env node
 // Software receiver for ST 2110-20 and ST 2022-6 (picture) with packet timing (timing.mjs).
 // Library (Receiver) and capture helper for the bridge: started as
-//   node server/st2110/receiver.mjs --sdp-file <file> [--iface <IPv4>]
-// it speaks the helper protocol of docs/frame-protocol.md (INFO, FRAM as v210, STAT) on stdout,
-// watches the SDP file (NMOS IS-05 activations rewrite it) and re-joins with the new format.
+//   node server/st2110/receiver.mjs --sdp-file <file> [--iface <IPv4>] [--ingest stdin]
+// it speaks the helper protocol of docs/frame-protocol.md (INFO, FRAM, STAT) on stdout, watches
+// the SDP file (NMOS IS-05 activations rewrite it) and re-joins with the new format.
 //
 // Stage 1 of #228: plain UDP sockets of Node, software receive time stamps (time of the
 // JavaScript callback, not of the network card). Enough for test streams and small pictures;
 // 1080p50 (≈ 216 000 packets/s) is beyond one Node thread. Kernel bypass (AF_XDP, DPDK or the
-// Media Transport Library) is a later, Linux-only stage (docs/research/st2110-netz.md).
+// Media Transport Library) is a separate, Linux-only helper (docs/research/st2110-netz.md).
+//
+// External receive time stamps (#229, #231): `Receiver.ingest(leg, datagram, tSec, 'hardware')`
+// and, for a helper process, `--ingest stdin` with `PKT ` records (layout in docs/frame-protocol.md,
+// "ST 2110 packets with receive time stamps"). Then no socket is opened and every timing value
+// carries the source of the time stamps (`timestamps: 'hardware' | 'software'`).
 
 import dgram from 'node:dgram';
 import { readFileSync, watchFile, unwatchFile } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseRtp } from '../rtp.mjs';
+import { DupEvaluator } from '../st2110.mjs';
 import { parseSdp2110, pictureSections } from './sdp.mjs';
 import { VideoAssembler } from './video.mjs';
 import { SdiAssembler } from './sdi.mjs';
@@ -22,7 +28,7 @@ import { createClock } from './clock.mjs';
 
 const isMulticast = (a) => /^(22[4-9]|23\d)\./.test(a ?? '');
 
-/** Merges the two legs of ST 2022-7 by RTP sequence number: the first copy wins. */
+/** Merges the two legs of ST 2022-7 by RTP sequence number: the first copy wins (kept for simple callers). */
 export class DupMerger {
   constructor(onPacket) { this.onPacket = onPacket; this.seen = new Set(); this.order = []; this.fromSecondary = 0; this.duplicates = 0; }
   push(leg, buf, t) {
@@ -36,31 +42,49 @@ export class DupMerger {
   }
 }
 
+/** `PKT ` record body (docs/frame-protocol.md): leg u8 | flags u8 (bit 0 hardware) | 2 reserved | TAI s u32 | ns u32 | datagram. */
+export function parsePktRecord(body) {
+  if (body.length < 12) return null;
+  return { leg: body[0] & 1, hardware: (body[1] & 1) === 1, sec: body.readUInt32LE(4), ns: body.readUInt32LE(8), datagram: body.subarray(12) };
+}
+/** Builds a `PKT ` record body (tests, and the reference for a native helper). */
+export function pktRecord({ leg = 0, hardware = true, sec, ns, datagram }) {
+  const h = Buffer.alloc(12);
+  h[0] = leg & 1; h[1] = hardware ? 1 : 0; h.writeUInt32LE(sec >>> 0, 4); h.writeUInt32LE(ns >>> 0, 8);
+  return Buffer.concat([h, datagram]);
+}
+
 /**
- * Opens a picture flow from an SDP text. Callbacks: onInfo(info), onFrame(v210, meta), onError(msg).
- * `socketFactory` and `clock` exist for tests.
+ * Opens a picture flow from an SDP text. Callbacks: onInfo(info), onFrame(buf, meta), onError(msg).
+ * `socketFactory` and `clock` exist for tests; `ingest: true` opens no socket (packets come through
+ * ingest(), with the receive times of whoever captured them).
  */
 export class Receiver {
-  constructor(sdpText, { iface = '', onInfo = () => {}, onFrame = () => {}, onError = () => {}, clock = createClock(), socketFactory = () => dgram.createSocket({ type: 'udp4', reuseAddr: true }) } = {}) {
-    Object.assign(this, { iface, onInfo, onFrame, onError, clock, socketFactory });
+  constructor(sdpText, { iface = '', ingest = false, onInfo = () => {}, onFrame = () => {}, onError = () => {}, clock = createClock(), socketFactory = () => dgram.createSocket({ type: 'udp4', reuseAddr: true }) } = {}) {
+    Object.assign(this, { iface, ingestOnly: ingest, onInfo, onFrame, onError, clock, socketFactory });
     const sdp = parseSdp2110(sdpText);
     const { primary, secondary } = pictureSections(sdp);
     if (!primary) throw new Error('SDP has no ST 2110-20 or ST 2022-6 video section');
     this.section = primary; this.secondary = secondary; this.sockets = []; this.started = 0; this.lastPacketAt = 0;
-    this.merger = new DupMerger((buf, t) => this.onPacket(buf, t));
+    this.timestamps = 'software';
+    // ST 2022-7 (#230): both legs evaluated like the audio/ANC flows (path offset, PD, class)
+    this.dup = secondary ? new DupEvaluator({ clock: primary.kind === 'video' ? 90000 : 27000000, windowMs: 500 }) : null;
+    this.fromSecondary = 0;
     if (primary.kind === 'video') {
-      if (!primary.pgroup || primary.sampling !== 'YCbCr-4:2:2') throw new Error(`ST 2110-20 ${primary.sampling} ${primary.depth} bit: only YCbCr-4:2:2 8/10/12 bit is received so far`);
+      if (!primary.pgroup) throw new Error(`ST 2110-20 ${primary.sampling} ${primary.depth} bit: not supported (YCbCr-4:2:2, YCbCr-4:4:4 or RGB with 8/10/12 bit)`);
       if (!primary.rate) throw new Error('SDP without exactframerate');
-      this.assembler = new VideoAssembler({ width: primary.width, height: primary.height, interlace: primary.interlace, sampling: primary.sampling, depth: primary.depth }, (b, m) => this.onFrame(b, m));
-      this.timing = new VideoTiming({ rate: primary.rate, height: primary.height, interlace: primary.interlace, tp: primary.tp, troffUs: primary.troffUs, cmax: primary.cmax, maxUdp: primary.maxUdp }, { epochSec: clock.epochSec });
+      this.assembler = new VideoAssembler({ width: primary.width, height: primary.height, interlace: primary.interlace, sampling: primary.sampling, depth: primary.depth, fullRange: primary.fullRange }, (b, m) => this.onFrame(b, m));
+      this.timing = new VideoTiming({ rate: primary.rate, height: primary.height, interlace: primary.interlace, tp: primary.tp, troffUs: primary.troffUs, cmax: primary.cmax, maxUdp: primary.maxUdp }, { epochSec: clock.epochSec, clock: 90000 });
+      const pixel = this.assembler.pixel;
       this.info = {
-        width: primary.width, height: primary.height, fpsNum: primary.rate.num, fpsDen: primary.rate.den, pixel: 'v210',
-        matrix: primary.matrix ?? (primary.height <= 576 ? 'bt601' : 'bt709'), range: primary.fullRange ? 'pc' : 'tv', transfer: primary.transfer, primaries: primary.primaries ?? 'unknown',
+        width: primary.width, height: primary.height, fpsNum: primary.rate.num, fpsDen: primary.rate.den, pixel,
+        // RGB arrives as full-range rgb48le (narrow codes mapped by the assembler)
+        matrix: primary.matrix ?? (primary.height <= 576 ? 'bt601' : 'bt709'), range: pixel === 'rgb48le' || primary.fullRange ? 'pc' : 'tv', transfer: primary.transfer, primaries: primary.primaries ?? 'unknown',
         name: `ST 2110-20 ${primary.width}×${primary.height}${primary.interlace ? 'i' : 'p'} ${primary.sampling} ${primary.depth} bit${primary.tcs !== 'SDR' ? ` ${primary.tcs}` : ''}`,
-        interlaced: primary.interlace, st2110: { kind: 'video', sampling: primary.sampling, depth: primary.depth, colorimetry: primary.colorimetry, tcs: primary.tcs, tp: primary.tp },
+        interlaced: primary.interlace, st2110: { kind: 'video', sampling: primary.sampling, depth: primary.depth, colorimetry: primary.colorimetry, tcs: primary.tcs, tp: primary.tp, range: primary.range },
       };
     } else {
-      this.timing = new FlowStats({ epochSec: clock.epochSec });
+      this.timing = new FlowStats({ epochSec: clock.epochSec, clock: 27000000 });
       this.assembler = new SdiAssembler({
         onFrame: (b, m) => this.onFrame(b, m),
         onFormat: (g) => {
@@ -73,8 +97,10 @@ export class Receiver {
   }
   async start() {
     this.started = this.clock.now();
-    const legs = [this.section, this.secondary].filter(Boolean);
-    await Promise.all(legs.map((leg, i) => this.open(leg, i)));
+    if (!this.ingestOnly) {
+      const legs = [this.section, this.secondary].filter(Boolean);
+      await Promise.all(legs.map((leg, i) => this.open(leg, i)));
+    }
     if (this.info) this.onInfo(this.info);
     return this;
   }
@@ -82,7 +108,7 @@ export class Receiver {
     return new Promise((ok) => {
       const s = this.socketFactory();
       s.on('error', (e) => this.onError(`UDP ${leg.port}: ${e.message}`));
-      s.on('message', (buf) => this.merger.push(index, buf, this.clock.now()));
+      s.on('message', (buf) => this.receive(index, buf, this.clock.now()));
       const mc = isMulticast(leg.group);
       // binding to the group filters other groups on the same port (Linux, macOS); Windows needs 0.0.0.0
       s.bind({ port: leg.port, address: mc && process.platform !== 'win32' ? leg.group : '0.0.0.0', exclusive: false }, () => {
@@ -98,9 +124,21 @@ export class Receiver {
       });
     });
   }
-  onPacket(buf, t) {
+  /**
+   * A datagram captured elsewhere with its receive time: `tSec` in seconds relative to
+   * `clock.epochSec` (TAI), `timestamps` 'hardware' (NIC) or 'software'. The timing values report
+   * the kind of the latest time stamps.
+   */
+  ingest(leg, buf, tSec, timestamps = 'hardware') {
+    if (timestamps !== this.timestamps) { this.timestamps = timestamps; this.timing.timestamps = timestamps; }
+    this.receive(leg, buf, tSec);
+  }
+  /** One datagram of leg 0/1 at time t (s relative to epochSec). */
+  receive(leg, buf, t) {
     const pkt = parseRtp(buf);
     if (!pkt) return;
+    if (this.dup && !this.dup.push(leg, pkt, t * 1000, buf.length)) return;
+    if (leg === 1) this.fromSecondary++;
     this.lastPacketAt = t;
     this.timing.packet(t, pkt, buf.length);
     this.assembler.push(pkt);
@@ -108,12 +146,24 @@ export class Receiver {
   recvBuffer() { try { return this.sockets[0]?.getRecvBufferSize() ?? null; } catch { return null; } }
   stop() { for (const s of this.sockets) { try { s.close(); } catch { /* */ } } this.sockets = []; }
   status() {
-    const a = this.assembler;
+    const a = this.assembler, p = this.section;
+    const timing = this.timing.status();
+    const dup = this.dup ? this.dup.status(this.clock.now() * 1000) : null;
+    const legs = [p, this.secondary].filter(Boolean);
     return {
-      kind: this.section.kind, group: this.section.group, port: this.section.port, source: this.section.source, dup: !!this.secondary,
-      frames: a.frames, broken: a.broken, packets: a.packets, malformed: a.malformed ?? 0, trsErrors: a.trsErrors ?? 0,
-      secondaryUsed: this.merger.fromSecondary, legDuplicates: this.merger.duplicates, recvBuffer: this.recvBuffer(),
-      clock: this.clock.source, timing: this.timing.status(),
+      kind: p.kind, group: p.group, port: p.port, source: p.source, dup: !!this.secondary,
+      frames: a.frames, broken: a.broken, packets: a.packets, malformed: a.malformed ?? 0, trsErrors: a.trsErrors ?? 0, crcErrors: a.crcErrors ?? 0,
+      secondaryUsed: this.fromSecondary, legDuplicates: dup ? dup.paths.reduce((s, x) => s + x.duplicates, 0) + dup.both : 0, recvBuffer: this.recvBuffer(),
+      clock: this.clock.source, timing,
+      // the same shape as an audio/ANC flow (server/st2110.mjs FlowReceiver.status()), for the timing panel
+      flow: {
+        essence: p.kind === 'video' ? 'video20' : 'sdi226', encoding: p.kind === 'video' ? `${p.sampling} ${p.depth} bit` : 'SMPTE2022-6',
+        clock: p.kind === 'video' ? 90000 : 27000000, channels: 0,
+        paths: legs.map((l) => ({ dest: l.group, port: l.port, source: l.source })),
+        packets: timing.packets, badRtp: 0, ptMismatch: 0, payloadErrors: a.malformed ?? 0, ssrcChanges: 0,
+        lost: timing.lost, reordered: timing.reordered, jitterMs: timing.jitterMs, dup, timing,
+        video: { frames: a.frames, broken: a.broken, srd: a.srdHeaders ?? 0, trsErrors: a.trsErrors ?? 0, crcErrors: a.crcErrors ?? 0, format: this.info?.name ?? null },
+      },
     };
   }
 }
@@ -127,10 +177,26 @@ function record(tag, body) {
   process.stdout.write(Buffer.concat([h, b]));
 }
 
+/** Reads helper-protocol records (8-byte header: tag, length LE) from a stream. */
+export function recordReader(onRecord) {
+  let buf = Buffer.alloc(0);
+  return (chunk) => {
+    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+    while (buf.length >= 8) {
+      const len = buf.readUInt32LE(4);
+      if (len > 256 * 1024 * 1024) throw new Error('record too long');
+      if (buf.length < 8 + len) break;
+      onRecord(buf.toString('ascii', 0, 4), buf.subarray(8, 8 + len));
+      buf = buf.subarray(8 + len);
+    }
+  };
+}
+
 async function main(argv) {
   const arg = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
   const file = arg('--sdp-file');
   const iface = arg('--iface') ?? '';
+  const ingest = arg('--ingest') === 'stdin';
   if (!file) { record('ERR ', { message: 'ST 2110 receiver: --sdp-file missing' }); process.exit(2); }
   let rx = null, last = '';
   const open = async () => {
@@ -142,7 +208,7 @@ async function main(argv) {
     if (!text.trim()) { record('STAT', { message: 'Network input not connected – no SDP active', code: 'st2110.noSdp' }); return; }
     try {
       rx = new Receiver(text, {
-        iface,
+        iface, ingest,
         onInfo: (info) => record('INFO', info),
         onFrame: (b) => record('FRAM', b),
         onError: (m) => record('STAT', { message: m, code: 'st2110.socket', params: { reason: m } }),
@@ -154,6 +220,14 @@ async function main(argv) {
     }
   };
   await open();
+  if (ingest) {
+    // packets with receive time stamps from a capture helper (docs/frame-protocol.md)
+    process.stdin.on('data', recordReader((tag, body) => {
+      if (tag !== 'PKT ' || !rx) return;
+      const p = parsePktRecord(body);
+      if (p) rx.ingest(p.leg, p.datagram, p.sec - rx.clock.epochSec + p.ns / 1e9, p.hardware ? 'hardware' : 'software');
+    }));
+  }
   watchFile(file, { interval: 250 }, () => { open(); });
   const timer = setInterval(() => {
     if (!rx) return;

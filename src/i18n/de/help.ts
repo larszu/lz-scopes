@@ -337,5 +337,11 @@ export default {
   'help.sdi.try': "Einen DeckLink-Eingang hinzufügen (Quellen → DeckLink…) mit SDI-Signal und dieses Panel öffnen.",
   'help.sdi.check': "die ST-352-Zeile zeigt das Format, das die Quelle ausgibt (etwa 1080p50, 4:2:2, 10 bit), und keine gelbe Zeile, sobald Übertragung und Matrix übereinstimmen.",
   'help.sdi.pitfall': "Wandler und Recorder schreiben ST 352 oft um oder lassen es weg – eine fehlende oder falsche Kennung sagt mehr über die Kette als über die Kamera. Noch nicht mit einer Karte getestet (#116).",
+  'help.ipnet.one': "Wie die Pakete jedes ST-2110-Flows ankommen: Urteil nach ST 2110-21, Paketabstände, Bündel, Verlust und ein Wasserfall der letzten Minute.",
+  'help.ipnet.what': "Ein 2110-Sender muss seine Pakete über das Bild verteilen (ST 2110-21): CINST zählt, wie weit ein Sender einem gleichmäßigen Abfluss vorausläuft (Grenze CMAX), VRX, wie voll der Puffer eines Empfängers gegen den Lesefahrplan wird (Grenze VRXFULL). Dazu: Zeit zwischen den Paketen (IAT), Bündel je Millisekunde, Paket- und Bitrate, Verlust und die Werte nach RP 2110-25 RTP-Versatz, First Packet Margin und Path Delay. Ton- und Zusatzdaten-Flows zeigen dieselben Werte ohne das 2110-21-Modell.",
+  'help.ipnet.read': "Je Flow: grünes ✓ = innerhalb der Grenze, rotes ✗ = darüber. Unter den Zahlen der Wasserfall, neueste Sekunde oben: links Verlust (rot = in dieser Sekunde Pakete verloren), in der Mitte der Anteil der Pakete je IAT-Klasse (1 µs … 16 ms, logarithmisch), rechts der RTP-Jitter als Balken.",
+  'help.ipnet.try': "Mit „2110-Testsignal…“ ein Testsignal starten (Ziel 127.0.0.1 und ein Port), dieselbe Adresse in einen Netz-Eingang oder ST 2110… eintragen und dieses Panel öffnen.",
+  'help.ipnet.check': "der Flow zeigt Pakete je Sekunde in der erwarteten Rate (kleines Testbild 25 B/s: 108 Pakete je Bild, 2700/s) und die Verlust-Spalte bleibt dunkel.",
+  'help.ipnet.pitfall': "Ohne Hardware-Zeitstempel ist jede Zeit eine Software-Empfangszeit der Bridge: gut für fehlende Pakete und grobe Fehler (falsches TP, Bündel im Millisekundenbereich), nicht zur Abnahme eines Senders. Ein ausgelasteter Rechner verschlechtert die Zahlen, nicht der Sender.",
   // --- end scope texts ---
 } satisfies Translation<typeof en>;

@@ -63,6 +63,7 @@ import { openChartCorners } from './match/chartUi';
 import { bindBridgeField, normaliseBridge } from './bridgeField';
 import { streamRoute } from './streamRoute';
 import { openSt2110Dialog, st2110Row } from './st2110';
+import { openSt2110GenDialog } from './st2110Gen';
 import { addAja, ajaRow, addCaptureDevice, addDeckLink, addNdi, NDI_NOTICE, deckLinkRow, decodeRow, deviceRow as bridgeDeviceRow, ndiRow, folderButton, interlaceRow, STILL_WORKFLOW, type BridgeUi } from './bridgeInputs';
 import { LatencyMeter } from './latency';
 import { debugFlags } from './frameLink';
@@ -1201,6 +1202,8 @@ function addSourceOfKind(kind: string) {
       http: () => bridgeUrl().replace(/^ws/, 'http'), hud: alertHud, upd: () => {},
       connect: (url, name) => { state.sidebar = true; applySidebar(); const s = addSource('stream', name ?? 'ST 2110', url); s.connectStream(url, bridgeUrl()); },
     });
+    // ST 2110 test signal generators of the bridge (#237)
+    case 'st2110gen': return openSt2110GenDialog({ http: () => bridgeUrl().replace(/^ws/, 'http'), hud: alertHud, upd: () => {}, connect: () => {} });
     case 'webcam': case 'screen': case 'file': case 'folder': return void startLocal(addSource(kind));
     // the browser path on purpose (#191): 8 bit, but with crop, ROI and the clip's own sound
     case 'file-video': { const s = addSource('file'); s.settings.fileRoute = 'video'; return void startLocal(s); }
@@ -1220,7 +1223,7 @@ function renderAddMenu() {
     group(t('main.add.gDevices'), b('decklink', 'Blackmagic DeckLink', t('main.add.decklinkTitle')), b('aja', 'AJA', t('main.add.ajaTitle')),
       b('device', t('main.add.device'), t('main.add.deviceTitle')), b('webcam', t('main.add.webcam'), t('main.add.webcamTitle'))),
     group(t('main.add.gNetwork'), b('stream', t('main.add.stream'), t('menu.src.streamTitle')), b('ndi', 'NDI®', `${t('bridgeui.ndiTitle')} ${NDI_NOTICE}`),
-      b('st2110', 'ST 2110…', t('st2110.buttonTitle')),
+      b('st2110', 'ST 2110…', t('st2110.buttonTitle')), b('st2110gen', t('gen2110.button'), t('gen2110.buttonTitle')),
       b('resolve', 'DaVinci Resolve', t('main.add.resolveTitle'))),
     group(t('main.add.gFiles'),
       b('file', t('main.add.file')),
@@ -1402,7 +1405,7 @@ function fillHead(v: PanelView) {
 
 /** Measuring stage in the panel head, honest about stages that have nothing to apply. */
 function stageChip(p: PanelState): HTMLElement | null {
-  if (isAudio(p.scope) || p.scope === 'clock' || p.scope === 'genlock' || p.scope === 'simulcast' || p.scope === 'encoder' || p.scope === 'lens' || p.scope === 'sdi' || isLight(p.scope)) return null;
+  if (isAudio(p.scope) || p.scope === 'clock' || p.scope === 'genlock' || p.scope === 'simulcast' || p.scope === 'encoder' || p.scope === 'lens' || p.scope === 'sdi' || p.scope === 'ipnet' || isLight(p.scope)) return null;
   const n = stageNote(panelSource(p), p.stage ?? state.stage ?? 'signal');
   return n.text ? chip(n.text, { tone: n.warn ? 'warn' : undefined, cls: 'stagechip', title: t('panel.stageChipTitle') }) : null;
 }

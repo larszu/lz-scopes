@@ -37,6 +37,7 @@ import sim from './en/sim';
 import enc from './en/enc';
 import lens from './en/lens';
 import sdi from './en/sdi';
+import net from './en/net';
 import ops from './en/ops';
 
 
@@ -88,6 +89,7 @@ export const en = {
   ...enc,
   ...lens,
   ...sdi,
+  ...net,
   ...ops,
 };
 

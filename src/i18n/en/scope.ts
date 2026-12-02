@@ -136,4 +136,5 @@ export default {
   'scope.dzoom.whiteR': 'white apex R′/G′ ×4',
   'gesture.hint': 'Wheel/pinch = zoom · drag when zoomed = move · double-click = reset',
   'gesture.hintTouch': 'Pinch = zoom · one finger when zoomed = move · double tap = reset · long press = settings',
+  'scope.name.audio-room': "Audio Room Meter",
 } as const satisfies Messages;

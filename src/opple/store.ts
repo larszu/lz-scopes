@@ -31,6 +31,9 @@ export interface KnownDevice {
   model?: 'lm3' | 'lm4';
   last?: number;
 }
+/** BroadcastChannel messages between the app and its widget pages */
+type FeedMessage = { t: 'hello' } | { t: 'history'; list: Reading[] } | { t: 'reading'; r: Reading };
+
 export interface LightPoint {
   id: string; label: string; reading: Reading; cell?: [number, number];
   /** where it was measured and a free note (#184); searchable in the list */
@@ -75,9 +78,16 @@ export class LightStore extends EventTarget {
   picker: { devices: { id: string; name: string }[]; scanning: boolean } | null = null;
   message = '';
   private picked = '';
+  /** readings travel to widget pages of the same browser (#238): app → widgets, widgets only listen */
+  private chan: BroadcastChannel | null = null;
+  private following = false;
 
   constructor() {
     super();
+    try {
+      this.chan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('lzs-light') : null;
+      if (this.chan) this.chan.onmessage = (e) => this.onFeed(e.data as FeedMessage);
+    } catch { this.chan = null; }
     desktopBluetooth()?.onDevices((m) => {
       this.picker = m.done ? null : { devices: m.devices, scanning: m.scanning };
       this.changed();
@@ -85,6 +95,22 @@ export class LightStore extends EventTarget {
   }
 
   changed() { this.version++; this.dispatchEvent(new Event('change')); }
+
+  /**
+   * Widget page (`?widget=light-cie`): take the readings of the app window of the same browser.
+   * The devices stay with the app; this page only shows what they measure. Devices, points and
+   * options are shared through the origin's local storage already.
+   */
+  followFeed() {
+    this.following = true;
+    this.chan?.postMessage({ t: 'hello' } satisfies FeedMessage);
+  }
+  private onFeed(m: FeedMessage) {
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'hello' && !this.following) this.chan?.postMessage({ t: 'history', list: this.history.slice(-300) } satisfies FeedMessage);
+    else if (this.following && m.t === 'history' && Array.isArray(m.list)) { this.history = m.list.slice(-20000); this.changed(); }
+    else if (this.following && m.t === 'reading' && m.r) { this.history.push(m.r); if (this.history.length > 20000) this.history.splice(0, this.history.length - 20000); this.changed(); }
+  }
   private saveKnown() { store(LS_DEVICES, this.known); }
   savePoints() { store(LS_POINTS, this.points); }
   saveOpts() { store(LS_OPTS, this.opts); }
@@ -110,6 +136,7 @@ export class LightStore extends EventTarget {
       r.device = k;
       this.history.push(r);
       if (this.history.length > 20000) this.history.splice(0, this.history.length - 20000);
+      if (!this.following) { try { this.chan?.postMessage({ t: 'reading', r } satisfies FeedMessage); } catch { /* not copyable: the widget misses one reading */ } }
       if (!this.active || !this.meters.has(this.active)) this.active = k;
       this.changed();
     });

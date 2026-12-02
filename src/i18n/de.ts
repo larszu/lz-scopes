@@ -46,6 +46,7 @@ import enc from './de/enc';
 import lens from './de/lens';
 import sdi from './de/sdi';
 import ops from './de/ops';
+import greenscreen from './de/greenscreen';
 import type { Key } from './en';
 import type { Msg } from './types';
 
@@ -92,4 +93,5 @@ export const de: Record<Key, Msg> = {
   ...lens,
   ...sdi,
   ...ops,
+  ...greenscreen,
 };

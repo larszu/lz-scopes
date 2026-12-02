@@ -228,6 +228,27 @@ export async function addNdi(http: () => string, hud: (m: string) => void, add: 
   ] });
 }
 
+interface WincapStatus { available: boolean; outputs: { index: number; name: string; width: number; height: number; hdr: boolean; maxNits: number; primary: boolean }[]; error?: string }
+
+/** "+ Quelle → Bildschirm (HDR, Windows)" (#204): the displays of the bridge computer, with HDR state and peak luminance. */
+export async function addWincap(http: () => string, hud: (m: string) => void, add: (url: string, name: string) => void) {
+  let st: WincapStatus | null = null;
+  try { st = await (await fetch(`${http()}/api/wincap`)).json(); } catch { /* bridge missing */ }
+  if (!st) { hud(t('bridgeui.bridgeUnreachable')); return; }
+  if (!st.available) { hud(t('bridgeui.wincapUnavailable', { why: bridgeText(st, 'error') || t('bridgeui.wincapNeeds') })); return; }
+  if (!st.outputs.length) { hud(t('bridgeui.noWincapOutputs')); return; }
+  const m = openModal({ title: t('bridgeui.chooseWincap'), size: 'sm', body: st.outputs.map((o) => {
+    const mode = o.hdr ? t('bridgeui.wincapHdr', { nits: String(Math.round(o.maxNits)) }) : t('bridgeui.wincapSdr');
+    return button(`${o.name.replace(/^\\\\\.\\/, '')} · ${o.width}×${o.height} · ${mode}${o.primary ? ' ★' : ''}`, () => { m.close(); add(`wincap:${o.index}`, `${t('main.add.wincap')} ${o.index + 1}`); }, { attrs: { style: 'display:block;width:100%;margin-bottom:6px' } });
+  }) });
+}
+
+/** Note on a Windows screen capture source: where the picture comes from and what the values mean. */
+export function wincapRow(s: Source): Node | null {
+  if (!s.url.startsWith('wincap:')) return null;
+  return h('div', { class: 'row hint' }, t('bridgeui.wincapVia'));
+}
+
 /** Link and trademark notice on NDI sources (NDI SDK licence). */
 export function ndiRow(s: Source): Node | null {
   if (!s.url.startsWith('ndi:')) return null;

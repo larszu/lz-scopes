@@ -42,7 +42,7 @@ import { drawLightPanel, isLight, lightSignature, type LightPanelOptions } from 
 import { drawSimulcastPanel, type SimulcastSettings } from './simulcastPanel';
 import { drawEncoderPanel, type EncoderSettings } from './encoderPanel';
 import { drawLensPanel, type LensSettings } from './lensPanel';
-import { drawSdiPanel } from './sdiPanel';
+import { drawSdiPanel, stripInfo } from './sdiPanel';
 import { num, t } from './i18n';
 import { IDENTITY, isIdentity, viewRect, waveRange, type View, type ViewLimits } from './view';
 import { GHOST_CSS, GHOST_TINT, deltaRows, ghostChannels, hasGhost, histOf, levelDeltas, traceLevels } from './ghost';
@@ -658,7 +658,7 @@ export function panelSignature(p: PanelState, src: Source | null, body: Rect, o:
     // SDI signal info: VANC records arrive beside the frames and go stale
     : p.scope === 'sdi' ? `|v${src?.vanc?.at ?? 0}:${Math.floor(Date.now() / 1000)}`
     // picture history: new stills, sound at 20 Hz of audio time, luma samples
-    : p.scope === 'strip' ? `|p${src?.stills.version}:${src?.audio ? Math.floor(src.audio.frames / (src.audio.fs / 20)) : ''}:${src?.history.version}`
+    : p.scope === 'strip' ? `|p${Math.floor(performance.now() / 40)}:${src?.stills.version}:${src?.audio ? Math.floor(src.audio.frames / (src.audio.fs / 20)) : ''}:${src?.history.version}`
     : p.scope === 'qclog' ? `|q${qcLog.version}:${Math.floor(Date.now() / 1000)}` : '';
   if (p.scope === 'clock') return `C|${src?.id}|${JSON.stringify(p)}|${body.x},${body.y},${body.w},${body.h}${tick}`;
   if (isLight(p.scope)) return `${lightSignature(p.scope, p.light, body.w, body.h)}|${body.x},${body.y}`;
@@ -743,7 +743,7 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
     }
     drawStrip(ctx, { x: 4, y: 6, w: body.w - 8, h: body.h - 8 }, {
       stills: src.stills, aspect: src.width && src.height ? src.width / src.height : 16 / 9, history: src.history,
-      env: src.audio?.env ?? null, names: src.audio?.names ?? [], now: performance.now(),
+      env: src.audio?.env ?? null, names: src.audio?.names ?? [], now: performance.now(), info: stripInfo(src),
     }, p.strip);
     return;
   }

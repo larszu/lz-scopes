@@ -129,3 +129,21 @@ export function sdiPanelSettings(src: Source | null, apply: (patch: Partial<Sour
     hint(t('sdi.hint')),
   ];
 }
+
+/**
+ * Compact signal data under the picture history (strip.ts): format, colour, time code, bit depth –
+ * from the ST 352 payload ID and the ancillary time code where the source delivers them, else from
+ * what the decoder reports about the picture. Fields the source does not know show "–".
+ */
+export function stripInfo(src: Source): [string, string][] {
+  const s = vancOf(src), p = s?.st352 ?? null, tc = s?.atc[0]?.tc ?? src.tc?.tc ?? null;
+  const size = src.width && src.height ? `${src.width}×${src.height}` : '–';
+  const format = p?.rate ? `${p.rate}${p.progressivePicture ? (p.progressiveTransport ? 'p' : 'PsF') : 'i'}` : size + (src.fps ? ` · ${Math.round(src.fps)} fps` : '');
+  const cs = p && p.colorimetry !== 'reserved' && p.colorimetry !== 'unknown' ? p.colorimetry : src.colorspace;
+  return [
+    [t('strip.info.format'), format],
+    [t('strip.info.colour'), `Rec.${cs} · ${(p && p.transfer !== 'unspecified' ? TRANSFER_NAME[p.transfer] : transferLabel(src.transfer))}`],
+    [t('strip.info.tc'), tc ?? '–'],
+    [t('strip.info.bits'), p?.bitDepth ? `${p.bitDepth} bit${p.sampling ? ` · ${p.sampling}` : ''}` : '–'],
+  ];
+}

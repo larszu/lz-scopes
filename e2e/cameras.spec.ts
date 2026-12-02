@@ -52,7 +52,8 @@ test('Split als Quelle: Waveform folgt dem Bild-Panel und misst links A, rechts 
 });
 
 test('Dialog „Aufteilen …“: 3×3 ohne Kachel 9, nach dem Neustart noch da', async () => {
-  await a.page.locator('.src:not(.derived) .camsplit-open').first().click();
+  await a.page.locator('.src:not(.derived) .src-head .pop-trigger').first().click();
+  await a.page.locator('.src-menu:popover-open .camsplit-open').click();
   const dlg = a.page.locator('dialog.camsplit');
   await expect(dlg).toBeVisible();
   await dlg.getByRole('button', { name: '3×3', exact: true }).click();

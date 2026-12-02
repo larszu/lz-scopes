@@ -29,10 +29,11 @@ Every command is a JSON object with `cmd`. Panels, sources, presets and scenes c
 | `source.select` | `source`; `panel` optional (without = all panels) |
 | `source.split` | `source`, `layout` (`2x2`, `3x3`, `4x4`, `2+8`, `1+5`; `none` removes its tile cameras), `inset` optional (border per side as share of the tile height, 0 … 0.25, default 0.1). Makes one camera per multiviewer tile (#217); answer lists the cameras |
 | `panel.split` | `panel` (picture panel), `mode` `toggle`/`on`/`off`, `source` optional (B), `spread` optional (`true` = the other unpinned panels follow). The split is then the source `Split panel N` (#177) |
+| `panel.captions` | `panel` (picture panel), `captions`: `off`, `cc1`–`cc4` (CEA-608), `s1`–`s6` (CEA-708 service), `tt` (newest teletext subtitle page), `tt:801` (that page). Captions of the per-frame ancillary stream on the picture (#235) |
 | `panel.follow` | `panel`, `follow` (picture panel whose source – and split – this panel shows; `0` = its own source again) |
 | `layout.preset` | `preset`: 1–6, id (`lc`) or label (`2x2`, `Colorist`) |
 | `layout.load` | `name` of a saved layout configuration |
-| `panel.scope` | `panel`, `scope` (`picture`, `wf-luma`, `wf-color`, `wf-skin`, `wf-rgb`, `parade`, `yrgb`, `ycbcr`, `vector`, `hls`, `cie`, `diamond`, `cube`, `surface`, `satlum`, `chplot`, `minmax`, `timeline`, `strip`, `qclog`, `hist`, `stats`, `tiles`, `noise`, `wshading`, `skinall`, `chart`, `drift`, `audio-meter`, `audio-loudness`, `audio-spectrum`, `audio-phase`, `audio-check`, `audio-surround`, `audio-field`, `audio-spl`, `audio-rta`, `clock`, `genlock`) |
+| `panel.scope` | `panel`, `scope` (`picture`, `wf-luma`, `wf-color`, `wf-skin`, `wf-rgb`, `parade`, `yrgb`, `ycbcr`, `vector`, `hls`, `cie`, `diamond`, `cube`, `surface`, `satlum`, `chplot`, `minmax`, `timeline`, `strip`, `qclog`, `hist`, `stats`, `tiles`, `noise`, `wshading`, `skinall`, `chart`, `drift`, `greenscreen`, `audio-meter`, `audio-loudness`, `audio-spectrum`, `audio-phase`, `audio-check`, `audio-surround`, `audio-field`, `audio-spl`, `audio-rta`, `audio-room`, `clock`, `genlock`) |
 | `panel.maximize` | `panel`, `mode` `toggle`\|`on`\|`off`; `off` without `panel` = restore |
 | `freeze` | `mode` `toggle`\|`on`\|`off`; all sources at the same moment of the scene (measured latency taken out) |
 | `qc.clear` | – (clear the QC log; state `qc`: `active`, `total`, `last`) |
@@ -87,7 +88,7 @@ Answer: `{ ok, result?, error?, state }`. `error` is an English text naming the 
 
 Names (sources, scenes, patterns, ident) appear as they are shown in the app; user-defined names stay as entered.
 
-`outside` is the share of the active source outside the target gamut of an open CIE panel (#181; `null` without such a panel), `far` the part clearly outside – the same rule as the gamut warning in the picture. `clip`, `yMin`, `yMax` are percentages (to 0.1) of the active source – the source shown by most visible panels. Without statistics they are `null`. `audio` refers to the active source with audio (otherwise the first one with audio); values in LUFS/LU/dBTP rounded to 0.1, `avOffsetMs` according to ITU-R BT.1359-1 (+ = audio ahead of picture), `null` without a reading. Long-run history (#236): `avMeanMs`, `avMinMs`, `avMaxMs`, `avDriftMsPerHour` (least-squares slope over the last hour, `null` before 2 min and 10 pairs), `avPairs`, `avBeyondDetect`/`avBeyondAccept` (pairs beyond the BT.1359-1 limits), `avSince` (ms since epoch). `nonPcm` lists SMPTE ST 337 data found in channel pairs (#234): `pair` (1 = channels 1/2), `type` (ST 338 name, e.g. Dolby E), `dataType`, `bits`, `stream`, and for AC-3/E-AC-3 `codec`, `mode`, `dialnorm`. `layoutName` is the last loaded layout configuration or the label of the preset. `light` (#184) is the light measurement: `target` the point remembered as target (★ in the light meter; `null` without one), `latest` the latest reading of the active meter, `delta` the latest reading minus the target (Δu′v′ CIE 1976, ΔCCT K, ΔDuv, brightness in EV). `ev100` is EV at ISO 100 with the incident-light constant C = 250 (flat receptor, ISO 2720). Other tools (light-planner for fixtures, camera-bridge for camera paint) read the target here; the copied/saved target JSON in the app has the same fields plus the spectrum of spectrometer readings.
+`outside` is the share of the active source outside the target gamut of an open CIE panel (#181; `null` without such a panel), `far` the part clearly outside – the same rule as the gamut warning in the picture. `clip`, `yMin`, `yMax` are percentages (to 0.1) of the active source – the source shown by most visible panels. Without statistics they are `null`. `audio` refers to the active source with audio (otherwise the first one with audio); values in LUFS/LU/dBTP rounded to 0.1, `avOffsetMs` according to ITU-R BT.1359-1 (+ = audio ahead of picture), `null` without a reading. Long-run history (#236): `avMeanMs`, `avMinMs`, `avMaxMs`, `avDriftMsPerHour` (least-squares slope over the last hour, `null` before 2 min and 10 pairs), `avPairs`, `avBeyondDetect`/`avBeyondAccept` (pairs beyond the BT.1359-1 limits), `avSince` (ms since epoch). `nonPcm` lists SMPTE ST 337 data found in channel pairs (#234): `pair` (1 = channels 1/2), `type` (ST 338 name, e.g. Dolby E), `dataType`, `bits`, `stream`, and for AC-3/E-AC-3 `codec` (`E-AC-3 + JOC` for Dolby Atmos), `mode`, `dialnorm`, `objects` (JOC object count); for Dolby E `dolbyE` (`programs` e.g. `5.1+2`, `config`, `channels`, `fps`); `sadm` an S-ADM summary found in the pair (ST 2116, heuristic). `audio.sadm` is the S-ADM summary from 2110-41 Fast Metadata of the same `st2110:` service (`programmes`, `objects`, `channels` by typeDefinition, `frameType`). Sources `dolbye:<pair>:<16|20|24>` are Dolby E programs decoded by the bridge; the browser uploads the pair on the same socket (binary s16le/s24le). `layoutName` is the last loaded layout configuration or the label of the preset. `light` (#184) is the light measurement: `target` the point remembered as target (★ in the light meter; `null` without one), `latest` the latest reading of the active meter, `delta` the latest reading minus the target (Δu′v′ CIE 1976, ΔCCT K, ΔDuv, brightness in EV). `ev100` is EV at ISO 100 with the incident-light constant C = 250 (flat receptor, ISO 2720). Other tools (light-planner for fixtures, camera-bridge for camera paint) read the target here; the copied/saved target JSON in the app has the same fields plus the spectrum of spectrometer readings.
 
 Over WebSocket you receive `{type:"hello", connected, state, commands}` on connecting, `{type:"state", state}` on every change (at most four times per second), `{type:"connected", connected}` when the main window appears or goes away, and `{type:"result", id, ok, result?, error?}` for every command (the command's `id` is echoed).
 
@@ -171,6 +172,22 @@ curl -s -X PATCH -H "$J" -d '{"running":false}' $S/generators/gen1
 ```
 
 `kind`: `video` (ST 2110-20; `format`, `depth` 8/10, `matrix` bt709/bt2020), `audio` (ST 2110-30; `channels` 1–64, `freq`, `levelDb`), `anc` (ST 2110-40 time code; `fps`), `sdi` (ST 2022-6; `format` 720p/1080p, `fps`). `host2`/`port2` send the same packets a second time (ST 2022-7). The bridge started with `--nmos-port <n>` also offers the inputs as NMOS receivers (IS-04/IS-05) and the generators as senders; `--nmos-registry <url>` sets the registry, otherwise it is searched via DNS-SD.
+
+## Companion modules for Touch Shading
+
+The other direction: LZ Scopes runs Bitfocus Companion modules (`@companion-module/base` 1.x) the user installed himself and shades cameras through their actions (#274, [docs/research/companion-module-host.md](research/companion-module-host.md)). Same access rule as above; POST only with `Content-Type: application/json`.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /api/companion` | – | `{ ok, modulesDir, connections: [...] }` – per connection state, module status, config (no secret fields), actions, feedbacks, variables with values, log, mapping |
+| `POST /api/companion/load` | `{ path }` or `{ npm }`, `label?`, `config?` | `{ ok, connection }` |
+| `POST /api/companion/config` | `{ id, config, secrets?, label? }` | `{ ok, connection }` |
+| `POST /api/companion/action` | `{ id, actionId, options }` | `{ ok }` or the module's error |
+| `POST /api/companion/feedback` | `{ id, feedbackId, options }` | `{ ok, instance }` – value in `feedbackValues` |
+| `POST /api/companion/mapping` | `{ id, mapping }` | `{ ok, connection }` (stored, nothing sent) |
+| `POST /api/companion/restart` / `unload` | `{ id }` | `{ ok }` |
+
+An npm name is only looked up in `modulesDir/node_modules`; LZ Scopes installs nothing.
 
 ## Companion module
 

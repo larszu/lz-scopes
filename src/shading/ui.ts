@@ -7,7 +7,7 @@ import { channelLayout, isWaveform, plotRect, waveLevel, type ScopeType } from '
 import { contentRect, waveRangeOf, type PanelState } from '../panel';
 import type { Source } from '../sources';
 import { AutoLink } from './link';
-import { DEFAULT_CHOICE, LOCAL, MANUAL, choiceFromUrl, fetchFound, keyOf, nmosAvailable, urlFor, type Choice, type FoundBridge } from './connect';
+import { COMPANION, DEFAULT_CHOICE, LOCAL, MANUAL, choiceFromUrl, fetchFound, keyOf, nmosAvailable, urlFor, type Choice, type FoundBridge } from './connect';
 import {
   FIELDS, LIMITS, NEUTRAL_PAINT, busCommands, slopeScale, clampValue, fieldAvailable, formatValue, slope, vectorGesture, vectorMode, waveTarget,
   type Channel, type Paint, type PaintField,
@@ -15,7 +15,7 @@ import {
 import { ShadingSim, SIM_URL } from './sim';
 import { T } from './text';
 import { cameraDataRows } from './guide';
-import { cameraDataLabels, setLiveCamera } from './live';
+import { cameraDataLabels, setLiveCamera, setLiveTrigger } from './live';
 import { LUMA } from '../color';
 import { traceLevels } from '../ghost';
 import { LOOP_DEFAULTS, converged, loopErrors, loopStep, worstError } from '../match/loop';
@@ -104,11 +104,18 @@ export class ShadingControl {
       if (typeof s.localNmos === 'number') this.localNmos = s.localNmos;
       this.atTop = s.atTop === true;
     } catch { /* defaults */ }
-    this.link = new AutoLink(() => this.bridgeUrl, () => { this.noteBridgeInfo(); this.syncFromBridge(); this.render(); });
+    this.link = new AutoLink(() => this.bridgeUrl, () => { this.noteBridgeInfo(); this.syncFromBridge(); this.render(); }, () => this.scopesHttp());
     setLiveCamera(() => {
       if (typeof this.target !== 'number') return null;
       const c = this.link.cameras.find((x) => x.cameraNumber === this.target);
       return { n: this.target, label: c?.label ?? T.camN(this.target), connected: !!c?.connected, data: this.link.data.get(this.target) };
+    });
+    // auto setup step of the shading assistant (#211): ABB/AWB at the target, over bridge or Companion
+    setLiveTrigger((cmd) => {
+      if (typeof this.target !== 'number') return false;
+      const ok = this.link.send(this.target, cmd, {});
+      this.host.recordEvent?.('paint', { target: this.target, by: 'autoSetup', values: {}, cmd });
+      return ok;
     });
     this.bar = h('div', { class: 'shading-bar hidden', role: 'region', 'aria-label': 'Touch Shading' });
     mount.append(this.bar);
@@ -134,10 +141,13 @@ export class ShadingControl {
   /** status of the built-in camera bridge (desktop app), null in the browser */
   builtIn: BuiltInStatus | null = null;
 
+  private scopesHttp() { return this.host.scopesHttp?.() ?? location.origin; }
+
   /** Desktop app: start the built-in camera bridge (once), then connect to it. */
   async ensureBridge() {
     const d = desktopBridge();
-    if (d) {
+    // the Companion route needs no bridge: the modules run in the LZ Scopes server
+    if (d && this.choice.bridge !== COMPANION) {
       this.builtIn ??= { state: 'off', port: 9700, version: '' };
       this.render();
       try { this.builtIn = await d.start(); } catch (e) { this.builtIn = { state: 'failed', port: 9700, version: '', message: (e as Error).message }; }
@@ -149,6 +159,12 @@ export class ShadingControl {
   /** Scopes → Cameras …, and the button in the bar */
   async openCameras() {
     await this.ensureBridge();
+    const cm = this.link.companion;
+    if (cm) {
+      const { openCompanionDialog } = await import('./companionDialog');
+      openCompanionDialog(cm, this.scopesHttp(), (n) => { if (!this.open) this.toggleBar(true); void this.setTarget(n); });
+      return;
+    }
     const { openCameraDialog } = await import('./cameras');
     openCameraDialog(this.link, (n) => { if (!this.open) this.toggleBar(true); void this.setTarget(n); });
   }
@@ -217,8 +233,10 @@ export class ShadingControl {
       [LOCAL, this.builtIn ? `${T.bridgeLocal} · ${this.builtInText()}` : T.bridgeLocal],
       ...this.found.map((b) => [keyOf(b), `${b.name}${b.version ? ` · v${b.version}` : ''}`] as [string, string]),
       [MANUAL, T.bridgeManual],
+      [COMPANION, T.bridgeCompanion],
     ];
-    if (this.choice.bridge !== LOCAL && this.choice.bridge !== MANUAL && !this.found.some((b) => keyOf(b) === this.choice.bridge)) {
+    const cm = this.choice.bridge === COMPANION;
+    if (this.choice.bridge !== LOCAL && this.choice.bridge !== MANUAL && !cm && !this.found.some((b) => keyOf(b) === this.choice.bridge)) {
       bridges.splice(1, 0, [this.choice.bridge, this.choice.bridge]);
     }
     const canNmos = nmosAvailable(this.choice, this.found, this.localNmos);
@@ -246,9 +264,10 @@ export class ShadingControl {
     const cams = this.link.cameras;
     const linkTxt = this.link.status === 'open' ? (cams.length ? T.linkOpen(cams.length) : T.setupNoCameras) : this.link.status === 'connecting' ? T.linkConnecting : T.linkClosed;
     return h('div', { class: 'shading-connect', 'data-shading-connect-row': '' },
-      h('label', {}, T.bridgeLabel, ' ', bridgeSel), routeSel, start, conn, manual,
+      h('label', {}, T.bridgeLabel, ' ', bridgeSel), cm ? null : routeSel, start, conn, manual,
+      cm ? button(T.companionModules, () => { void this.openCameras(); }, { small: true, attrs: { 'data-shading-companion': '' } }) : null,
       h('span', { class: `shading-link ${this.link.status}`, role: 'status' }, linkTxt),
-      !this.found.length && this.choice.bridge !== MANUAL ? h('span', { class: 'hint' }, T.searching) : null);
+      !this.found.length && this.choice.bridge !== MANUAL && !cm ? h('span', { class: 'hint' }, T.searching) : null);
   }
 
   private mode(): string | 'sim' {
@@ -622,9 +641,13 @@ export class ShadingControl {
     this.valuesEl = h('div', { class: 'shading-values' });
     // no camera reachable yet: the way there, step by step, instead of an empty target list
     const ready = this.link.status === 'open' && cams.length > 0;
+    const viaCompanion = this.choice.bridge === COMPANION;
     const setup = !ready && this.target !== 'sim' ? h('div', { class: 'shading-setup', 'data-shading-setup': '' },
       h('strong', {}, T.setupTitle),
-      h('ol', {},
+      viaCompanion ? h('ol', {},
+        h('li', {}, T.setupCompanion, ' ', button(T.companionModules, () => { void this.openCameras(); }, { small: true, attrs: { 'data-shading-cameras': '' } })),
+        h('li', {}, T.setupStep3, connect),
+        h('li', {}, T.setupStep4)) : h('ol', {},
         this.builtIn
           ? h('li', {}, T.setupStep1Desktop, h('div', { class: `shading-link ${this.builtIn.state === 'running' || this.builtIn.state === 'external' ? 'open' : ''}`, role: 'status' }, this.builtInText()))
           : h('li', {}, T.setupStep1, ' ', link(BRIDGE_DOWNLOAD, T.setupDownload)),

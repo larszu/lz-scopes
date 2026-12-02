@@ -3,6 +3,9 @@ import type { Messages } from '../types';
 
 export default {
   'panel.sourceTitle': 'Source of this panel (below: switch all panels)',
+  'panel.srcSearch': 'Search sources',
+  'panel.srcRecent': 'Recently used',
+  'panel.srcNone': 'No source matches',
   'panel.pinned': 'Pinned: keeps its source',
   'panel.pin': 'Pin: the panel keeps its source on “All panels” and new devices',
   'panel.solo': 'Maximise / restore (double-click on the head, Esc)',
@@ -81,7 +84,11 @@ export default {
   'panel.strip.all': 'all (up to 8)',
   'panel.strip.clear': 'Clear history',
   'panel.strip.noSound': 'This source has no sound',
-  'panel.strip.hint': 'Stills of the signal as it arrives (no LUT, no display conversion), newest on the right. Below: the sound as sample peaks per channel (red = full scale reached) or Y′ min–max of the picture; dashed lines mark when each still was taken.',
+  'strip.info.format': 'Format',
+  'strip.info.colour': 'Colour space',
+  'strip.info.tc': 'Timecode',
+  'strip.info.bits': 'Bit depth',
+  'panel.strip.hint': 'Stills of the signal as it arrives (no LUT, no display conversion), newest on the right. Below: the sound as sample peaks per channel (red = full scale reached) or Y′ min–max of the picture; dashed lines continue the seconds axis (−6 … 0) of the stills; the signal data below come from the SDI payload ID and ancillary time code where the source has them.',
   'panel.persist': 'Persistence',
   'panel.infinite': 'infinite',
   'panel.persistTitle': 'Trace of the last frames: older values fade with exp(−t/τ), “infinite” keeps everything (movement and outliers over time become visible)',

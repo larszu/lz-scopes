@@ -274,7 +274,7 @@ const nowMs = () => performance.now();
 
 /**
  * One flow: one socket per path, ST 2022-7 merge, reordering, then the essence decoder.
- * `onAudio(pcmFloat32Interleaved, sampleIndex)`, `onAnc({ packets, ts, field })`,
+ * `onAudio(pcmFloat32Interleaved, sampleIndex, firstRtpTs)`, `onAnc({ packets, ts, field })`,
  * `onFmx({ items, ts })`, `onRaw(pathIndex, buf, rinfo)` (pcap tap).
  */
 export class FlowReceiver {
@@ -364,7 +364,7 @@ export class FlowReceiver {
     }
     a.expected = index + pcm.length / ch;
     a.frames += pcm.length / ch;
-    this.onAudio?.(pcm, index);
+    this.onAudio?.(pcm, index, a.ts0);
   }
   deliverAnc(r) {
     const a = this.anc;

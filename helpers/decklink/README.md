@@ -26,7 +26,7 @@ Das Ergebnis landet in `helpers/bin/`; `npm run dist:*` und `release.yml` nehmen
 
 ```
 lz-decklink --list                      → {"ok":true,"devices":[{"index":0,"name":"UltraStudio Recorder 3G","formatDetection":true,"capture":true,"inputs":["sdi","hdmi"],"input":"sdi"}]}
-lz-decklink --capture <index> [--bits 8|10] [--input sdi|hdmi|optical|component|composite|svideo] [--audio 0|2|8|16]
+lz-decklink --capture <index> [--bits 8|10] [--input sdi|hdmi|optical|component|composite|svideo] [--audio 0|2|8|16|32|64]
 lz-decklink --reference <index>       → {"ok":true,"hasReference":true,"referenceLocked":true,"referenceMode":{…},"timingOffsetPixels":0,…} (Genlock, #72)
 ```
 

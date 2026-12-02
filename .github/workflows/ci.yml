@@ -82,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     env:
       MEDIAMTX_VERSION: v1.21.1
       # larszu/lz-camera-bridge is private (#190): without this secret the job runs without the
@@ -127,7 +127,7 @@ jobs:
             packages/bridge
             packages/nmos
       # Electron downloads its binary on first use; WebGL runs in SwiftShader (slow, see e2e/playwright.config.ts)
-      - run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/3
+      - run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/5
 
   # The ffmpeg builds the installers ship, run on their own OS: licence (no nonfree), SRT,
   # v210/HEVC 10 over TCP and SRT (test/ffmpeg.test.ts, test/out10.test.ts).

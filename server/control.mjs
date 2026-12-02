@@ -11,10 +11,10 @@
 export const CODECS10 = ['hevc10', 'hevc422', 'v210', 'prores'];
 
 export const OVERLAY_SCOPES = ['wf-luma', 'wf-color', 'wf-skin', 'wf-rgb', 'parade', 'yrgb', 'ycbcr', 'vector', 'hls', 'cie', 'hist'];
-export const AUDIO_SCOPES = ['audio-meter', 'audio-loudness', 'audio-spectrum', 'audio-phase', 'audio-check', 'audio-surround', 'audio-field', 'audio-spl', 'audio-rta'];
+export const AUDIO_SCOPES = ['audio-meter', 'audio-loudness', 'audio-spectrum', 'audio-phase', 'audio-check', 'audio-surround', 'audio-field', 'audio-spl', 'audio-rta', 'audio-room'];
 /** Opple Light Master views (src/opple/scopes.ts) */
 export const LIGHT_SCOPES = ['light-cie', 'light-vector', 'light-bands', 'light-trend', 'light-map', 'light-spectrum', 'light-swatch'];
-export const PANEL_SCOPES = ['picture', ...OVERLAY_SCOPES, 'vector3', 'wf-green', 'match', 'diamond', 'cube', 'surface', 'satlum', 'chplot', 'minmax', 'timeline', 'strip', 'qclog', 'stats', 'simulcast', 'encoder', 'lens', 'sdi', 'tiles', 'noise', 'wshading', 'skinall', 'chart', 'drift', 'shguide', ...AUDIO_SCOPES, 'clock', 'genlock', ...LIGHT_SCOPES];
+export const PANEL_SCOPES = ['picture', ...OVERLAY_SCOPES, 'vector3', 'wf-green', 'match', 'diamond', 'cube', 'surface', 'satlum', 'chplot', 'minmax', 'timeline', 'strip', 'qclog', 'stats', 'simulcast', 'encoder', 'lens', 'sdi', 'ipnet', 'tiles', 'noise', 'wshading', 'skinall', 'chart', 'drift', 'shguide', 'greenscreen', ...AUDIO_SCOPES, 'clock', 'genlock', ...LIGHT_SCOPES];
 export const OUTPUT_VIEWS = ['grid', 'panel', 'clean', 'overlay'];
 export const TRANSPORT_OPS = ['play', 'pause', 'toggle', 'stop', 'next', 'prev', 'forward', 'rewind', 'start', 'end'];
 const MODES = ['toggle', 'on', 'off'];
@@ -25,6 +25,10 @@ export const GEN_SIGNALS = ['sine', 'square', 'triangle', 'saw', 'white', 'pink'
 
 /** Multiviewer layouts of "Split …" (src/cameras.ts LAYOUTS) and 'none'. */
 export const SPLIT_LAYOUTS = ['2x2', '3x3', '4x4', '2+8', '1+5', 'none'];
+/** camera views, switcher buses and source levels of src/cameraStrip.ts (#217, #262) */
+export const CAMERA_VIEWS = ['single', 'compare', 'overview'];
+export const FOLLOW_BUSES = ['off', 'program', 'preview'];
+export const SOURCE_LEVELS = ['all', 'camera', 'input'];
 
 /** Every command with a short description (GET /api/control/commands, docs). */
 export const COMMANDS = {
@@ -32,7 +36,14 @@ export const COMMANDS = {
   'source.select': 'Select a source: source (number, name or id), panel (optional; none = all panels)',
   'source.split': 'Split a source into cameras, one per multiviewer tile (#217): source, layout (2x2, 3x3, 4x4, 2+8, 1+5; none = remove its tile cameras), inset (border per side as share of the tile height, 0 … 0.25, optional)',
   'panel.split': 'A/B split of a picture panel (#177): panel, mode toggle|on|off, source (B, optional), spread (true = the other unpinned panels follow, optional)',
+  'camera.select': 'Active camera (#217): camera (number among the cameras, name or id); the unpinned panels show it',
+  'camera.next': 'Next or previous camera (#217): dir (1 = next, -1 = previous, default 1)',
+  'camera.view': 'Camera view (#217): view (single, compare = reference as ghost over the active camera, overview = all cameras with a light against the reference)',
+  'camera.follow': 'Follow the switcher (#217, lz-camera-bridge tally): bus (off, program, preview)',
+  'sources.level': 'Which level the source selection lists (#262): level (all, camera, input)',
   'panel.follow': 'A panel follows a picture panel, its A/B split included (#177): panel, follow (picture panel; 0 = its own source again)',
+  'panel.group': 'Source group of a panel (#238): panel, group (A, B, C, D or none). Panels of a group are bound to one source together: switching it in one switches all, "all panels" and new devices leave the group alone',
+  'panel.captions': 'Captions on a picture panel (#235): panel, captions (off, cc1–cc4, s1–s6, tt = newest teletext subtitle page, tt:801 = that page)',
   'layout.preset': 'Layout preset: preset (1–6, id such as lc or label such as 2×2)',
   'layout.load': 'Load a saved layout configuration: name',
   'panel.scope': 'Scope of a panel: panel, scope',
@@ -58,8 +69,17 @@ export const COMMANDS = {
   'ring.save': 'Save the ring buffers of all sources with one time mark: pre (s, optional), post (s, optional)',
   'record.mark': 'Marker in the running recordings: label (optional), source (optional; none = all)',
   'record.event': 'Event in the companion file of the running recordings: kind (letters, digits, _ . -), data (JSON value), source (optional)',
+  'st2110.gen.list': 'ST 2110 test signal generators of the bridge: list (result: id, label, kind, running)',
+  'st2110.gen.start': 'Start a ST 2110 generator of the bridge: id (gen1 …, restarts it) or a new one: kind video|audio|anc|sdi, host, port, host2/port2 (ST 2022-7, optional), format, sampling, depth, packing, channels, signal tone|glits|blits, freq, levelDb, fps (25, 29.97 …)',
+  'st2110.gen.stop': 'Stop a ST 2110 generator of the bridge: id (optional; none = all)',
   'setting': `Set a global setting: key (${SETTING_KEYS.join(', ')}), value (choice, number, true/false, or [lo, hi] for skinLuma); state.settings lists keys, values and choices`,
 };
+
+/** Commands the bridge executes itself (the ST 2110 generators live there, not in the main window). */
+export const BRIDGE_COMMANDS = ['st2110.gen.list', 'st2110.gen.start', 'st2110.gen.stop'];
+export const GEN2110_KINDS = ['video', 'audio', 'anc', 'sdi'];
+export const GEN2110_SIGNALS = ['tone', 'glits', 'blits'];
+export const GEN2110_SAMPLINGS = ['YCbCr-4:2:2', 'YCbCr-4:4:4', 'RGB'];
 
 const isStr = (v) => typeof v === 'string';
 const ref = (v) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 999) || (isStr(v) && v.trim().length > 0 && v.length <= 120);
@@ -113,6 +133,8 @@ export function validateCommand(raw) {
   };
   const errors = [];
   const check = (e) => { if (e) errors.push(e); };
+  // target window of the app (several browsers or screens on one bridge); without it the main window
+  if (c.window !== undefined && c.window !== '') { if (!name(c.window)) errors.push('window: only letters, digits, _ and - (max. 40)'); else out.window = c.window; }
   switch (cmd) {
     case 'state': break;
     case 'source.select': check(reqRef('source')); check(optRef('panel')); break;
@@ -126,9 +148,27 @@ export function validateCommand(raw) {
       check(reqRef('panel')); check(optMode()); check(optRef('source'));
       if (c.spread !== undefined && typeof c.spread !== 'boolean') errors.push('spread: true/false'); else if (c.spread !== undefined) out.spread = c.spread;
       break;
+    case 'camera.select': check(reqRef('camera')); break;
+    case 'camera.next':
+      if (c.dir === undefined || c.dir === '') out.dir = 1;
+      else if (Number(c.dir) === 1 || Number(c.dir) === -1) out.dir = Number(c.dir);
+      else errors.push('dir: 1 or -1');
+      break;
+    case 'camera.view': if (!CAMERA_VIEWS.includes(/** @type {string} */ (c.view))) errors.push(`view: ${CAMERA_VIEWS.join(', ')}`); else out.view = c.view; break;
+    case 'camera.follow': if (!FOLLOW_BUSES.includes(/** @type {string} */ (c.bus))) errors.push(`bus: ${FOLLOW_BUSES.join(', ')}`); else out.bus = c.bus; break;
+    case 'sources.level': if (!SOURCE_LEVELS.includes(/** @type {string} */ (c.level))) errors.push(`level: ${SOURCE_LEVELS.join(', ')}`); else out.level = c.level; break;
     case 'panel.follow':
       check(reqRef('panel'));
       if (c.follow === 0 || c.follow === '0') out.follow = 0; else check(reqRef('follow'));
+      break;
+    case 'panel.group':
+      check(reqRef('panel'));
+      if (!['A', 'B', 'C', 'D', 'none'].includes(/** @type {string} */ (c.group))) errors.push('group: A, B, C, D or none'); else out.group = c.group;
+      break;
+    case 'panel.captions':
+      check(reqRef('panel'));
+      if (typeof c.captions !== 'string' || !/^(off|cc[1-4]|s[1-6]|tt|tt:[1-8][0-9a-f]{2})$/i.test(c.captions)) errors.push('captions: off, cc1–cc4, s1–s6, tt, tt:<page>');
+      else out.captions = c.captions.toLowerCase();
       break;
     case 'layout.preset': check(reqRef('preset')); break;
     case 'layout.load': check(reqRef('name')); break;
@@ -205,6 +245,30 @@ export function validateCommand(raw) {
       if (!isStr(c.kind) || !/^[\w.-]{1,40}$/.test(c.kind)) errors.push('kind: letters, digits, _ . - (max. 40)'); else out.kind = c.kind;
       const text = JSON.stringify(c.data ?? null);
       if (text.length > 16 * 1024) errors.push('data: at most 16 KB as JSON'); else out.data = c.data ?? null;
+      break;
+    }
+    case 'st2110.gen.list': break;
+    case 'st2110.gen.stop': case 'st2110.gen.start': {
+      if (c.id !== undefined && c.id !== '') {
+        if (!isStr(c.id) || !/^gen\d{1,4}$/.test(c.id)) errors.push('id: gen1, gen2 …'); else out.id = c.id;
+        break;
+      }
+      if (cmd === 'st2110.gen.stop') break;
+      // a new generator: the bridge checks formats and ranges (server/st2110/service.mjs flowOf)
+      if (!GEN2110_KINDS.includes(/** @type {string} */ (c.kind))) errors.push(`kind: ${GEN2110_KINDS.join(', ')}`); else out.kind = c.kind;
+      const ip = (v) => isStr(v) && /^(\d{1,3}\.){3}\d{1,3}$/.test(v);
+      const port = (v) => Number.isInteger(Number(v)) && Number(v) >= 1024 && Number(v) <= 65535;
+      if (!ip(c.host) || !port(c.port)) errors.push('host: IPv4 address, port: 1024–65535'); else { out.host = c.host; out.port = Number(c.port); }
+      if (c.host2 !== undefined && c.host2 !== '') { if (!ip(c.host2) || (c.port2 !== undefined && c.port2 !== '' && !port(c.port2))) errors.push('host2/port2: IPv4 address and port'); else { out.host2 = c.host2; if (c.port2 !== undefined && c.port2 !== '') out.port2 = Number(c.port2); } }
+      if (c.format !== undefined && c.format !== '') { if (!isStr(c.format) || !/^[\w.]{1,16}$/.test(c.format)) errors.push('format: e.g. 1080p25'); else out.format = c.format; }
+      if (c.sampling !== undefined && c.sampling !== '') { if (!GEN2110_SAMPLINGS.includes(/** @type {string} */ (c.sampling))) errors.push(`sampling: ${GEN2110_SAMPLINGS.join(', ')}`); else out.sampling = c.sampling; }
+      if (c.depth !== undefined && c.depth !== '') { if (![8, 10, 12].includes(Number(c.depth))) errors.push('depth: 8, 10 or 12'); else out.depth = Number(c.depth); }
+      if (c.packing !== undefined && c.packing !== '') { if (c.packing !== 'row' && c.packing !== 'block') errors.push('packing: row or block'); else out.packing = c.packing; }
+      if (c.signal !== undefined && c.signal !== '') { if (!GEN2110_SIGNALS.includes(/** @type {string} */ (c.signal))) errors.push(`signal: ${GEN2110_SIGNALS.join(', ')}`); else out.signal = c.signal; }
+      if (c.channels !== undefined && c.channels !== '') { const n = Number(c.channels); if (!Number.isInteger(n) || n < 1 || n > 64) errors.push('channels: 1 … 64'); else out.channels = n; }
+      if (c.freq !== undefined && c.freq !== '') { const f = Number(c.freq); if (!Number.isFinite(f) || f < 10 || f > 20000) errors.push('freq: 10 … 20000 Hz'); else out.freq = f; }
+      if (c.levelDb !== undefined && c.levelDb !== '') { const l = Number(c.levelDb); if (!Number.isFinite(l) || l < -60 || l > 0) errors.push('levelDb: −60 … 0'); else out.levelDb = l; }
+      if (c.fps !== undefined && c.fps !== '') { if (!['24', '25', '29.97', '30', '50', '59.94', '60'].includes(String(c.fps))) errors.push('fps: 24, 25, 29.97, 30, 50, 59.94, 60'); else out.fps = String(c.fps); }
       break;
     }
     case 'setting': {

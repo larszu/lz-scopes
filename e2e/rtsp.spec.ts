@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { type App, expectOk, launchApp, own, singlePanel, startMediamtx, traceNear, until, waveProfile, which } from './app';
+import { type App, expectOk, launchApp, own, singlePanel, startMediamtx, traceNear, until, waveProfile, which, lastCard } from './app';
 
 // RTSP end to end: ffmpeg publishes SMPTE HD bars (H.264) to a local mediamtx, the bridge
 // pulls them over RTSP, the app shows them. Skipped when mediamtx or ffmpeg is missing
@@ -24,7 +24,7 @@ test.afterAll(async () => { await a?.close(); pub?.kill('SIGKILL'); mtx?.stop();
 test('RTSP über mediamtx → Bridge → Waveform', async () => {
   const { page } = a;
   await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
-  const url = page.locator('#source-list .src').last().locator('input.url');
+  const url = (await lastCard(page)).locator('input.url');
   await url.fill(`rtsp://127.0.0.1:${mtx.rtsp}/e2e`);
   await url.press('Enter');
   const st = await until(async () => {
@@ -38,5 +38,5 @@ test('RTSP über mediamtx → Bridge → Waveform', async () => {
   const x = (240 + 205.7 / 2) / 1920;
   await until(async () => traceNear((await waveProfile(page, 'wf-luma', [x]))[0], 0.75) > 0.5, 60_000, '75-%-Balken im Waveform');
   // the source card reports the decoded stream
-  await expect(page.locator('#source-list .src.live').last()).toContainText('1280×720');
+  await expect((await lastCard(page))).toContainText('1280×720');
 });

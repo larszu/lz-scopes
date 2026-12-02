@@ -3,6 +3,7 @@
 //                     Bridge app), port 9700
 //   bridge "<host>:<port>" – one the scopes server found via DNS-SD (_lz-camera-bridge._tcp)
 //   bridge "manual" – an address typed under "Advanced" (old behaviour, kept for odd networks)
+//   bridge "companion" – Bitfocus Companion modules in the LZ Scopes server (#274), no route
 //   route "bridge"  – the bridge's own WebSocket;  route "nmos" – NMOS IS-12 on the bridge's node
 // The address the link uses is derived from that; nobody types a port.
 
@@ -12,6 +13,9 @@ export interface Choice { bridge: string; route: Route; manualUrl: string }
 
 export const LOCAL = 'local';
 export const MANUAL = 'manual';
+/** Bitfocus Companion modules loaded into the LZ Scopes server (#274) – no bridge involved */
+export const COMPANION = 'companion';
+export const COMPANION_URL = 'companion:';
 export const DEFAULT_CHOICE: Choice = { bridge: LOCAL, route: 'bridge', manualUrl: 'ws://localhost:9700' };
 
 export const keyOf = (b: FoundBridge) => `${b.host}:${b.port}`;
@@ -23,6 +27,7 @@ export const keyOf = (b: FoundBridge) => `${b.host}:${b.port}`;
  */
 export function urlFor(c: Choice, found: FoundBridge[], local: { port: number; nmosPort: number | null }): string {
   if (c.bridge === MANUAL) return c.manualUrl.trim();
+  if (c.bridge === COMPANION) return COMPANION_URL;
   const f = c.bridge === LOCAL ? { host: 'localhost', port: local.port, nmosPort: local.nmosPort } : found.find((b) => keyOf(b) === c.bridge);
   if (!f) return '';
   if (c.route === 'nmos' && f.nmosPort) return `http://${f.host}:${f.nmosPort}`;
@@ -31,7 +36,7 @@ export function urlFor(c: Choice, found: FoundBridge[], local: { port: number; n
 
 /** Can the chosen bridge do NMOS? */
 export function nmosAvailable(c: Choice, found: FoundBridge[], localNmos: number | null): boolean {
-  if (c.bridge === MANUAL) return false;
+  if (c.bridge === MANUAL || c.bridge === COMPANION) return false;
   if (c.bridge === LOCAL) return !!localNmos;
   return !!found.find((b) => keyOf(b) === c.bridge)?.nmosPort;
 }

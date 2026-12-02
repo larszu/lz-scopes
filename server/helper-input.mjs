@@ -1,4 +1,4 @@
-// Native capture helpers (DeckLink, AJA, NDI) → bridge. A helper is a separate executable
+// Native capture helpers (DeckLink, AJA, NDI, Windows HDR screen capture) → bridge. A helper is a separate executable
 // that writes records to stdout (helper protocol, docs/frame-protocol.md):
 //
 //   4 × ASCII tag | uint32 LE payload length | payload
@@ -10,6 +10,11 @@
 //   FPTS  int64 LE               (optional, before FRAM: stream time of the picture in 1/48000 s)
 //   AUDI  int64 LE + s32le       (optional: time of the first sample in 1/48000 s, then interleaved
 //                                 samples; channels/rate from INFO.audio {sampleRate, channels, format:"s32le"})
+//   VANC  JSON {packets}         (optional: every ancillary packet, on change or at most 4/s, #160)
+//   ANCF  JSON {pts, packets}    (optional, every frame: caption/time code/signalling packets with the
+//                                 frame's stream time in 1/48000 s, #235)
+//   VBIL  int64 LE + lines       (optional, SD: raw VBI lines – per line uint16 LE line number,
+//                                 uint16 LE sample count, 8-bit luma samples; #235)
 //   ERR   UTF-8 text, or JSON {message, code?, params?}   (fatal; the helper exits afterwards)
 //
 // The bridge feeds the frames into ffmpeg (rawvideo/v210 demuxer on stdin) and uses the
@@ -33,13 +38,39 @@ export const HELPER_PIXELS = {
   // NDI P216: 16-bit Y plane, then interleaved 16-bit CbCr (4:2:2)
   p216le: { args: ['-f', 'rawvideo', '-pix_fmt', 'p216le'], bytes: (w, h) => w * h * 4 },
   rgb48le: { args: ['-f', 'rawvideo', '-pix_fmt', 'rgb48le'], bytes: (w, h) => w * h * 6 },
+  // ST 2110-20 4:4:4 Y'CbCr (server/st2110/video.mjs): planes Y, Cb, Cr, codes shifted to 16 bit
+  yuv444p16le: { args: ['-f', 'rawvideo', '-pix_fmt', 'yuv444p16le'], bytes: (w, h) => w * h * 6 },
   bgra: { args: ['-f', 'rawvideo', '-pix_fmt', 'bgra'], bytes: (w, h) => w * h * 4 },
   bgr0: { args: ['-f', 'rawvideo', '-pix_fmt', 'bgr0'], bytes: (w, h) => w * h * 4 },
   rgba: { args: ['-f', 'rawvideo', '-pix_fmt', 'rgba'], bytes: (w, h) => w * h * 4 },
   rgb0: { args: ['-f', 'rawvideo', '-pix_fmt', 'rgb0'], bytes: (w, h) => w * h * 4 },
   nv12: { args: ['-f', 'rawvideo', '-pix_fmt', 'nv12'], bytes: (w, h) => w * h * 3 / 2 },
   yuv420p: { args: ['-f', 'rawvideo', '-pix_fmt', 'yuv420p'], bytes: (w, h) => w * h * 3 / 2 },
+  // ST 2110-22: one JPEG XS codestream per FRAM (server/st2110/jpegxs.mjs), decoded by libsvtjpegxs;
+  // compressed, so the size varies (bytes: only the scale for the write-queue limit)
+  jpegxs: { args: ['-f', 'jpegxs_pipe'], bytes: (w, h) => w * h, variable: true },
 };
+
+/**
+ * VBIL record (#235) → {type:'vbi', pts (s), lines: [{line, data: base64 luma}]}. Lines without
+ * swing (black, flat) are left out: only lines that can carry teletext/captions go to the page.
+ * null when the record is malformed.
+ */
+export function vbiMessage(payload, minSwing = 40) {
+  if (payload.length < 8) return null;
+  const pts = Number(payload.readBigInt64LE(0)) / 48000;
+  const lines = [];
+  for (let o = 8; o + 4 <= payload.length;) {
+    const line = payload.readUInt16LE(o), n = payload.readUInt16LE(o + 2);
+    if (o + 4 + n > payload.length) return null;
+    const y = payload.subarray(o + 4, o + 4 + n);
+    let lo = 255, hi = 0;
+    for (const v of y) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (hi - lo >= minSwing && lines.length < 40) lines.push({ line, data: Buffer.from(y).toString('base64') });
+    o += 4 + n;
+  }
+  return { type: 'vbi', pts, lines };
+}
 
 /**
  * ffmpeg options before the helper input. Without them the v210 decoder runs frame threads, and
@@ -133,7 +164,7 @@ export function helperFormat(info) {
   if (!(w >= 16 && w <= 8192 && h >= 16 && h <= 8192)) return { error: bmsg('helper.size', `Invalid picture size from the helper: ${w}×${h}`, { w, h }) };
   const num = Math.round(Number(info.fpsNum) || 0), den = Math.round(Number(info.fpsDen) || 1);
   const rate = num > 0 && den > 0 ? `${num}/${den}` : '25';
-  return { width: w, height: h, rate, fps: num > 0 && den > 0 ? Math.round((num / den) * 1000) / 1000 : 0, bytes: px.bytes(w, h), input: [...px.args, '-video_size', `${w}x${h}`, '-framerate', rate, '-i', 'pipe:0'] };
+  return { width: w, height: h, rate, fps: num > 0 && den > 0 ? Math.round((num / den) * 1000) / 1000 : 0, bytes: px.bytes(w, h), variable: !!px.variable, input: [...px.args, '-video_size', `${w}x${h}`, '-framerate', rate, '-i', 'pipe:0'] };
 }
 
 /**
@@ -243,7 +274,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
   /** INFO.audio → packetizer (new one when the format changes), or null. */
   const audioFormat = (info) => {
     const a = info?.audio;
-    const ok = wantSound && a && a.format === 's32le' && [2, 8, 16, 32].includes(Number(a.channels)) && Number(a.sampleRate) === 48000;
+    const ok = wantSound && a && a.format === 's32le' && [2, 8, 16, 32, 64].includes(Number(a.channels)) && Number(a.sampleRate) === 48000;
     if (!ok) { aud = null; return null; }
     if (!aud || aud.channels !== Number(a.channels)) {
       const channels = Number(a.channels);
@@ -288,6 +319,8 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
     stopFf();
     const f = helperFormat(info);
     if (f.error) return ctx.fail(ws, f.error);
+    // compressed helper pictures (ST 2110-22 JPEG XS) need their decoder in this ffmpeg
+    if (ctx.canDecode && !ctx.canDecode(info.pixel)) return ctx.fail(ws, bmsg('st2110.noJpegxsDecoder', 'JPEG XS received, but the decoder is not in this ffmpeg build (libsvtjpegxs, optional)'));
     fmt = f;
     lastInfo = info;
     lastFps = f.fps;
@@ -369,12 +402,20 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       let v;
       try { v = JSON.parse(payload.toString('utf8')); } catch { return; }
       if (Array.isArray(v.packets) && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'vanc', packets: v.packets.slice(0, 64) }));
+    } else if (tag === 'ANCF') {
+      // per-frame caption/time code/SCTE 104 packets (#235): decoded in the browser (src/ancStream.ts)
+      let v;
+      try { v = JSON.parse(payload.toString('utf8')); } catch { return; }
+      if (Array.isArray(v.packets) && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'anc', pts: Number.isFinite(v.pts) ? v.pts / 48000 : null, packets: v.packets.slice(0, 32) }));
+    } else if (tag === 'VBIL') {
+      const m = vbiMessage(payload);
+      if (m && m.lines.length && ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
     } else if (tag === 'FRAM') {
       if (phase && ctx.now) { const n = ctx.now(); phase.add(n.seconds, n.ref); }
       // pictures again: a "no input signal" from the lock-up phase no longer applies
       if (status && (status.code === 'decklink.noSignal' || status.code === 'aja.noSignal')) status = '';
       if ((!ff && !pack) || !fmt) return;
-      if (payload.length !== fmt.bytes) { status = bmsg('helper.frameSize', `Picture size does not match (${payload.length} instead of ${fmt.bytes} bytes)`, { got: payload.length, want: fmt.bytes }); return; }
+      if (!fmt.variable && payload.length !== fmt.bytes) { status = bmsg('helper.frameSize', `Picture size does not match (${payload.length} instead of ${fmt.bytes} bytes)`, { got: payload.length, want: fmt.bytes }); return; }
       // newest picture wins: skip when ffmpeg is still busy with the previous ones
       const pts = nextPts; nextPts = NaN;
       if (pack) {
@@ -403,9 +444,21 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
         helperDropped += broken;
         const was = losing;
         losing = broken > 0;
+        // the flow with its packet timing goes to the browser every second (timing panel, #229)
+        const net = c.flow ? { st2110: { flows: [c.flow], audioGaps: 0, audioSent: 0, capture: null } } : {};
         if (broken > 0) status = bmsg('st2110.broken', `ST 2110: ${broken} incomplete frames in the last second (${c.timing?.lost ?? 0} packets lost so far)`, { n: broken, lost: Number(c.timing?.lost) || 0 });
         else if (was) status = bmsg('st2110.recovered', 'ST 2110: complete frames again');
-        else return;
+        else {
+          if (c.flow && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, helper: helperStats, ...net }));
+          return;
+        }
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, ...toMsg(status), helper: helperStats, ...net }));
+        return;
+      } else if (m.code === 'wincap.stats') {
+        // Windows capture counters once a second (helpers/wincap): passed on as `helper`, no text
+        helperStats = m.params ?? {};
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, helper: helperStats }));
+        return;
       } else if (m.code === 'ndi.stats') {
         // NDI counters once a second: losses go into `dropped`; text only while pictures get lost
         const c = m.params ?? {};

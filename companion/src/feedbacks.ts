@@ -61,6 +61,11 @@ export function updateFeedbacks(self: ModuleInstance): void {
     },
     playing: { type: 'boolean', name: 'Video file playing', defaultStyle: { bgcolor: GREEN, color: WHITE }, options: [], callback: () => checks.playing(s()) },
     generator_running: { type: 'boolean', name: 'Tone generator running', defaultStyle: { bgcolor: RED, color: WHITE }, options: [], callback: () => checks.generator_running(s()) },
+    st2110_gen_running: {
+      type: 'boolean', name: 'ST 2110 test signal running (bridge)', defaultStyle: { bgcolor: RED, color: WHITE },
+      options: [{ type: 'textinput', id: 'id', label: 'Generator (gen1 …; empty = any)', default: '' }],
+      callback: (fb) => checks.st2110_gen_running(s(), opts(fb.options)),
+    },
     loudness_paused: { type: 'boolean', name: 'I/LRA paused', defaultStyle: { bgcolor: AMBER, color: BLACK }, options: [], callback: () => checks.loudness_paused(s()) },
     true_peak_above: {
       type: 'boolean', name: 'Max true peak above threshold', defaultStyle: { bgcolor: RED, color: WHITE },
@@ -81,4 +86,4 @@ export function updateFeedbacks(self: ModuleInstance): void {
   self.setFeedbackDefinitions(defs)
 }
 
-export const FEEDBACK_IDS = ['connected', 'qc_active', 'frozen', 'source_active', 'clip_above', 'ymax_above', 'ymin_below', 'layout_active', 'scene_active', 'output_open', 'streaming', 'maximized', 'playing', 'generator_running', 'loudness_paused', 'true_peak_above', 'ident_problem', 'recording', 'ring_active']
+export const FEEDBACK_IDS = ['connected', 'qc_active', 'frozen', 'source_active', 'clip_above', 'ymax_above', 'ymin_below', 'layout_active', 'scene_active', 'output_open', 'streaming', 'maximized', 'playing', 'generator_running', 'st2110_gen_running', 'loudness_paused', 'true_peak_above', 'ident_problem', 'recording', 'ring_active']

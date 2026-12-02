@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('lzsDesktop', {
   mediaFile: () => ipcRenderer.invoke('lzs:media-file'),
   /** Release one more recording folder (native dialog); → { name } or null. */
   recordFolder: () => ipcRenderer.invoke('lzs:record-folder'),
+  /** Folder of a Companion module (native dialog, #274); → path or null. */
+  companionFolder: () => ipcRenderer.invoke('lzs:companion-folder'),
   /** Test videos (#52): status, download (checked SHA-256), cancel, delete; progress events. */
   testVideos: {
     status: (list) => ipcRenderer.invoke('lzs:tv-status', list),

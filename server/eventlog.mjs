@@ -5,7 +5,7 @@
 // entries go first. Export as CSV or JSON: GET /api/events (docs/control-api.md).
 
 /** Kinds of entries. */
-export const EVENT_KINDS = ['flow', 'format', 'audio', 'ptp', 'lock', 'rtp'];
+export const EVENT_KINDS = ['flow', 'format', 'audio', 'ptp', 'lock', 'rtp', 'capture'];
 
 export class EventLog {
   /** @param {{ max?: number, now?: () => number }} [o] */
@@ -16,6 +16,8 @@ export class EventLog {
     /** last value per key, for `change` */
     this.last = new Map();
     this.next = 1;
+    /** listeners of new entries (SNMP traps, automatic pcap saving) */
+    this.listeners = new Set();
   }
 
   /** All entries ever written (also those the ring buffer has dropped), for the Prometheus counter. */
@@ -25,6 +27,7 @@ export class EventLog {
     const e = { id: this.next++, t: this.now(), kind, source: String(source ?? ''), item, from: from === null || from === undefined ? null : String(from), to: String(to ?? '') };
     this.entries.push(e);
     if (this.entries.length > this.max) this.entries.splice(0, this.entries.length - this.max);
+    for (const fn of this.listeners) { try { fn(e); } catch { /* a listener never breaks the log */ } }
     return e;
   }
 
@@ -36,6 +39,9 @@ export class EventLog {
     this.last.set(key, v);
     return this.add(kind, source, item, v, before ?? null);
   }
+
+  /** Call `fn(entry)` for every new entry; returns the function that removes it. */
+  on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 
   /** Forget the last values under a key prefix, so the next value is written again. */
   forget(prefix) { for (const k of this.last.keys()) if (k.startsWith(prefix)) this.last.delete(k); }
@@ -95,17 +101,37 @@ export function observePtp(log, st) {
   if (!st) {
     // a monitor that never ran is not an event
     if (log.last.has('ptp:state')) log.change('ptp:state', 'ptp', src, 'state', 'off');
-    log.forget('ptp:gm'); log.forget('ptp:lock');
+    log.forget('ptp:gm'); log.forget('ptp:lock'); log.forget('ptp:timeLock');
     return;
   }
+  // a permanent monitor on a network without PTP is not an event; losing a stream that was there is
+  if (st.state === 'stale' && !log.last.has('ptp:state')) return;
   log.change('ptp:state', 'ptp', src, 'state', st.state);
   if (st.domain !== undefined) log.change('ptp:domain', 'ptp', src, 'domain', st.domain);
   if (st.gm) {
     log.change('ptp:gm', 'ptp', src, 'grandmaster', st.gm.identity);
     log.change('ptp:gmclass', 'ptp', src, 'clockClass', st.gm.clockClass);
     if (st.gm.utcOffsetValid) log.change('ptp:gmutc', 'ptp', src, 'utcOffset', st.gm.currentUtcOffset);
+  } else if (log.last.has('ptp:gm')) {
+    // the grandmaster went away (announces stopped): that is a change of its own, not a missing value (#231)
+    log.change('ptp:gm', 'ptp', src, 'grandmaster', 'none');
   }
   if (st.sm) log.change('ptp:lock', 'lock', src, 'gmLocking', st.sm.lockingText);
+  // Time lock of this computer to the grandmaster, per interface (#231): offset within TIME_LOCK_NS
+  // of the median of 10 s; software time stamps, so a statement about the network, not about a clock.
+  const lock = timeLockOf(st);
+  if (lock) log.change(`ptp:timeLock:${st.iface ?? ''}`, 'lock', src, 'timeLock', lock);
+}
+
+/** Offset (ns) up to which this computer counts as locked to the grandmaster (software time stamps: 1 ms). */
+export const TIME_LOCK_NS = 1_000_000;
+
+/** locked / drifting / lost from a PTP status; null while nothing has been measured yet. */
+export function timeLockOf(st) {
+  if (!st || st.state === undefined) return null;
+  if (st.state !== 'receiving') return st.state === 'off' ? null : 'lost';
+  if (st.offsetNs === null || st.offsetNs === undefined) return null;
+  return Math.abs(st.offsetNs) <= TIME_LOCK_NS ? 'locked' : 'drifting';
 }
 
 /** ST 2110 RTP check status (server/ptp.mjs RtpMonitor) → entries; `null` = not watched. */

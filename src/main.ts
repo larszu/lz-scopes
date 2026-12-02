@@ -736,6 +736,7 @@ function srcHead(s: Source, i: number, name: HTMLElement, actions: Kid[]): HTMLE
 
 /** Wrap everything below the head in the body of the card and apply the unfolded state. */
 function foldCard(card: HTMLElement, s: Source): HTMLElement {
+  card.dataset.idx = String(sources.indexOf(s)); // position in the list: the groups reorder the cards
   const head = card.firstElementChild as HTMLElement;
   const body = h('div', { class: 'src-body' }, ...[...card.children].slice(1));
   card.append(body);
@@ -3176,6 +3177,7 @@ for (const saved of state.sources) {
   }
   [saved.settings.chain?.lut1, saved.settings.chain?.lut2].forEach((n) => { if (n) ensureLut(n); });
   const s = addSource(saved.kind, saved.name, saved.url, saved.settings);
+  srcOpen.delete(s.id); // restored cards start folded: one row each
   restored.push(s);
   if (saved.pattern) Object.assign(s.pattern, saved.pattern);
   if (saved.audioIn) Object.assign(s.audioIn, saved.audioIn);

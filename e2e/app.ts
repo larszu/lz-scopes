@@ -248,3 +248,9 @@ export async function pickSource(page: Page, value: string, head = 0): Promise<v
   await page.locator('.phead .picker-trigger').nth(head).click();
   await page.locator(`.picker-pop:popover-open .pk-item[data-value="${value}"]`).click();
 }
+
+/** The newest source's card: the sidebar lists sources in groups, so the last card in the DOM is not the last source. */
+export async function lastCard(page: Page): Promise<Locator> {
+  const n = await page.locator('#source-list .src').count();
+  return page.locator(`#source-list .src[data-idx="${n - 1}"]`);
+}

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, launchApp, until } from './app';
+import { type App, lastCard, launchApp, until } from './app';
 
 // Source overview: one row per source in the sidebar (folded cards, groups, search from 8) and the
 // compact source picker in the panel head (groups, search, recent entries, keyboard).
@@ -12,6 +12,7 @@ test('Seitenleiste: eine Zeile je Quelle, Details erst per Aufklappen', async ()
   const { page } = a;
   const card = page.locator('#source-list .src').first();
   await expect(card).toBeVisible();
+  // the start source is restored folded
   await expect(card.locator('.src-body')).toBeHidden();
   await expect(card.locator('.src-head .name')).toHaveValue('Testbild');
   await card.locator('.src-toggle').click();
@@ -31,7 +32,7 @@ test('Gruppen, neue Quelle klappt auf, Suche ab 8 Quellen', async () => {
   await expect(page.locator('#source-search')).toBeHidden();
   await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
   // a new source starts unfolded: its URL field is there
-  await expect(page.locator('#source-list .src').last().locator('input.url')).toBeVisible();
+  await expect((await lastCard(page)).locator('input.url')).toBeVisible();
   await expect(page.locator('.src-group')).toHaveCount(2);
   for (let i = 0; i < 6; i++) await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
   await until(async () => (await a.state()).sources.length === 8, 30_000, '8 Quellen');
@@ -40,9 +41,10 @@ test('Gruppen, neue Quelle klappt auf, Suche ab 8 Quellen', async () => {
   const net = page.locator('.src-group[data-group="network"]');
   await expect(net.locator('.src')).toHaveCount(7);
   await net.locator('.src-ghead').click();
-  await expect(page.locator('.src-group[data-group="network"] .src')).toHaveCount(0);
-  await page.locator('.src-group[data-group="network"] .src-ghead').click();
-  await expect(page.locator('.src-group[data-group="network"] .src')).toHaveCount(7);
+  await expect(net.locator('.src-gbody')).toBeHidden();
+  await net.locator('.src-ghead').click();
+  await expect(net.locator('.src-gbody')).toBeVisible();
+  await expect(net.locator('.src')).toHaveCount(7);
   // search
   await page.locator('#source-search').fill('Testbild');
   await expect(page.locator('#source-list .src')).toHaveCount(1);
@@ -62,7 +64,8 @@ test('Quellenwahl im Panelkopf: Gruppen, Suche, Tastatur, zuletzt benutzt oben',
   await expect(pop.locator('.pk-search')).toBeFocused();
   // search + Enter takes the first hit
   await pop.locator('.pk-search').fill('Stream 5');
-  await expect(pop.locator('.pk-item[role=option]')).toHaveCount(1);
+  // the source itself first, then its "all panels" entry
+  await expect(pop.locator('.pk-item').first()).toHaveAttribute('data-value', st.sources[4].id);
   await page.keyboard.press('Enter');
   await until(async () => (await a.state()).panels[0].source === st.sources[4].name, 10_000, 'Panel 1 auf Stream 5');
   // again: "Zuletzt benutzt" starts the list with it; arrow keys and Enter pick another one

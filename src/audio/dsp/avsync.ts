@@ -92,6 +92,9 @@ export class AvSyncMeter {
 
   reset() { this.flashes = []; this.beeps = []; this.pairs.length = 0; this.version++; }
 
+  /** Flash and beep onsets found so far (PTS in s, newest last): ancillary sync pairs its events with them (#235). */
+  marks(): { flashes: readonly number[]; beeps: readonly number[] } { return { flashes: this.flashes, beeps: this.beeps }; }
+
   /** One picture: PTS in s and mean luma 0…1. */
   pushVideo(pts: number, luma: number) {
     if (!Number.isFinite(pts)) { this.noPts = true; return; }

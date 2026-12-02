@@ -1,6 +1,7 @@
 import { GAMUTS, LUMA, detectColorspace, detectTransfer, gamutConvert, isLog, pqDecode, rgbToXyzMatrix, signalToLinear, transferSignalled, type Colorspace, type GamutId, type Transfer } from './color';
 import { gamutShare, type GamutShare } from './gamutShare';
 import type { VancPacket } from './vanc';
+import { AncState } from './ancStream';
 import { LOG_CURVES } from './camera';
 import type { ChainSettings, Compiled } from './chain';
 import { patternById, renderPattern } from './patterns';
@@ -210,7 +211,9 @@ export class Source {
   /** time code of the source (bridge showinfo / Resolve), see src/clock/source.ts */
   tc: SourceTc | null = null;
   /** SDI ancillary packets of the newest VANC record (DeckLink helper, #160; src/vanc.ts) */
-  vanc: { packets: VancPacket[]; at: number } | null = null;
+  vanc: { packets: VancPacket[]; at: number; rtp?: { ts: number; field?: number; lagMs?: number; gridTicks?: number } } | null = null;
+  /** per-frame ancillary stream: captions, teletext, SCTE 104, ancillary sync (#235; src/ancStream.ts) */
+  anc: AncState | null = null;
   width = 0;
   height = 0;
   depth: 8 | 16 = 8;
@@ -658,7 +661,16 @@ export class Source {
         } else if (msg.type === 'tc') {
           this.tc = { ...msg, at: performance.now() };
         } else if (msg.type === 'vanc') {
-          this.vanc = { packets: Array.isArray(msg.packets) ? msg.packets : [], at: performance.now() };
+          this.vanc = { packets: Array.isArray(msg.packets) ? msg.packets : [], at: performance.now(), ...(msg.rtp ? { rtp: msg.rtp } : {}) };
+        } else if (msg.type === 'anc') {
+          // every frame's caption/time code/signalling packets with the frame's stream time (#235)
+          this.anc ??= new AncState();
+          this.anc.pushFrame(Array.isArray(msg.packets) ? msg.packets : [], typeof msg.pts === 'number' ? msg.pts : NaN);
+          if (msg.rtp) this.anc.rtp = msg.rtp;
+        } else if (msg.type === 'vbi') {
+          // raw SD VBI lines (luma, base64) for OP-42 teletext (#235)
+          this.anc ??= new AncState();
+          this.anc.pushVbi(Array.isArray(msg.lines) ? msg.lines : [], typeof msg.pts === 'number' ? msg.pts : NaN);
         } else if (msg.type === 'apts') {
           // PTS anchor of the sound: sample `index` has presentation time `pts` (s)
           this.audioAnchor = { index: msg.index, pts: msg.pts };
@@ -1138,7 +1150,7 @@ export class Source {
     this.held.clear();
     this.clip = null;
     this.signal = null;
-    this.element = null; this.data = null; this.pack = null; this.yuv = null; this.info = null; this.tc = null; this.vanc = null; this.width = 0; this.height = 0; this.stats = null;
+    this.element = null; this.data = null; this.pack = null; this.yuv = null; this.info = null; this.tc = null; this.vanc = null; this.anc = null; this.width = 0; this.height = 0; this.stats = null;
     this.fps = 0; this.dropped = 0;
     if (this.status !== 'idle') this.set('idle');
   }

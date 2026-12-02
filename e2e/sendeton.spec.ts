@@ -21,13 +21,15 @@ test.afterAll(async () => { await a?.close(); });
 
 async function openStream(url: string) {
   const { page } = a;
+  // the source of an earlier test may still be live: wait for a new one
+  const before = new Set((await a.state()).sources.map((x) => x.id));
   await page.locator('#add button', { hasText: /RTSP|Network|Stream/ }).first().click();
   const input = page.locator('#source-list .src').last().locator('input.url');
   await input.fill(url);
   await input.press('Enter');
   return until(async () => {
     const s = await a.state();
-    return s.sources.find((x) => x.kind === 'stream' && x.status === 'live') ?? false;
+    return s.sources.find((x) => x.kind === 'stream' && x.status === 'live' && !before.has(x.id)) ?? false;
   }, 90_000, 'stream live');
 }
 
@@ -75,7 +77,7 @@ test('zwei 2110-30-Flows eines Service → 24 Kanäle → Raum-Meter 22.2', asyn
 test('A/V-Versatz 1,3 s über den Sekundenzähler', async () => {
   test.skip(!ffmpeg, 'no ffmpeg');
   const dir = mkdtempSync(join(tmpdir(), 'avcode-'));
-  const W = 320, H = 180, FPS = 25, SEC = 20, FS = 48000, DELAY = 1.3, BASE = 1000;
+  const W = 320, H = 180, FPS = 25, SEC = 30, FS = 48000, DELAY = 1.3, BASE = 1000;
   // sound: beep + counter of second i at i + 1.3 s
   const pcm = Buffer.alloc((SEC + 1) * FS * 4);
   for (let s = 0; s < (SEC + 1) * FS; s++) {
@@ -100,10 +102,11 @@ test('A/V-Versatz 1,3 s über den Sekundenzähler', async () => {
   await new Promise((r) => enc.on('close', r));
   execFileSync(ffmpeg!, ['-v', 'error', '-i', clip, '-f', 'null', '-']);
   const port = await freePort();
-  const srv = own(spawn(ffmpeg!, ['-loglevel', 'error', '-re', '-i', clip, '-c', 'copy', '-f', 'matroska', `tcp://127.0.0.1:${port}?listen=1`], { stdio: 'ignore' }));
+  // UDP (MPEG-TS, sound as SMPTE 302M = PCM): the bridge's probe and its reader each open the port
+  const srv = own(spawn(ffmpeg!, ['-loglevel', 'error', '-re', '-i', clip, '-c:v', 'copy', '-c:a', 's302m', '-strict', '-2', '-f', 'mpegts', `udp://127.0.0.1:${port}?pkt_size=1316`], { stdio: 'ignore' }));
   try {
-    await new Promise((r) => setTimeout(r, 800));
-    const src = await openStream(`tcp://127.0.0.1:${port}`);
+    await new Promise((r) => setTimeout(r, 300));
+    const src = await openStream(`udp://127.0.0.1:${port}`);
     expectOk(await a.control({ cmd: 'source.select', source: src.index }));
     await singlePanel(a, 'audio-check');
     expectOk(await a.control({ cmd: 'source.select', source: src.index, panel: 1 }));

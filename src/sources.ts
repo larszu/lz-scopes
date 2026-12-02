@@ -13,6 +13,7 @@ import { lineExtremes, neutralCast, type LineExtremes, type NeutralCast } from '
 import { r103Check, rgbDecoder, yuvDecoder, type Decode, type R103Result, type YuvCoding } from './ycbcr';
 import { debugFlags, openFrameSocket, workerAvailable, type FrameSocket } from './frameLink';
 import { GpuStats } from './gpuStats';
+import { AsyncReadback } from './asyncReadback';
 import { LatencyMeter, type RtpStats } from './latency';
 import { effectiveWidth, mergeLowLatency, type LowLatencyConfig } from './lowLatency';
 import { meanLuma } from './luma';
@@ -249,6 +250,9 @@ export class Source {
   private r103Cache = new Map<string, { key: string; at: number; res: R103Result }>();
   private cpuCache: { seq: string; at: number; f: { px: ArrayLike<number>; w: number; h: number; decode: Decode } | null } = { seq: '', at: -Infinity, f: null };
   private cpuCanvas: HTMLCanvasElement | null = null;
+  /** GPU readback of browser-decoded video (src/asyncReadback.ts); null = not available here */
+  private asyncRb: AsyncReadback | null | undefined;
+  private rbSubmitAt = -Infinity;
   /** counts real CPU frames (readbacks or new raw data); caches below key on it */
   private cpuSeq = 0;
   /**
@@ -263,6 +267,23 @@ export class Source {
     const element = !this.data && !!this.element && !!this.width;
     const hz = Number(debugFlags().cpuFrameHz) || CPU_FRAME_HZ;
     const now = performance.now();
+    // browser-decoded video: scale and read back on the GPU without waiting (#127); the picture arrives
+    // a few ms after the request. Only the very first picture (or a new size) is read synchronously.
+    if (element && this.videoEl && debugFlags().cpuReadback !== 'sync') {
+      const rb = (this.asyncRb === undefined ? (this.asyncRb = AsyncReadback.create()) : this.asyncRb);
+      if (rb) {
+        const w = Math.min(960, this.width), h = Math.max(1, Math.round((this.height * w) / this.width));
+        const r = rb.poll();
+        if (r && r.w === w && r.h === h) {
+          this.cpuSeq++;
+          this.cpuCache = { seq, at: now, f: { px: r.px, w, h, decode: rgbDecoder(255) } };
+        }
+        if (!rb.busy && now - this.rbSubmitAt >= 1000 / hz) {
+          try { if (rb.submit(this.element as TexImageSource, this.width, this.height, w, h)) this.rbSubmitAt = now; } catch { this.asyncRb = null; }
+        }
+        if (this.cpuCache.f && this.cpuCache.f.w === w && this.cpuCache.f.h === h) return this.cpuCache.f;
+      }
+    }
     if (element && this.cpuCache.f && this.cpuCache.seq.endsWith(`:${size}`) && now - this.cpuCache.at < 1000 / hz) return this.cpuCache.f;
     let f: { px: ArrayLike<number>; w: number; h: number; decode: Decode } | null = null;
     if (this.data) f = { px: this.data, w: this.width, h: this.height, decode: this.decoder() };

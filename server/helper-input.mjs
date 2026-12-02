@@ -1,4 +1,4 @@
-// Native capture helpers (DeckLink, AJA, NDI) → bridge. A helper is a separate executable
+// Native capture helpers (DeckLink, AJA, NDI, Windows HDR screen capture) → bridge. A helper is a separate executable
 // that writes records to stdout (helper protocol, docs/frame-protocol.md):
 //
 //   4 × ASCII tag | uint32 LE payload length | payload
@@ -406,6 +406,11 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
         if (broken > 0) status = bmsg('st2110.broken', `ST 2110: ${broken} incomplete frames in the last second (${c.timing?.lost ?? 0} packets lost so far)`, { n: broken, lost: Number(c.timing?.lost) || 0 });
         else if (was) status = bmsg('st2110.recovered', 'ST 2110: complete frames again');
         else return;
+      } else if (m.code === 'wincap.stats') {
+        // Windows capture counters once a second (helpers/wincap): passed on as `helper`, no text
+        helperStats = m.params ?? {};
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, helper: helperStats }));
+        return;
       } else if (m.code === 'ndi.stats') {
         // NDI counters once a second: losses go into `dropped`; text only while pictures get lost
         const c = m.params ?? {};

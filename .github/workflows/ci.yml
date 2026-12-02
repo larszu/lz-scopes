@@ -38,6 +38,8 @@ jobs:
       - run: npm run build
       # the NDI helper builds without any SDK (helpers/ndi/ndi-min.h); run it once without runtime
       - run: node scripts/build-helpers.mjs ndi && helpers/bin/lz-ndi --list && helpers/bin/lz-ndi --selftest
+      # lz-wincap (Windows screen capture, #204): the colour conversion runs on any platform
+      - run: node scripts/build-helpers.mjs wincap && helpers/bin/lz-wincap --selftest
 
   # the Windows app spawns and stops ffmpeg differently (no SIGINT, pipes, drive letters): unit
   # tests with the shipped win32-x64 ffmpeg
@@ -155,6 +157,17 @@ jobs:
           # AJA: without a card the list must still be well-formed
           "helpers/bin/lz-aja$exe" --list | node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8'));if(!j.ok||!Array.isArray(j.devices))process.exit(1);console.log('lz-aja',j.sdk,j.devices.length,'devices')"
           "helpers/bin/lz-ndi$exe" --selftest
+
+      # lz-wincap (#204): DXGI Desktop Duplication, no SDK. Windows builds with cl (d3d11, dxgi); the runner has no
+      # HDR display, so --list may find no outputs – the selftest checks the scRGB → PQ conversion
+      - name: lz-wincap builds, lists and passes its selftest
+        shell: bash
+        run: |
+          set -eu
+          node scripts/build-helpers.mjs wincap
+          exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
+          "helpers/bin/lz-wincap$exe" --list
+          "helpers/bin/lz-wincap$exe" --selftest
 
   # The Linux app as release.yml packages it (AppImage + deb, x64 and arm64, each on its own
   # runner), started under Xvfb: bridge up with the SHIPPED ffmpeg, UI served

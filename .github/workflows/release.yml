@@ -118,6 +118,11 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q xvfb
       - name: Helpers (DeckLink, AJA, NDI; macOS universal)
         run: node scripts/build-helpers.mjs decklink aja ndi
+      # Windows screen capture through DXGI Desktop Duplication (#204): no SDK, Windows installer only
+      - name: Helper lz-wincap (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: node scripts/build-helpers.mjs wincap && helpers/bin/lz-wincap.exe --selftest
       - name: Helpers built and runnable without driver
         shell: bash
         run: |
@@ -170,6 +175,7 @@ jobs:
             test -f "$res/app.asar.unpacked/helpers/bin/lz-decklink.exe"
             test -f "$res/app.asar.unpacked/helpers/bin/lz-aja.exe"
             test -f "$res/app.asar.unpacked/helpers/bin/lz-ndi.exe"
+            test -f "$res/app.asar.unpacked/helpers/bin/lz-wincap.exe"
           fi
           ls -la "$dir" "$dir/licenses"
           "$exe" -hide_banner -L | head -3

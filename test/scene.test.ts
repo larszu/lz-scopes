@@ -7,8 +7,8 @@ import {
 const scene = (): OverlayScene => ({
   id: 'a1', name: 'Studio',
   elements: [
-    { id: 'e1', scope: 'wf-luma', x: 0.05, y: 0.6, w: 0.6, h: 0.35, opacity: 0.8, dim: 0.5, src: '' },
-    { id: 'e2', scope: 'vector', x: 0.7, y: 0.5, w: 0.25, h: 0.45, opacity: 1, dim: 0, src: 's2' },
+    { id: 'e1', scope: 'wf-luma', x: 0.05, y: 0.6, w: 0.6, h: 0.35, opacity: 0.8, dim: 0.5, src: '', grid: 'normal' },
+    { id: 'e2', scope: 'vector', x: 0.7, y: 0.5, w: 0.25, h: 0.45, opacity: 1, dim: 0, src: 's2', grid: 'dense' },
   ],
 });
 
@@ -16,6 +16,15 @@ describe('scene serialisation', () => {
   it('round trip keeps everything', () => {
     const s = [scene(), defaultScene('Zweite')];
     expect(parseScenes(serializeScenes(s))).toEqual(s);
+  });
+
+  it('graticule density (#238): kept, unknown values become normal, old scenes without it too', () => {
+    const el = (grid: unknown) => sanitizeScene({ name: 'A', elements: [{ scope: 'wf-luma', grid }] })!.elements[0].grid;
+    expect(el('dense')).toBe('dense');
+    expect(el('off')).toBe('off');
+    expect(el('fat')).toBe('normal');
+    expect(el(undefined)).toBe('normal');
+    expect(newElement('vector').grid).toBe('normal');
   });
 
   it('never returns an empty list', () => {

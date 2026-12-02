@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp, singlePanel, until } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, openCard } from './app';
 
 // Simulcast deviation panel (src/simulcastPanel.ts): PQ ramp, CST to Rec.709 SDR clipped at the
 // target peak. Below the reference white (203 cd/m²) the SDR version is the same light → grey;
@@ -30,7 +30,7 @@ test('PQ ramp → SDR clip: grey below reference white, deviating highlights', a
   expectOk(await a.control({ cmd: 'pattern.select', pattern: 'pq-ramp' }));
   await singlePanel(a, 'simulcast');
   const panel = page.locator('.panel[data-scope="simulcast"]').first();
-  const card = page.locator('#source-list .src').first();
+  const card = await openCard(page.locator('#source-list .src').first());
   await card.locator('details.src-colour > summary').click();
   await card.locator('details.chain > summary').click();
   await card.locator('details.chain .row').first().locator('select').nth(1).selectOption('709');

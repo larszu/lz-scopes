@@ -3,7 +3,7 @@
 // accept scopes a widget can show.
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_WIDGET_SCOPES, decodeWorkspace, encodeWorkspace, freeName, iframeSnippet, nextName, parseWidget, shareFromHash, shareUrl, widgetUrl,
+  MAX_WIDGET_SCOPES, WIDGET_SCOPES, decodeWorkspace, encodeWorkspace, freeName, iframeSnippet, linkSources, nextName, parseWidget, portableSource, readLinkSources, shareFromHash, shareUrl, widgetUrl,
 } from '../src/workspace';
 
 const cfg = {
@@ -68,7 +68,7 @@ describe('widget URL', () => {
   });
 
   it('drops what a widget cannot show and keeps at most four', () => {
-    const q = new URLSearchParams({ widget: 'tiles,wf-luma,audio-meter,vector,hist,parade,cie', unit: 'furlong', lang: 'fr', bridge: 'http://x', frames: 'ws://h/scope/3' });
+    const q = new URLSearchParams({ widget: 'tiles,wf-luma,match,vector,hist,parade,cie', unit: 'furlong', lang: 'fr', bridge: 'http://x', frames: 'ws://h/scope/3' });
     const p = parseWidget(q);
     expect(p.scopes).toEqual(['wf-luma', 'vector', 'hist', 'parade']);
     expect(p.scopes.length).toBe(MAX_WIDGET_SCOPES);
@@ -79,9 +79,50 @@ describe('widget URL', () => {
     expect(parseWidget(new URLSearchParams('widget=')).scopes).toEqual(['wf-luma']);
   });
 
+  it('sound and light blocks are widgets too (#238); camera tiles, matching and timelines are not', () => {
+    const q = parseWidget(new URLSearchParams({ widget: 'audio-meter,audio-loudness,light-cie,tiles,timeline,light-trend' }));
+    expect(q.scopes).toEqual(['audio-meter', 'audio-loudness', 'light-cie', 'light-trend']);
+    for (const s of ['audio-rta', 'audio-surround', 'light-swatch', 'light-map']) expect(WIDGET_SCOPES).toContain(s);
+    expect(WIDGET_SCOPES).not.toContain('tiles');
+  });
+
   it('iframe snippet escapes the URL', () => {
     const s = iframeSnippet('http://h/?widget=wf-luma&src="x"', 'A & B');
     expect(s).toContain('src="http://h/?widget=wf-luma&amp;src=&quot;x&quot;"');
     expect(s).toContain('title="A &amp; B"');
+  });
+});
+
+
+describe('sources by name in a link (#238)', () => {
+  it('names only what the bridge knows by a plain name, never a stream address', () => {
+    for (const ok of ['st2110:net1', 'decklink:0', 'aja:1', 'ndi:STUDIO (Cam 2)', 'file:interview.mov', 'folder:Rushes', 'pattern:smpte75-lz']) expect(portableSource(ok)).toBe(ok);
+    for (const no of ['rtsp://user:pw@192.0.2.5/stream', 'srt://host:9000?passphrase=abc', 'http://cam.example/x.m3u8', 'rtmp://h/app/key', 'device:v4l2:/dev/video0',
+      'ndi:user@host', 'st2110:?audio=239.1.1.1:5004', 'folder:../etc', 'udp://239.1.1.1:5004', '']) expect(portableSource(no)).toBeNull();
+  });
+
+  it('builds the link part per panel, one entry per source, credentials stripped by omission', () => {
+    const l = linkSources([
+      { name: 'Cam A', url: 'st2110:net1' }, { name: 'Cam A', url: 'st2110:net1' },
+      { name: 'Hall', url: 'rtsp://u:p@192.0.2.9/x' }, null, { name: 'Bars', url: 'pattern:smpte75-lz' },
+    ]);
+    expect(l).toEqual({ sources: [{ name: 'Cam A', url: 'st2110:net1' }, { name: 'Bars', url: 'pattern:smpte75-lz' }], panels: [0, 0, -1, -1, 1] });
+    expect(JSON.stringify(l)).not.toContain('rtsp');
+  });
+
+  it('reading a link drops addresses that may not travel and keeps the panel mapping straight', () => {
+    const l = readLinkSources({
+      sources: [{ name: 'x', url: 'rtsp://u:p@h/s' }, { name: ' Net ', url: 'st2110:net2' }, { url: 'file:a.mov' }, 5],
+      panels: [0, 1, 2, 3, 9, 'x'],
+    });
+    expect(l).toEqual({ sources: [{ name: 'Net', url: 'st2110:net2' }, { name: 'file:a.mov', url: 'file:a.mov' }], panels: [-1, 0, 1, -1, -1, -1] });
+    expect(readLinkSources(null)).toBeNull();
+    expect(readLinkSources({ sources: 'x', panels: [] })).toBeNull();
+  });
+
+  it('the link part travels through the URL fragment with the layout', async () => {
+    const link = linkSources([{ name: 'Cam A', url: 'st2110:net1' }]);
+    const back = await decodeWorkspace(await encodeWorkspace('Studio', { ...cfg, panels: [{ scope: 'picture', sourceId: '' }], link }, false));
+    expect(readLinkSources((back!.config as { link?: unknown }).link)).toEqual(link);
   });
 });

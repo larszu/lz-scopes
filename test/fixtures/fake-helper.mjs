@@ -8,6 +8,7 @@
 //   fake-helper.mjs --reference <n>            → one JSON line in the shape of lz-decklink --reference
 //   fake-helper.mjs --audio                    → 5 frames with FPTS and 2-channel sound (AUDI), one sound packet missing
 //   fake-helper.mjs --ndi-stats                → three lz-ndi counter records (fine, losses, fine)
+//   fake-helper.mjs --anc                     → ANCF and VBIL records (#235)
 //   fake-helper.mjs --aja-stat                 → lz-aja's counter records: 3 skipped by the helper, 2 dropped on the card
 const [mode, a1, a2] = process.argv.slice(2);
 if (mode === '--reference') {
@@ -26,7 +27,15 @@ const rec = (tag, body) => {
   const h = Buffer.alloc(8); h.write(tag.padEnd(4, ' '), 0, 'ascii'); h.writeUInt32LE(b.length, 4);
   process.stdout.write(Buffer.concat([h, b]));
 };
-if (mode === '--vanc') {
+if (mode === '--anc') {
+  // per-frame ancillary records (#235): ANCF with a 608 caption pair, VBIL with a teletext line and a black line
+  const g = await import('./ancgen.mjs');
+  rec('ANCF', { pts: 1920, packets: [{ did: 0x61, sdid: 0x01, line: 9, stream: 0, data: g.hex(g.cdp({ f1: g.cmd608(g.EOC) })) }] });
+  rec('ANCF', 'not json');
+  rec('VBIL', g.vbil(3840, [{ line: 7, y: g.ttWaveform(g.ttHeader(8, 0x88)) }, { line: 9, y: new Uint8Array(720).fill(16) }]));
+  rec('VBIL', Buffer.from([1, 2, 3]));
+  setTimeout(() => process.exit(0), 100);
+} else if (mode === '--vanc') {
   // one VANC record in the shape lz-decklink sends (#160): ST 352 1080p50 3G-A, PQ, Rec.2020
   rec('VANC', { packets: [{ did: 0x41, sdid: 0x01, line: 10, stream: 0, data: '89e92001' }] });
   rec('VANC', 'not json');

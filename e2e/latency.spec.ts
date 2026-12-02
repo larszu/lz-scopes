@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { startLatencySource } from '../scripts/latency-source.mjs';
-import { type App, expectOk, launchApp, singlePanel, startMediamtx, until, which } from './app';
+import { type App, expectOk, launchApp, singlePanel, startMediamtx, until, which, lastCard } from './app';
 
 // Latency (#16): stamped test source (scripts/latency-source.mjs) → x264 → mediamtx (RTSP)
 // → bridge → app. Measures three reception paths one after another and prints a table:
@@ -46,14 +46,14 @@ async function measure(ms = 8000): Promise<Lat> {
 async function reconnectWith(flags: object) {
   await a.page.evaluate((f) => localStorage.setItem('lz-scopes.debug', JSON.stringify(f)), flags);
   // (dispatched in the page: Playwright's actionability checks wait for animation frames)
-  await a.page.evaluate(() => [...document.querySelectorAll<HTMLInputElement>('#source-list .src input.url')].pop()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })));
+  await a.page.evaluate(() => [...document.querySelectorAll<HTMLElement>('#source-list .src')].sort((x, y) => Number(x.dataset.idx) - Number(y.dataset.idx)).pop()!.querySelector('input.url')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })));
   await until(async () => (await a.state()).sources.some((x) => x.kind === 'stream' && x.status === 'live'), 60_000, 'Stream wieder live');
 }
 
 test('Latenz roh (Hauptthread), roh (Worker), H.264 (Worker)', async () => {
   const { page } = a;
   await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
-  const card = page.locator('#source-list .src').last();
+  const card = (await lastCard(page));
   await card.locator('input.url').fill(`rtsp://127.0.0.1:${mtx.rtsp}/lat`);
   await card.locator('input.url').press('Enter');
   const st = await until(async () => { const s = await a.state(); return s.sources.find((x) => x.kind === 'stream' && x.status === 'live') ? s : false; }, 60_000, 'Stream live');

@@ -9,6 +9,7 @@
 // still count there.
 
 import { readStamp } from '../server/stamp.mjs';
+import { readAvCode } from '../server/avcode.mjs';
 import { meanLuma } from './luma';
 import { decodedFullRange, yuv420ToRgba } from './yuv';
 import { t as tr } from './i18n';
@@ -27,10 +28,10 @@ export interface FrameMeta {
   /** frames replaced in this worker because the main thread was busy (running total) */
   replaced: number;
   /** [PTS s, mean luma] of every raw frame since the last handover, this one included (only with sound, A/V offset #24) */
-  av?: [number, number][];
+  av?: [number, number, (number | null)?][];
 }
 
-type In = { type: 'open'; url: string; delayMs?: number; unpackV210?: boolean } | { type: 'ack' } | { type: 'tileAck' } | { type: 'close' } | { type: 'send'; data: string };
+type In = { type: 'open'; url: string; delayMs?: number; unpackV210?: boolean } | { type: 'ack' } | { type: 'tileAck' } | { type: 'close' } | { type: 'send'; data: string | ArrayBuffer };
 export type Out =
   | { type: 'text'; data: string }
   | { type: 'bin'; data: ArrayBuffer; meta?: FrameMeta }
@@ -85,7 +86,7 @@ function flushTile() {
 }
 
 /** A/V samples not yet handed over (kept across replaced frames) */
-let av: [number, number][] = [];
+let av: [number, number, (number | null)?][] = [];
 
 function flush() {
   if (inflight || !waiting) return;
@@ -203,7 +204,9 @@ function open(url: string) {
       const st = readStamp(words ? v210At(words, info.width) : px, info.width, info.height, max);
       // LZV1 header value = PTS in s (#24), not a bridge clock
       if (info.audio && info.width) {
-        av.push([hv, words ? v210MeanLuma(words, info.width, info.height) : meanLuma(px, info.width, info.height, max, info.format === 'yuv')]);
+        // mean luma for the flash, the second counter of the A/V pattern (#236, server/avcode.mjs)
+        av.push([hv, words ? v210MeanLuma(words, info.width, info.height) : meanLuma(px, info.width, info.height, max, info.format === 'yuv'),
+          readAvCode(words ? v210At(words, info.width) : px, info.width, info.height, words ? 65535 : max)]);
         if (av.length > 250) av.shift();
       }
       // capture time: the PTS, or without one (no sound) the frame number at the nominal rate

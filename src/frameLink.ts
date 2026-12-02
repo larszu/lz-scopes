@@ -14,12 +14,12 @@ export interface FrameSocket {
   onclose: (() => void) | null;
   close(): void;
   /** send a text message to the bridge (recording commands, server/recorder.mjs) */
-  send(text: string): void;
+  send(data: string | ArrayBuffer): void;
   /** true = reception and H.264 decoding run in the worker */
   readonly worker: boolean;
 }
 
-export function debugFlags(): { worker?: boolean; stats?: 'cpu' | 'gpu'; drawOnArrive?: boolean; preserveBuffer?: boolean; cpuFrameHz?: number; v210?: 'gpu' | 'worker' } {
+export function debugFlags(): { worker?: boolean; stats?: 'cpu' | 'gpu'; drawOnArrive?: boolean; preserveBuffer?: boolean; cpuFrameHz?: number; cpuReadback?: 'sync' | 'async'; v210?: 'gpu' | 'worker' } {
   try { return JSON.parse(localStorage.getItem('lz-scopes.debug') ?? '{}') ?? {}; } catch { return {}; }
 }
 
@@ -34,7 +34,7 @@ export function openFrameSocket(url: string, delayMs = 0): FrameSocket {
   const sock: FrameSocket = {
     onmessage: null, onerror: null, onclose: null, worker: true,
     close: () => { w.postMessage({ type: 'close' }); setTimeout(() => w.terminate(), 1000); },
-    send: (data) => w.postMessage({ type: 'send', data }),
+    send: (data) => w.postMessage({ type: 'send', data }, typeof data === 'string' ? [] : [data]),
   };
   w.onmessage = (e: MessageEvent<Out>) => {
     const m = e.data;

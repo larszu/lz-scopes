@@ -1,6 +1,7 @@
 import { GAMUTS, LUMA, detectColorspace, detectTransfer, gamutConvert, isLog, pqDecode, rgbToXyzMatrix, signalToLinear, transferSignalled, type Colorspace, type GamutId, type Transfer } from './color';
 import { gamutShare, type GamutShare } from './gamutShare';
 import type { VancPacket } from './vanc';
+import { AncState } from './ancStream';
 import { LOG_CURVES } from './camera';
 import type { ChainSettings, Compiled } from './chain';
 import { patternById, renderPattern } from './patterns';
@@ -10,13 +11,16 @@ import { listenFor } from './audio/dsp/downmix';
 import { GRID_W, History, gridFromData, summarise } from './history';
 import { StillRing, stillEveryMs, stillFrom } from './strip';
 import { lineExtremes, neutralCast, type LineExtremes, type NeutralCast } from './minmax';
+import { analyseGs, type GsAnalysis, type GsParams } from './greenscreen/core';
 import { r103Check, rgbDecoder, yuvDecoder, type Decode, type R103Result, type YuvCoding } from './ycbcr';
 import { debugFlags, openFrameSocket, workerAvailable, type FrameSocket } from './frameLink';
 import { GpuStats } from './gpuStats';
+import { AsyncReadback } from './asyncReadback';
 import { LatencyMeter, type RtpStats } from './latency';
 import { effectiveWidth, mergeLowLatency, type LowLatencyConfig } from './lowLatency';
 import { meanLuma } from './luma';
-import { v210Bytes, v210Decoder, v210MeanLuma } from './v210';
+import { v210At, v210Bytes, v210Decoder, v210MeanLuma } from './v210';
+import { readAvCode } from '../server/avcode.mjs';
 import { t } from './i18n';
 import { bridgeMessage } from './i18n/bridgeMessage';
 import { streamRoute } from './streamRoute';
@@ -232,7 +236,9 @@ export class Source {
   /** time code of the source (bridge showinfo / Resolve), see src/clock/source.ts */
   tc: SourceTc | null = null;
   /** SDI ancillary packets of the newest VANC record (DeckLink helper, #160; src/vanc.ts) */
-  vanc: { packets: VancPacket[]; at: number } | null = null;
+  vanc: { packets: VancPacket[]; at: number; rtp?: { ts: number; field?: number; lagMs?: number; gridTicks?: number } } | null = null;
+  /** per-frame ancillary stream: captions, teletext, SCTE 104, ancillary sync (#235; src/ancStream.ts) */
+  anc: AncState | null = null;
   width = 0;
   height = 0;
   depth: 8 | 16 = 8;
@@ -269,10 +275,15 @@ export class Source {
   /** listening to bridge sound (drift-compensated, io.ts StreamMonitor) */
   monitor: StreamMonitor | null = null;
   monitorError = '';
+  /** taps on the interleaved bridge PCM (Dolby E upload to the bridge, #234) */
+  pcmTaps = new Set<(pcm: Float32Array, channels: number) => void>();
   private lastFrame: { px: ArrayLike<number>; w: number; h: number; step: number; scale: number; roi: [number, number, number, number][] | null; decode: Decode } | null = null;
   private r103Cache = new Map<string, { key: string; at: number; res: R103Result }>();
   private cpuCache: { seq: string; at: number; f: { px: ArrayLike<number>; w: number; h: number; decode: Decode } | null } = { seq: '', at: -Infinity, f: null };
   private cpuCanvas: HTMLCanvasElement | null = null;
+  /** GPU readback of browser-decoded video (src/asyncReadback.ts); null = not available here */
+  private asyncRb: AsyncReadback | null | undefined;
+  private rbSubmitAt = -Infinity;
   /** counts real CPU frames (readbacks or new raw data); caches below key on it */
   private cpuSeq = 0;
   /**
@@ -287,6 +298,23 @@ export class Source {
     const element = !this.data && !!this.element && !!this.width;
     const hz = Number(debugFlags().cpuFrameHz) || CPU_FRAME_HZ;
     const now = performance.now();
+    // browser-decoded video: scale and read back on the GPU without waiting (#127); the picture arrives
+    // a few ms after the request. Only the very first picture (or a new size) is read synchronously.
+    if (element && this.videoEl && debugFlags().cpuReadback !== 'sync') {
+      const rb = (this.asyncRb === undefined ? (this.asyncRb = AsyncReadback.create()) : this.asyncRb);
+      if (rb) {
+        const w = Math.min(960, this.width), h = Math.max(1, Math.round((this.height * w) / this.width));
+        const r = rb.poll();
+        if (r && r.w === w && r.h === h) {
+          this.cpuSeq++;
+          this.cpuCache = { seq, at: now, f: { px: r.px, w, h, decode: rgbDecoder(255) } };
+        }
+        if (!rb.busy && now - this.rbSubmitAt >= 1000 / hz) {
+          try { if (rb.submit(this.element as TexImageSource, this.width, this.height, w, h)) this.rbSubmitAt = now; } catch { this.asyncRb = null; }
+        }
+        if (this.cpuCache.f && this.cpuCache.f.w === w && this.cpuCache.f.h === h) return this.cpuCache.f;
+      }
+    }
     if (element && this.cpuCache.f && this.cpuCache.seq.endsWith(`:${size}`) && now - this.cpuCache.at < 1000 / hz) return this.cpuCache.f;
     let f: { px: ArrayLike<number>; w: number; h: number; decode: Decode } | null = null;
     if (this.data) f = { px: this.data, w: this.width, h: this.height, decode: this.decoder() };
@@ -343,6 +371,16 @@ export class Source {
       this.neutral = { key, v: f ? neutralCast(f.px, f.w, f.h, Math.max(1, Math.round(Math.sqrt((f.w * f.h) / 60000))), f.decode, this.colorspace, threshold, lo, hi) : null };
     }
     return this.neutral.v;
+  }
+  private gsCache: { key: string; at: number; v: GsAnalysis | null } = { key: '', at: -Infinity, v: null };
+  /** Green screen numbers (greenscreen/core.ts, #283): for a new frame or setting, at most four times a second. */
+  greenScreen(g: GsParams): GsAnalysis | null {
+    const f = this.cpuFrame();
+    const key = `${this.cpuSeq}:${this.colorspace}:${g.kind}:${g.tol}:${g.soft}:${g.spill}`, now = performance.now();
+    if (this.gsCache.key === key) return this.gsCache.v;
+    if (now - this.gsCache.at < 250 && this.gsCache.key.endsWith(key.slice(key.indexOf(':')))) return this.gsCache.v;
+    this.gsCache = { key, at: now, v: f ? analyseGs(f.px, f.w, f.h, f.decode, this.colorspace, g) : null };
+    return this.gsCache.v;
   }
   /** timeline panel (history.ts): ten samples per second while a timeline shows this source */
   readonly history = new History();
@@ -657,8 +695,20 @@ export class Source {
           // (src/main.ts) keeps slider, time code and the play button up to date on every frame.
         } else if (msg.type === 'tc') {
           this.tc = { ...msg, at: performance.now() };
+        } else if (msg.type === 'sadm') {
+          // S-ADM in 2110-41 of an st2110: service (#234, server/sadm.mjs)
+          if (this.audio) this.audio.sadm = msg.sadm ?? null;
         } else if (msg.type === 'vanc') {
-          this.vanc = { packets: Array.isArray(msg.packets) ? msg.packets : [], at: performance.now() };
+          this.vanc = { packets: Array.isArray(msg.packets) ? msg.packets : [], at: performance.now(), ...(msg.rtp ? { rtp: msg.rtp } : {}) };
+        } else if (msg.type === 'anc') {
+          // every frame's caption/time code/signalling packets with the frame's stream time (#235)
+          this.anc ??= new AncState();
+          this.anc.pushFrame(Array.isArray(msg.packets) ? msg.packets : [], typeof msg.pts === 'number' ? msg.pts : NaN);
+          if (msg.rtp) this.anc.rtp = msg.rtp;
+        } else if (msg.type === 'vbi') {
+          // raw SD VBI lines (luma, base64) for OP-42 teletext (#235)
+          this.anc ??= new AncState();
+          this.anc.pushVbi(Array.isArray(msg.lines) ? msg.lines : [], typeof msg.pts === 'number' ? msg.pts : NaN);
         } else if (msg.type === 'apts') {
           // PTS anchor of the sound: sample `index` has presentation time `pts` (s)
           this.audioAnchor = { index: msg.index, pts: msg.pts };
@@ -702,6 +752,7 @@ export class Source {
             const pcm = new Float32Array(buf, 16, n * this.audio.channels);
             this.audio.pushInterleaved(pcm, first, pts0);
             this.monitor?.push(pcm);
+            for (const tap of this.pcmTaps) tap(pcm, this.audio.channels);
           }
           return;
         }
@@ -721,8 +772,9 @@ export class Source {
         // A/V offset: mean luma of every frame (also while frozen), stamped with its PTS;
         // the frame worker measured them already, including frames it replaced
         if (this.audio && this.width) {
-          if (ev.meta?.av) for (const [t, l] of ev.meta.av) this.audio.av.pushVideo(t, l);
-          else this.audio.av.pushVideo(pts, packed ? v210MeanLuma(px, this.width, this.height) : meanLuma(px, this.width, this.height, this.depth === 16 ? 65535 : 255, !!this.yuv));
+          if (ev.meta?.av) for (const [t, l, code] of ev.meta.av) this.audio.av.pushVideo(t, l, code ?? null);
+          else this.audio.av.pushVideo(pts, packed ? v210MeanLuma(px, this.width, this.height) : meanLuma(px, this.width, this.height, this.depth === 16 ? 65535 : 255, !!this.yuv),
+            readAvCode(packed ? v210At(px, this.width) : px, this.width, this.height, packed || this.depth === 16 ? 65535 : 255));
         }
         if (this.frozen) return;
         this.pack = packed ? 'v210' : null;
@@ -793,6 +845,12 @@ export class Source {
   sendBridge(msg: object): boolean {
     if (!this.ws) return false;
     this.ws.send(JSON.stringify(msg));
+    return true;
+  }
+  /** Send binary data on this source's bridge connection (Dolby E pair upload, #234). */
+  sendBridgeBinary(buf: ArrayBuffer): boolean {
+    if (!this.ws || this.status !== 'live' && this.status !== 'connecting') return false;
+    this.ws.send(buf);
     return true;
   }
   /** Media stream for MediaRecorder: camera/screen, video file or the pattern canvas; null for bridge sources. */
@@ -1165,7 +1223,7 @@ export class Source {
     this.clip = null;
     this.signal = null;
     this.tileInfo = []; this.tileFrames = []; this.tileSent = []; this.tileInfoSpec = '';
-    this.element = null; this.data = null; this.pack = null; this.yuv = null; this.info = null; this.tc = null; this.vanc = null; this.width = 0; this.height = 0; this.stats = null;
+    this.element = null; this.data = null; this.pack = null; this.yuv = null; this.info = null; this.tc = null; this.vanc = null; this.anc = null; this.width = 0; this.height = 0; this.stats = null;
     this.fps = 0; this.dropped = 0;
     if (this.status !== 'idle') this.set('idle');
   }

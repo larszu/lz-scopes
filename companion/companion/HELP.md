@@ -10,13 +10,13 @@ Controls LZ Scopes through the control API of its bridge (WebSocket `/control`).
 
 ### Actions
 
-Select source (all panels or one), layout preset, load layout configuration, scope per panel, maximise panel, freeze, clear QC log, clear measuring frame, select/next/previous test pattern, open/close output (with overlay scene and picture/black background), select overlay scene, start/stop stream, transport for video files, reset loudness, pause/resume I/LRA, tone generator.
+Select source (all panels or one), layout preset, load layout configuration, scope per panel, maximise panel, freeze, clear QC log, clear measuring frame, select/next/previous test pattern, open/close output (with overlay scene and picture/black background), select overlay scene, start/stop stream, transport for video files, reset loudness, pause/resume I/LRA, tone generator, ST 2110 test signal start/stop (runs in the bridge, no main window needed).
 
 Sources, panels, presets and scenes count as in the app (from 1) or are given by name.
 
 ### Feedbacks
 
-Connected, QC event active, frozen, source active, clipping above threshold, Y′ max above / Y′ min below threshold, layout active, scene active, output open, stream running, panel maximised, video file playing, tone generator running, I/LRA paused, max true peak above threshold, ident finding.
+Connected, QC event active, frozen, source active, clipping above threshold, Y′ max above / Y′ min below threshold, layout active, scene active, output open, stream running, panel maximised, video file playing, tone generator running, ST 2110 test signal running (bridge), I/LRA paused, max true peak above threshold, ident finding.
 
 ### Variables
 
@@ -42,9 +42,9 @@ Steuert LZ Scopes über die Steuer-API der Bridge (WebSocket `/control`). Aktion
 
 ### Aktionen, Feedbacks, Variablen
 
-Quelle wählen (*Select source*), Layout-Vorlage (*Layout preset*), Layout-Konfiguration laden, Scope je Panel, Panel maximieren, Einfrieren (*Freeze*), QC-Protokoll leeren, Messrahmen löschen, Testbild wählen/weiter/zurück, Ausgabe öffnen/schließen (mit Overlay-Szene und Hintergrund Bild/Schwarz), Overlay-Szene wählen, Stream starten/stoppen, Transport für Videodateien, Lautheit zurücksetzen, I/LRA anhalten, Tongenerator. Quellen, Panels, Vorlagen und Szenen werden wie in der App gezählt (ab 1) oder mit Namen angegeben.
+Quelle wählen (*Select source*), Layout-Vorlage (*Layout preset*), Layout-Konfiguration laden, Scope je Panel, Panel maximieren, Einfrieren (*Freeze*), QC-Protokoll leeren, Messrahmen löschen, Testbild wählen/weiter/zurück, Ausgabe öffnen/schließen (mit Overlay-Szene und Hintergrund Bild/Schwarz), Overlay-Szene wählen, Stream starten/stoppen, Transport für Videodateien, Lautheit zurücksetzen, I/LRA anhalten, Tongenerator, ST-2110-Testsignal starten/stoppen (läuft in der Bridge, ohne Hauptfenster). Quellen, Panels, Vorlagen und Szenen werden wie in der App gezählt (ab 1) oder mit Namen angegeben.
 
-Feedbacks färben Tasten bei Verbindung, QC-Ereignis, Einfrieren, aktiver Quelle, Clipping bzw. Y′ über/unter einer Schwelle, aktivem Layout bzw. aktiver Szene, offener Ausgabe, laufendem Stream, maximiertem Panel, laufender Videodatei, laufendem Tongenerator, angehaltener I/LRA-Messung, Max True Peak über Schwelle und Ident-Befund. Die Variablen stehen oben; unbekannte Werte bleiben leer.
+Feedbacks färben Tasten bei Verbindung, QC-Ereignis, Einfrieren, aktiver Quelle, Clipping bzw. Y′ über/unter einer Schwelle, aktivem Layout bzw. aktiver Szene, offener Ausgabe, laufendem Stream, maximiertem Panel, laufender Videodatei, laufendem Tongenerator, laufendem ST-2110-Testsignal, angehaltener I/LRA-Messung, Max True Peak über Schwelle und Ident-Befund. Die Variablen stehen oben; unbekannte Werte bleiben leer.
 
 ### Stream Deck
 

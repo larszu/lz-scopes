@@ -73,7 +73,8 @@ describe('ST 2110-20 packets → v210 (§6.1, §6.2.4)', () => {
   it('packing plan: one SRD per packet, within the standard UDP limit, marker on the last', () => {
     const plan = packPlan({ width: 1920, height: 1080, pgroup: { bytes: 5, pixels: 2 } });
     expect(plan.length).toBe(4320);
-    expect(Math.max(...plan.map((p: { bytes: number }) => p.bytes)) + 12 + 8).toBeLessThanOrEqual(1460);
+    expect(plan.every((p: { srd: unknown[] }) => p.srd.length === 1)).toBe(true);
+    expect(Math.max(...plan.map((p: { srd: { bytes: number }[] }) => p.srd[0].bytes)) + 12 + 8).toBeLessThanOrEqual(1460);
     expect(plan.filter((p: { marker: boolean }) => p.marker).length).toBe(1);
   });
   it('bars arrive bit-exact', () => {
@@ -124,7 +125,8 @@ describe('ST 2110-20 packets → v210 (§6.1, §6.2.4)', () => {
     expect(comp(frames[0].buf, rowWords, 0, 1)).toBe((v8.picture(0)[1] >> 2) << 2);
   });
   it('rejects formats it cannot build', () => {
-    expect(() => new VideoAssembler({ width: 1920, height: 1080, sampling: 'RGB', depth: 10 }, () => {})).toThrow();
+    expect(() => new VideoAssembler({ width: 1920, height: 1080, sampling: 'YCbCr-4:2:0', depth: 10 }, () => {})).toThrow();
+    expect(() => new VideoAssembler({ width: 1920, height: 1080, sampling: 'RGB', depth: 16 }, () => {})).toThrow();
   });
 });
 
@@ -148,6 +150,7 @@ describe('ST 2022-6 (HBRMT) → v210', () => {
     feed(asm, f.period(3, 0));
     expect(frames.length).toBe(1);
     expect(frames[0].meta.trsErrors).toBe(0);
+    expect((frames[0].meta as { crcErrors?: number }).crcErrors).toBe(0);
     const rowWords = Math.ceil(1280 / 48) * 32;
     for (const row of [0, 400, 719]) for (const k of [0, 1, 640, 2559]) expect(comp(frames[0].buf, rowWords, row, k)).toBe(f.picture(row)[k]);
   });

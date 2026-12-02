@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { StillRing, ageLabel, stillEveryMs, stillFrom, stripOpts, tileAges } from '../src/strip';
+import { StillRing, ageLabel, axisTicks, stillEveryMs, stillFrom, stripOpts, stripSlots, tileAges } from '../src/strip';
 import { Envelope, ENV_STEPS } from '../src/audio/dsp/envelope';
 import { AudioAnalysis } from '../src/audio/analysis';
 import { rgbDecoder } from '../src/ycbcr';
@@ -28,6 +28,33 @@ describe('picture history (strip.ts, #196)', () => {
     expect(Array.from(s.px)).toEqual([0, 0, 0, 255, 255, 255, 255, 255]);
     // never wider than the frame
     expect(stillFrom(px, w, h, rgbDecoder(255), 160).w).toBe(4);
+  });
+  it('film strip: seamless slots that move left by one tile per step, newest slides in on the right', () => {
+    const at = (now: number) => stripSlots(now, 6, 1);
+    const a = at(10000);
+    expect(a[a.length - 1]).toMatchObject({ t: 10000, x0: 1 });
+    expect(a[0].t).toBe(4000);
+    expect(a[0].x0).toBeCloseTo(0, 9);
+    // slots touch each other without gaps or overlap
+    for (let i = 1; i < a.length; i++) expect(a[i].x0).toBeCloseTo(a[i - 1].x1, 9);
+    // half a step later every slot has moved left by half a tile and a new one is under way
+    const b = at(10500);
+    expect(b.find((s) => s.t === 10000)!.x0).toBeCloseTo(1 - 0.5 / 6, 9);
+    expect(b.find((s) => s.t === 9000)!.x0).toBeCloseTo(1 - 1.5 / 6, 9);
+    // the strip is covered from 0 to 1 at any time
+    for (const now of [10000, 10001, 10499, 10999]) { const s = at(now); expect(s[0].x0).toBeLessThanOrEqual(1e-9); expect(s[s.length - 1].x1).toBeGreaterThanOrEqual(1); }
+    // a full step on: the oldest slot is gone, one was added
+    expect(at(11000).map((s) => s.t)).toEqual([5000, 6000, 7000, 8000, 9000, 10000, 11000]);
+    expect(stripSlots(10000, 6, 0.5).length).toBe(7);
+  });
+  it('seconds axis −6 … −1 0, aligned to the strip, thinned out when narrow', () => {
+    const k = axisTicks(6, 1, 600);
+    expect(k.map((x) => x.label)).toEqual(['−6', '−5', '−4', '−3', '−2', '−1', '0']);
+    k.forEach((x, i) => expect(x.frac).toBeCloseTo(i / 6, 9));
+    expect(axisTicks(3, 0.5, 300).map((x) => x.label)).toEqual(['−1.5', '−1', '−0.5', '0']);
+    const n = axisTicks(10, 1, 150);
+    expect(n.length).toBeLessThan(11);
+    expect(n[n.length - 1]).toMatchObject({ frac: 1, label: '0' });
   });
   it('the ring keeps only the span and finds the still nearest to an age', () => {
     const r = new StillRing(), still = (t: number) => ({ t, w: 1, h: 1, px: new Uint8ClampedArray(4) });

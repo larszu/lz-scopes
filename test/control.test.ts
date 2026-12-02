@@ -15,6 +15,14 @@ const err = (raw: unknown) => {
 };
 
 describe('validateCommand', () => {
+  it('window: target window of the app, optional, a plain name (#238)', () => {
+    expect(ok({ cmd: 'freeze' })).toEqual({ cmd: 'freeze', mode: 'toggle' });
+    expect(ok({ cmd: 'freeze', window: 'studio-2' })).toEqual({ cmd: 'freeze', mode: 'toggle', window: 'studio-2' });
+    expect(ok({ cmd: 'freeze', window: '' })).toEqual({ cmd: 'freeze', mode: 'toggle' });
+    expect(err({ cmd: 'freeze', window: 'a b' })).toMatch(/window:/);
+    expect(err({ cmd: 'freeze', window: 5 })).toMatch(/window:/);
+  });
+
   it('rejects non-objects and unknown commands', () => {
     expect(err(null)).toMatch(/JSON object/);
     expect(err([])).toMatch(/JSON object/);
@@ -134,6 +142,13 @@ describe('cameras and split (#217, #177)', () => {
     expect(err({ cmd: 'source.split', source: 1, layout: '2x2', inset: 0.5 })).toMatch(/inset/);
     expect(err({ cmd: 'source.split', layout: '2x2' })).toMatch(/source missing/);
   });
+  it('panel.group: A to D or none (#238)', () => {
+    expect(ok({ cmd: 'panel.group', panel: 2, group: 'B' })).toEqual({ cmd: 'panel.group', panel: 2, group: 'B' });
+    expect(ok({ cmd: 'panel.group', panel: '3', group: 'none' }).group).toBe('none');
+    expect(err({ cmd: 'panel.group', panel: 2, group: 'E' })).toMatch(/group:/);
+    expect(err({ cmd: 'panel.group', group: 'A' })).toMatch(/panel missing/);
+  });
+
   it('panel.split and panel.follow', () => {
     expect(ok({ cmd: 'panel.split', panel: 1 })).toEqual({ cmd: 'panel.split', panel: 1, mode: 'toggle' });
     expect(ok({ cmd: 'panel.split', panel: 1, mode: 'on', source: 2, spread: true })).toEqual({ cmd: 'panel.split', panel: 1, mode: 'on', source: 2, spread: true });

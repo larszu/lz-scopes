@@ -7,4 +7,5 @@ x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz|git+https://code.videolan.o
 x265_4.2.tar.gz|https://download.videolan.org/videolan/x265/x265_4.2.tar.gz|40b1ea0453e0309f0eba934e0ddf533f8f6295966679e8894e8f1c1c8d5e1210|GPL-2.0-or-later
 srt-1.5.7.tar.gz|https://github.com/Haivision/srt/archive/refs/tags/v1.5.7.tar.gz|017cd1e437ef2073a4dd10ddf7b55e86bc3d6ebac0393d13bd22f6a57055d32b|MPL-2.0
 mbedtls-3.6.7.tar.bz2|https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.7/mbedtls-3.6.7.tar.bz2|a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6|Apache-2.0 OR GPL-2.0-or-later
+SVT-JPEG-XS-0.10.0.tar.gz|https://github.com/OpenVisualCloud/SVT-JPEG-XS/archive/refs/tags/v0.10.0.tar.gz|ae04de9afe2c086a15da85ff7473ec1db127c380081c11c8860f958e8454f0ff|BSD-2-Clause-Patent (third_party/cpuinfo: BSD-2-Clause)
 zlib-1.3.2.tar.xz|https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz|d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3|Zlib

@@ -13,3 +13,7 @@ export const SOURCE_LEVELS: string[];
 export function validateCommand(raw: unknown): { ok: true; command: Command } | { ok: false; error: string };
 export function isLoopback(address: string | undefined): boolean;
 export function controlAccess(r: { remote?: string; token?: string; presented?: string | null; origin?: string; host?: string }): null | { status: number; error: string };
+export const BRIDGE_COMMANDS: string[];
+export const GEN2110_KINDS: string[];
+export const GEN2110_SIGNALS: string[];
+export const GEN2110_SAMPLINGS: string[];

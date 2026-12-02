@@ -100,6 +100,19 @@ test('choices key changes only with the lists', () => {
   assert.notEqual(choicesKey(a), choicesKey(c))
 })
 
+test('ST 2110 generators of the bridge (#237): command, feedback, variable', () => {
+  assert.deepEqual(buildCommand('st2110_gen_start', { id: 'gen3', kind: 'video' }), { cmd: 'st2110.gen.start', id: 'gen3' })
+  assert.deepEqual(buildCommand('st2110_gen_start', { id: '', kind: 'audio', host: '239.1.1.1', port: 5004, signal: 'glits', channels: 2, format: '1080p25' }),
+    { cmd: 'st2110.gen.start', kind: 'audio', host: '239.1.1.1', port: 5004, signal: 'glits', channels: 2 })
+  assert.deepEqual(buildCommand('st2110_gen_stop', { id: '' }), { cmd: 'st2110.gen.stop' })
+  const s = normalizeState({ st2110gen: [{ id: 'gen1', label: 'ST 2110-30 2 ch GLITS', kind: 'audio', running: true }, { id: 'gen2', label: 'x', kind: 'video', running: false }] })
+  assert.ok(checks.st2110_gen_running(s, {}))
+  assert.ok(checks.st2110_gen_running(s, { id: 'gen1' }))
+  assert.ok(!checks.st2110_gen_running(s, { id: 'gen2' }))
+  assert.equal(variableValues(s, true).st2110_gen, 'gen1 ST 2110-30 2 ch GLITS')
+  assert.deepEqual(normalizeState({}).st2110gen, [])
+})
+
 test('connection URL', () => {
   assert.equal(controlUrl(DEFAULT_CONFIG), 'ws://127.0.0.1:4192/control')
   assert.equal(controlUrl({ host: 'studio.local', port: 5000, token: 'a b' }), 'ws://studio.local:5000/control?token=a%20b')
@@ -121,6 +134,10 @@ test('commands pass the bridge validation', async (t) => {
     ['generator', { mode: 'on', level: '-3', force: true }],
     ['ring', { mode: 'on', source: '' }], ['ring_save', { pre: 0, post: '' }], ['ring_save', { pre: 30, post: '5' }],
     ['record', { mode: 'toggle', source: '' }], ['record', { mode: 'on', source: '2' }], ['record_mark', { label: 'Take 1', source: '' }],
+    ['st2110_gen_start', { id: 'gen1' }], ['st2110_gen_stop', { id: '' }], ['st2110_gen_stop', { id: 'gen2' }],
+    ['st2110_gen_start', { id: '', kind: 'audio', host: '239.100.0.2', port: 5006, host2: '', port2: 0, signal: 'blits', channels: 6, format: '1080p25', sampling: 'RGB', depth: '10', fps: '25' }],
+    ['st2110_gen_start', { id: '', kind: 'video', host: '239.100.0.1', port: 5004, host2: '239.200.0.1', format: '2160p50', sampling: 'YCbCr-4:4:4', depth: '12' }],
+    ['st2110_gen_start', { id: '', kind: 'anc', host: '239.100.0.3', port: 5008, fps: '29.97' }],
   ] as [string, Record<string, unknown>][]) {
     const r = validateCommand(buildCommand(id, o))
     assert.ok(r.ok, `${id}: ${r.error}`)

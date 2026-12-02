@@ -257,6 +257,7 @@ button.fav.on { color: var(--text); border-color: var(--sel-line); }
 .phead {
   display: flex; align-items: center; gap: 5px; padding: 3px 4px; background: var(--surface-2);
   border-bottom: 1px solid var(--line-1); position: relative; z-index: 1; user-select: none; overflow: hidden;
+  touch-action: none; /* the swipe on the head (src/headSwipe.ts) is ours, not the browser's */
 }
 .phead .plead { display: contents; }
 .phead .pchips { display: flex; gap: 4px; align-items: center; min-width: 0; }

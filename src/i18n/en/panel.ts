@@ -3,6 +3,9 @@ import type { Messages } from '../types';
 
 export default {
   'panel.sourceTitle': 'Source of this panel (below: switch all panels)',
+  'panel.srcSearch': 'Search sources',
+  'panel.srcRecent': 'Recently used',
+  'panel.srcNone': 'No source matches',
   'panel.pinned': 'Pinned: keeps its source',
   'panel.pin': 'Pin: the panel keeps its source on “All panels” and new devices',
   'panel.solo': 'Maximise / restore (double-click on the head, Esc)',

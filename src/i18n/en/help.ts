@@ -337,5 +337,11 @@ export default {
   'help.sdi.try': "Add a DeckLink input (Sources → DeckLink…) with an SDI signal and open this panel.",
   'help.sdi.check': "the ST 352 line shows the format the source outputs (for example 1080p50, 4:2:2, 10 bit) and no yellow line once transfer and matrix agree.",
   'help.sdi.pitfall': "Converters and recorders often rewrite or drop ST 352 – a missing or wrong flag says more about the chain than about the camera. Not yet tested with a card (#116).",
+  'help.greenscreen.one': "Checks a green or blue screen for chroma keying: even lighting, colour, spill on the subject, matte quality and a live key.",
+  'help.greenscreen.what': "A key is only as clean as the screen and the light on the subject. The panel measures the screen against its own median, marks spill and shows the keyed result with a backdrop; several cameras can be compared.",
+  'help.greenscreen.read': "Heat map: green is even, blue darker, red brighter than the median of the screen.\nSpill: yellow to red on subject and edges.\nKey quality: grey matte, magenta edges, amber leaks.\nThe numbers: hue, saturation, brightness spread in stops, spill share, edge share.",
+  'help.greenscreen.try': "Test pattern \"Green screen (uneven, with subject)\", then switch the view from uniformity to spill to live key.",
+  'help.greenscreen.check': "The heat map shows a bright middle and a dark far corner and the verdict reads \"uneven\"; the spill view marks the rim of the subject.",
+  'help.greenscreen.pitfall': "The screen is found by its colour: a green wall, green clothes or a green reflection count as screen.",
   // --- end scope texts ---
 } satisfies Messages;

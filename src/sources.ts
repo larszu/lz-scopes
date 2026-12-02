@@ -10,6 +10,7 @@ import { listenFor } from './audio/dsp/downmix';
 import { GRID_W, History, gridFromData, summarise } from './history';
 import { StillRing, stillEveryMs, stillFrom } from './strip';
 import { lineExtremes, neutralCast, type LineExtremes, type NeutralCast } from './minmax';
+import { analyseGs, type GsAnalysis, type GsParams } from './greenscreen/core';
 import { r103Check, rgbDecoder, yuvDecoder, type Decode, type R103Result, type YuvCoding } from './ycbcr';
 import { debugFlags, openFrameSocket, workerAvailable, type FrameSocket } from './frameLink';
 import { GpuStats } from './gpuStats';
@@ -340,6 +341,16 @@ export class Source {
       this.neutral = { key, v: f ? neutralCast(f.px, f.w, f.h, Math.max(1, Math.round(Math.sqrt((f.w * f.h) / 60000))), f.decode, this.colorspace, threshold, lo, hi) : null };
     }
     return this.neutral.v;
+  }
+  private gsCache: { key: string; at: number; v: GsAnalysis | null } = { key: '', at: -Infinity, v: null };
+  /** Green screen numbers (greenscreen/core.ts, #283): for a new frame or setting, at most four times a second. */
+  greenScreen(g: GsParams): GsAnalysis | null {
+    const f = this.cpuFrame();
+    const key = `${this.cpuSeq}:${this.colorspace}:${g.kind}:${g.tol}:${g.soft}:${g.spill}`, now = performance.now();
+    if (this.gsCache.key === key) return this.gsCache.v;
+    if (now - this.gsCache.at < 250 && this.gsCache.key.endsWith(key.slice(key.indexOf(':')))) return this.gsCache.v;
+    this.gsCache = { key, at: now, v: f ? analyseGs(f.px, f.w, f.h, f.decode, this.colorspace, g) : null };
+    return this.gsCache.v;
   }
   /** timeline panel (history.ts): ten samples per second while a timeline shows this source */
   readonly history = new History();

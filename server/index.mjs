@@ -38,6 +38,7 @@ import { taiMinusUtc } from './leap.mjs';
 import { CONSENT_HEADERS, OriginStore, clockAccess, consentLang, consentPage, defaultOriginsFile, newNonce, normalizeOrigin, takeNonce } from './origins.mjs';
 import { ffmpegCandidates, ffmpegFor, ffmpegInfo, noFfmpegMessage } from './ffmpeg.mjs';
 import { BridgeError, bmsg, field, toMsg } from './messages.mjs';
+import { phoneInfo, phonePage } from './phone.mjs';
 
 export { ffmpegCandidates, ffmpegInfo };
 import { FlvH264Demuxer } from './flv.mjs';
@@ -63,6 +64,8 @@ const arg = (name, fallback) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
 let DEV = args.includes('--dev');
+/** Address the bridge listens on (phone page: reachable from the LAN only when not loopback). */
+let LISTEN_HOST = '127.0.0.1';
 /** Web origins allowed to use /clock (server/origins.mjs); set up in startBridge. */
 let ORIGINS = new OriginStore(null);
 /** Control API token (optional); with a token, clients outside 127.0.0.1 are allowed. */
@@ -1432,6 +1435,26 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
     return res.end(JSON.stringify([...outputs.entries()].map(([name, o]) => ({ name, url: `/out/${name}.mjpeg`, viewers: o.clients.size, target: o.target || null }))));
   }
+  if (path === '/phone') {
+    // slim page for a phone in the LAN: output picture + social safe zones (server/phone.mjs, #284)
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    return res.end(phonePage(consentLang(req.headers['accept-language'])));
+  }
+  if (path === '/safe-zones.json') {
+    // the masks shared with lz-resolve-tools (public/safe-zones.json, docs/safe-zones.md)
+    const file = [join(DIST, 'safe-zones.json'), fileURLToPath(new URL('../public/safe-zones.json', import.meta.url))].find((f) => existsSync(f));
+    if (!file) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
+    return createReadStream(file).pipe(res);
+  }
+  if (path === '/api/phone') {
+    // URLs of the phone page for the QR code of the panel; the UI of this machine only
+    const problem = accessProblem(req);
+    if (problem) { res.writeHead(problem.status, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: problem.error })); }
+    const q = new URL(req.url ?? '/', 'http://x').searchParams;
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(JSON.stringify(phoneInfo({ port: server.address()?.port ?? 0, host: LISTEN_HOST, outputs: [...outputs.keys()], fmt: q.get('fmt') ?? '9:16', out: (q.get('out') ?? '').replace(/[^\w-]/g, '') })));
+  }
   if (DEV) { res.writeHead(404); return res.end('bridge only (dev mode) – UI via vite'); }
   let file = normalize(join(DIST, decodeURIComponent(path)));
   if (!file.startsWith(DIST)) { res.writeHead(403); return res.end(); }
@@ -1802,6 +1825,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
   if (controlToken !== undefined) CONTROL_TOKEN = controlToken;
   if (configDir && !ST2110) ST2110 = new St2110Service({ dir: join(configDir, 'st2110') });
   DEV = dev;
+  LISTEN_HOST = host;
   return new Promise((ok, fail) => {
     server.once('error', fail);
     server.listen(port, host, async () => {

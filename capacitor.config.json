@@ -15,5 +15,9 @@
         "noDeviceFound": "Kein Gerät gefunden"
       }
     }
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0b0c0e"
   }
 }

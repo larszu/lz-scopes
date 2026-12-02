@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { cpus, loadavg } from 'node:os';
 import { startLatencySource } from '../scripts/latency-source.mjs';
-import { type App, expectOk, launchApp, startMediamtx, until, which } from './app';
+import { type App, expectOk, launchApp, startMediamtx, until, which, lastCard } from './app';
 
 // Low-latency mode (docs/research/low-latency.md): the same stamped RTSP source measured
 // in several configurations, alternating A B C … A B C … so drift of a busy machine spreads
@@ -73,7 +73,7 @@ async function apply(c: Conf) {
   await a.page.evaluate((d) => localStorage.setItem('lz-scopes.debug', JSON.stringify(d)), c.debug ?? {});
   await a.page.evaluate((c) => {
     // every change re-renders the source cards: look the card up again each time
-    const card = () => [...document.querySelectorAll<HTMLElement>('#source-list .src')].pop()!;
+    const card = () => [...document.querySelectorAll<HTMLElement>('#source-list .src')].sort((x, y) => Number(x.dataset.idx) - Number(y.dataset.idx)).pop()!;
     const pick = (value: string, test: (s: HTMLSelectElement) => boolean) => {
       const sel = [...card().querySelectorAll<HTMLSelectElement>('select')].find(test)!;
       sel.value = value; sel.dispatchEvent(new Event('change'));
@@ -99,7 +99,7 @@ test('Low-Latency-Modus: Stufen je Konfiguration', async () => {
   test.setTimeout(ROUNDS * CONFS.length * 60_000 + 120_000);
   const { page } = a;
   await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
-  const card = page.locator('#source-list .src').last();
+  const card = (await lastCard(page));
   await card.locator('input.url').fill(`rtsp://127.0.0.1:${mtx.rtsp}/lat`);
   await card.locator('input.url').press('Enter');
   const st = await until(async () => { const s = await a.state(); return s.sources.find((x) => x.kind === 'stream' && x.status === 'live') ? s : false; }, 60_000, 'Stream live');

@@ -84,7 +84,7 @@ export const isNetworkUrl = (url) => /^(rtsps?|rtmps?|rtp|udp|srt|http|https|tcp
 /** copy | encode | null (not recordable: stills, audio only, Resolve). */
 export function recordMode(url) {
   if (isNetworkUrl(url)) return 'copy';
-  if (/^(test:|device:|decklink:|aja:|ndi:)/.test(url ?? '')) return 'encode';
+  if (/^(test:|device:|decklink:|aja:|ndi:|wincap:)/.test(url ?? '')) return 'encode';
   return null;
 }
 

@@ -421,7 +421,15 @@ Achsen in den Sollrichtungen der Kanäle (layouts.ts, BS.2051-Zuordnung als Eins
 - Anzeige im Panel *Audio-Prüfung* unter der Skala: eine Zeile Kennwerte, eine Zeile Drift, Min…Max je Minute der letzten 60 min. Control API: `state.audio.avMeanMs`, `avDriftMsPerHour` u. a., Befehl `av.reset`; Companion-Variablen `av_mean`, `av_drift`.
 - Testbild *A/V-Sync*: über der ±500-ms-Skala zwei Zonen, grün = nicht wahrnehmbar (−45 … +125 ms Markerstellung, also +45/−125 ms nach BT.1359-Vorzeichen), bernstein = noch annehmbar (−90 … +185 ms), daneben „Ton zu früh“/„Ton zu spät“. Damit lässt sich eine Aufzeichnung auch ohne lz-scopes ablesen.
 
-Nicht umgesetzt: maschinenlesbarer Sekundenzähler im Bild (für Versätze über ±0,5 s und für den Abgleich mehrerer Wege), Messung je Kanalgruppe, mehrere Wege eines Service (SRT, Satellit, IP) auf einer Zeitachse gegen eine Referenz, Ausgabe über 2110 (#237). Der Messweg ist mit synthetischen Paaren getestet, nicht in einer 24-h-Messung an einer echten Strecke.
+Nachtrag 02.12.2026 (#236, `server/avcode.mjs`, eigene Festlegung, keine Norm):
+
+- **Sekundenzähler**: Wert = Unix-Sekunde mod 65536, 20 Bit = 16 Bit Wert + 4 Bit Prüfsumme ((Summe der vier Nibbles) mod 16 XOR Ah). Bild: nach dem Blitz bis zum Sekundenende eine Reihe aus 22 Zellen bei 84–92 % der Höhe, 5–95 % der Breite (Zelle 0 weiß, 20 Codezellen, Zelle 21 schwarz; die beiden Führungszellen geben die Schwelle, daher pegelunabhängig, lesbar bis 320 px Breite und 4:2:0). Ton: nach dem Piep 150–550 ms je Bit 20 ms, 3 kHz = 0, 4,5 kHz = 1, −14 dB unter dem Piep, 2-ms-Kosinusflanken; der 1-kHz-Bandpass (Q 2) des Piep-Detektors sieht das FSK rund 25 dB tiefer, die Stille vor dem nächsten Piep bleibt 450 ms.
+- **Paarung**: Blitz und Piep mit gleichem Zähler gehören zusammen (Abstand bis ±30 s). Ohne Zähler – oder solange keiner da ist (bis 1,5 s) – wie bisher der nächste Piep in ±0,5 s, aber nie gegen einen widersprechenden Zähler. Ergebnis wartet dadurch bis zu 1,5 s länger.
+- **Je Kanal / AES-Paar**: eigener Piep-Detektor je Gruppe (⚙ „A/V je“), Median je Gruppe und Abweichung vom Gesamtwert.
+- **Wege eines Service**: Jede Quelle merkt sich je Zählerwert die Ankunftszeit (Wanduhr dieses Rechners) von Piep und Blitz. Versatz eines Wegs = Median der Differenz zur Referenzquelle über gemeinsame Zählerwerte, getrennt für Ton und Bild (⚙ „A/V-Ansicht: Wege eines Service“). Die Ankunft wird aus PTS-Abstand zum Blockende zurückgerechnet; Puffer im Browser (Bild-Worker, Paketgröße 20 ms) gehen mit ein, Genauigkeit etwa ±20 ms (**Einschätzung**).
+- **2110-Generator**: `signal: 'avsync'` für Video (weißes Bild zur vollen UTC-Sekunde, sonst Schwarz mit Zellenreihe) und Audio (Piep + Zähler); UTC = PTP-Zeit − TAI−UTC.
+
+Geprüft: vitest (Zähler in Bild und Ton, 1,3 s Versatz über Zähler, Paar 3/4 40 ms später, Wege) und e2e `e2e/sendeton.spec.ts` (Strom mit 1,3 s spätem Ton über die Bridge → −1300 ms). **Ungeprüft:** echte Strecken (SRT, Satellit), 24-h-Messung, Sendung des Generators an ein echtes 2110-Gerät.
 
 ## Quellen
 

@@ -119,17 +119,45 @@ Geräte ohne freien ffmpeg-Weg (DeckLink, AJA, NDI) laufen über einen eigenen H
 | 8 | n Byte | Nutzlast |
 
 - `INFO` (JSON, vor dem ersten Bild und bei jedem Formatwechsel): `{"width":1920,"height":1080,"fpsNum":50,"fpsDen":1,"pixel":"v210","matrix":"bt709","range":"tv","transfer":"unknown","primaries":"unknown","name":"1080i50","timecode":"10:00:00:00"}`. Optional `sourceWidth`/`sourceHeight`: Größe des Signals, wenn der Helfer das Bild schon verkleinert hat (NDI `--width`). Optional `interlaced` (beide Halbbilder verwoben in einem Bild) und `fieldOrder` `"tff"`/`"bff"` (DeckLink: `GetFieldDominance`); ohne `fieldOrder` nimmt die Bridge bei 480/486 Zeilen unteres, sonst oberes Halbbild zuerst an.
-- `FRAM`: ein Bild im Format `pixel`, Zeilen ohne weiteres Padding. `pixel` ∈ `v210` (48 Pixel je 128 Byte), `uyvy422`, `p216le`, `rgb48le`, `bgra`, `bgr0`, `rgba`, `rgb0`, `nv12`, `yuv420p`.
+- `FRAM`: ein Bild im Format `pixel`, Zeilen ohne weiteres Padding. `pixel` ∈ `v210` (48 Pixel je 128 Byte), `uyvy422`, `p216le`, `rgb48le`, `yuv444p16le` (Ebenen Y, Cb, Cr; ST 2110-20 4:4:4), `bgra`, `bgr0`, `rgba`, `rgb0`, `nv12`, `yuv420p`.
 - `STAT` (JSON `{"message":"…","code":"…"}`): Zustand, z. B. „no input signal“ (`code` optional, siehe oben). `code` `ndi.stats` mit `params` `{fps, received, ndiDropped, skipped, queue, connections}` (je Sekunde) wertet die Bridge als Zähler aus.
+- Windows-Bildschirmaufnahme (`lz-wincap`, #204): Ein HDR-Display kommt als `rgb48le` mit `transfer` `smpte2084`, `primaries` `bt709`, `range` `pc` (scRGB 1,0 = 80 cd/m², in linearem Licht gemittelt, dann PQ-kodiert); `INFO` trägt zusätzlich `colorSpace` (`scrgb`, `hdr10`, `sdr-srgb`), `maxNits`, `minNits` des Displays. Ein SDR-Display kommt als `bgra`, `transfer` `iec61966-2-1`. `STAT` mit `code` `wincap.stats` (`params` `{fps, changes}`) geht ohne Text als `stats.helper` weiter.
 - `ERR `: Fehler als JSON `{"message":"…","code":"…","params":{…}}` oder als reiner Text; der Helfer beendet sich danach.
 - `TIME` (JSON `{"tc":"10:00:00:00","df":false}`, optional, je Bild vor `FRAM`): Timecode der Quelle (DeckLink: RP 188). Die Bridge schickt ihn als `{"type":"tc","tc":…,"kind":"decklink","fps":…,"df":…}` weiter.
 - `VANC` (JSON `{"packets":[{"did":65,"sdid":1,"line":10,"stream":0,"data":"89e92001"}]}`, optional, DeckLink): SDI-Zusatzpakete des Bildes, `data` = Nutzdatenwörter (untere 8 Bit) in Hex; gesendet, wenn sich die Menge ändert, höchstens 4-mal pro Sekunde. Die Bridge schickt sie als `{"type":"vanc","packets":[…]}` weiter; der Browser liest sie aus (`src/vanc.ts`, #160).
+- `ANCF` (JSON `{"pts":1920,"packets":[…]}`, optional, jedes Bild, DeckLink/AJA): die Untertitel-, Timecode- und Signalisierungspakete des Bildes (DID/SDID 61h/01h CDP, 61h/02h 608, 60h/60h ATC, 41h/07h SCTE 104, 41h/08h ST 2031, 43h/02h OP-47) im Aufbau von `VANC`, `pts` = Stream-Zeit des Bildes in 1/48000 s (dieselbe Uhr wie `FPTS`/`AUDI`, `null` wenn unbekannt). Die Bridge schickt es als `{"type":"anc","pts":<s>,"packets":[…]}` weiter; der Browser lässt 608/708-Decoder, SCTE-104-Zusammensetzen, Videotext und Ancillary-Sync darauf laufen (`src/ancStream.ts`, #235). Ein ST-2110-40-Fluss schickt dieselbe Nachricht je RTP-Bild (`pts` null, `rtp` {ts, field}).
+- `VBIL` (binär, optional, nur SD): int64 LE Stream-Zeit (1/48000 s), dann je VBI-Zeile uint16 LE Zeilennummer, uint16 LE Anzahl Abtastwerte, 8-Bit-Luma (625: Zeilen 6–22/318–335, 525: 10–21/272–284). Die Bridge lässt flache Zeilen (Hub < 40) weg und schickt den Rest als `{"type":"vbi","pts":<s>,"lines":[{"line":7,"data":"<base64>"}]}`; der Browser liest daraus Videotext nach OP-42 (`src/vbi.ts`, #235).
 - `FPTS` (int64 LE, optional, vor `FRAM`): Stream-Zeit des Bildes in 1/48000 s (DeckLink `GetStreamTime`).
 - `AUDI` (optional, DeckLink mit `--audio n`): int64 LE Zeit des ersten Samples in 1/48000 s (Paketzeit, dieselbe Uhr wie `FPTS`), dann verschachtelte 32-bit-Ganzzahl-Samples. Rate und Kanäle stehen in `INFO` `"audio":{"sampleRate":48000,"channels":16,"format":"s32le"}`. Fragt der Client mit `audio=1`, antwortet die Bridge in Protokoll 2: `FPTS` wird zur PTS im `LZV1`-Kopf, `AUDI` zu f32-`LZA1`-Paketen à 20 ms, ein Sprung der Paketzeit zu einem Sprung im Sample-Index (Lücke), und `apts`-Anker kommen mit dem ersten Paket, nach einer Lücke und alle 5 s.
 
 Bei Helfer-Quellen enthält `stats` zusätzlich `phase`: Lage der Bild-Ankunft im SMPTE-ST-2059-1-Raster `{periodMs, meanMs, sdMs, driftPpm, n, spanS, ref:"system"|"ptp"}` (server/phase.mjs). `GET /api/decklink/reference?index=n` liefert den Referenz-/Genlock-Status der Karte (`lz-decklink --reference n`, docs/research/genlock.md).
 
 `--list` gibt stattdessen eine JSON-Zeile `{"ok":true,"devices":[…]}` bzw. `{"ok":false,"error":"…"}` aus. Die Bridge leitet die Bilder durch ffmpeg (`-f v210` bzw. `-f rawvideo -pix_fmt …` von stdin) und dieselbe Skalierung wie bei Streams; Richtung Browser gilt Protokoll 1. Zum Testen ohne Hardware: `test/fixtures/fake-helper.mjs`.
+
+`pixel` `jpegxs` (ST 2110-22, `server/st2110/jpegxs.mjs`): jedes `FRAM` ist ein JPEG-XS-Codestream wechselnder Größe; die Bridge dekodiert ihn mit `-f jpegxs_pipe` (ffmpeg mit libsvtjpegxs, nur im optionalen Bau `LZS_FFMPEG_JPEGXS=1`; ohne ihn meldet die Bridge `st2110.noJpegxsDecoder`).
+
+### ST-2110-Empfangshelfer (`lz-st2110rx` → Bridge, Linux)
+
+Unter Linux startet der ST-2110-Empfänger (`server/st2110/receiver.mjs`) `helpers/bin/lz-st2110rx`, wenn er da ist (`server/st2110/rxhelper.mjs`; `LZS_ST2110_RX=node` erzwingt Nodes Sockets, `=helper` macht einen scheiternden Helfer zum Fehler statt zum Rückfall). Der Helfer empfängt die Beine eines Flows (`--leg gruppe:port[:quelle]`, bis zu zwei für ST 2022-7, `--iface <IPv4>`) und reicht jedes RTP-Paket mit seinem Empfangszeitstempel weiter; die Bilder setzt weiter Node zusammen. Datensätze, gleiche Rahmung wie oben:
+
+- `RXHI` (JSON, einmal): `{"version","path":"sockets"|"xdp","timestamps":"hardware"|"software","ifname","hw":{"wanted","ok","phc","reason"},"xdp":{"built","active","zerocopy","queues","reason"},"legs":[{"group","port","source"?}]}`.
+- `PKTS` (binär): Pakete hintereinander, je 16 Byte Kopf plus UDP-Nutzlast (das RTP-Paket):
+
+| Versatz | Typ | Inhalt |
+|---|---|---|
+| 0 | int64 LE | Empfangszeit in ns seit 1970-01-01 in der Uhr der Art unten |
+| 8 | uint16 LE | Länge n der Nutzlast |
+| 10 | uint8 | Bein (0, 1) |
+| 11 | uint8 | Bits 0–1 Art: 0 Userspace (`CLOCK_REALTIME` beim Stapel, AF_XDP), 1 Software-Stempel des Kernels (`CLOCK_REALTIME`, UTC), 2 Hardware-Stempel der Netzwerkkarte (ihre PTP-Hardware-Uhr, TAI, wenn ptp4l sie regelt); Bit 7 TOS gültig, Bit 6 TTL gültig |
+| 12 | uint8 | IP-TOS (DSCP = TOS >> 2) |
+| 13 | uint8 | IP-TTL |
+| 14 | uint16 | 0 |
+| 16 | n Byte | UDP-Nutzlast |
+
+- `RXST` (JSON, einmal je Sekunde): `{"packets","bytes","kernelDrops","truncated","hardware","software","user"}` – Summen; `kernelDrops` aus `SO_RXQ_OVFL` (Überläufe des Socket-Puffers).
+- `ERR ` (JSON `{"message","code"}`): fatal, der Helfer endet; vor `RXHI` fällt der Empfänger auf Node zurück.
+
+Der Empfänger rechnet die Stempel in seine TAI-Zeitbasis um (Software: + TAI − UTC; Hardware: unverändert, wenn die PHC höchstens 1 s von der TAI des Systems abweicht, sonst wird der Versatz einmal gemessen und abgezogen, `phcSynced: false`). `st2110.stats` trägt dann `rx` (`path`, `timestamps`, `stamp`, `hw`, `xdp`, `kernelDrops`, `dscp`, `ttl`) sowie `timing.timestamps`/`dscp`/`ttl` vom Helfer. Einzelheiten: `helpers/st2110rx/README.md`.
 
 ## Timecode (optional)
 
@@ -158,12 +186,36 @@ Eine von der App freigegebene Datei (`file:<Name>`, `server/media.mjs`) wird von
 
 Jeder Befehl startet ein neues ffmpeg: spielend `-ss <pos> -readrate <rate>`, angehalten `-ss <pos>` mit `-frames:v 1`, so geht genau ein Bild hinaus und bleibt in den Scopes stehen. Befehle, die während eines Anlaufs eintreffen, fallen zusammen. Rückwärts spielt die Seite selbst (wiederholtes `step`) – ffmpeg decodiert nur vorwärts. Am Ende der Datei bleibt die Verbindung offen: mit `loop` läuft sie von vorn, sonst steht sie auf dem letzten Bild.
 
-## ST-2110-Quellen (`st2110:?…`)
+## ST-2110-Quellen (`st2110:?…`, `st2110:<Eingang>`)
+
+Benannte Netz-Eingänge (#228, #240, `server/st2110/inputs.mjs`): `st2110:net1`, `st2110:net2` (Bild: ST 2110-20 Y′CbCr 4:2:2 → `v210`, 4:4:4 → `yuv444p16le`, RGB → `rgb48le` voller Bereich; ST 2022-6 → `v210`), `st2110:aud1` (Ton) und `st2110:anc1` (Zusatzdaten). Jeder bekommt sein SDP über die HTTP-API oder eine NMOS-IS-05-Aktivierung; ein neues SDP schaltet die laufende Quelle ohne neue Verbindung um. Bild-Eingänge laufen über das Helfer-Protokoll oben und schicken einmal je Sekunde `stats.st2110 = { flows: [flow] }`, dieselbe Form wie die Ton-/ANC-Flows unten (`essence` `video20`/`sdi226`, `timing`, `dup` für ST 2022-7, `video: {frames, broken, srd, trsErrors, crcErrors}`).
 
 Nur Ton (`width` 0, Protokoll 2): `info.audio` wie sonst, dazu `channelOrder` (Gruppen nach ST 2110-30 `channel-order`), `info.st2110` nennt die Flows. ANC kommt als `{"type":"vanc","packets":[…],"rtp":{ts,field,lagMs?,gridTicks?,ref?}}`, Zähler und ST-2022-7-Auswertung in `stats.st2110`. Ein auf allen Wegen verlorenes Paket ist ein Sprung im Probenindex.
 
 - Client → Server: `{"type":"pcap","cmd":"snapshot","seconds":5,"mb":50}`, `{"type":"pcap","cmd":"ring","mode":"on"|"off","seconds":60,"mb":200}`, `{"type":"pcap","cmd":"save"}`.
 - Server → Client: `{"type":"pcap","state":"capturing"|"saved"|"ring"|"error","file"?,"packets"?,"bytes"?,"ring"?}`; die Datei holt `GET /api/st2110/file?name=` (docs/control-api.de.md).
+
+Jeder Flow trägt `timing` (#229, `server/st2110/timing.mjs`): `timestamps` (`"software"` oder `"hardware"`), `packets`, `lost`, `reordered`, `duplicates`, `iatUs`, `packetRate`, `bitRate`, `burstiness` (je `{mean,min,max,n}`), `jitterMs` (RFC 3550) und `history` (letzte 60 s, ein Eintrag je Sekunde: `packets`, `bits`, `lost`, `iatMaxUs`, `burst`, `jitterMs`, `iat` = 16 Abstandsklassen: < 1 µs, dann 2^(k−1) … 2^k µs, die letzte ab 16 ms). Bild-Flows haben dazu die ST-2110-21-Werte (`npackets`, `model {cmax, vrxFull, troffsetUs, trsNs}`, `cinst`, `vrx`, `latePackets`, `rtpOffsetUs`, `firstPacketMarginUs`, `pathDelayUs`, `verdict {cinst, vrx}`). Das Panel *Paket-Timing* (`ipnet`) zeigt sie.
+
+### ST-2110-Pakete mit Empfangszeitstempel (für einen Capture-Helfer)
+
+Node kann vom Kernel keine Zeitstempel der Netzwerkkarte anfordern (`SO_TIMESTAMPING`). Alle Zeiten oben sind darum Software-Empfangszeiten, außer ein eigener Capture-Helfer (Linux, Kernel-Bypass oder `SO_TIMESTAMPING`) reicht sie herein. Zwei Wege:
+
+1. **Der Helfer empfängt und baut selbst zusammen** und spricht das Helfer-Protokoll oben (`INFO`, `FRAM`, `STAT`). Seine `STAT`-Sätze mit `code` `st2110.stats` tragen `params` in der Form von `Receiver.status()` aus `server/st2110/receiver.mjs` (`frames`, `broken`, `packets`, `timing`, `flow`); mit `timing.timestamps: "hardware"` zeigen Bridge und Oberfläche die Werte als Hardware-Zeitstempel.
+2. **Der Helfer nimmt nur auf** und leitet die Datagramme in `node server/st2110/receiver.mjs --sdp-file <f> --ingest stdin`, der dann keinen Socket öffnet. Sätze auf stdin haben denselben 8-Byte-Kopf (Tag, uint32 LE Länge) mit dem Tag `PKT ` und dem Inhalt:
+
+| Offset | Typ | Inhalt |
+|---|---|---|
+| 0 | uint8 | Weg: 0 = primär, 1 = zweiter Weg nach ST 2022-7 |
+| 1 | uint8 | Flags: Bit 0 = Hardware-Zeitstempel (Netzwerkkarte) |
+| 2 | 2 Byte | reserviert, 0 |
+| 4 | uint32 LE | Empfangszeit, TAI-Sekunden seit der SMPTE/PTP-Epoche (1970-01-01 TAI) |
+| 8 | uint32 LE | Nanosekunden |
+| 12 | n Byte | die UDP-Nutzlast (RTP-Kopf und Nutzlast) |
+
+Im Prozess ist derselbe Einstieg `Receiver.ingest(leg, datagram, tSec, 'hardware')` (`tSec` relativ zu `clock.epochSec`). Referenz und Test: `pktRecord()` / `parsePktRecord()` in `server/st2110/receiver.mjs`, `test/st2110-kern.test.ts`.
+
+Der eingebaute Linux-Helfer `lz-st2110rx` (Abschnitt *ST-2110-Empfangshelfer* oben) ist ein dritter Weg: `receiver.mjs` startet ihn selbst, liest seine gebündelten `PKTS`-Datensätze (mit DSCP/TTL und der Art des Stempels je Paket) und gibt sie über dasselbe `Receiver.ingest()` weiter.
 
 ## iOS-App: RTSP direkt (Loopback)
 

@@ -12,6 +12,8 @@
 // - SMPTE ST 2022-8:2019 §6: ST 2022-6 in SDP as `video/SMPTE2022-6`, RTP clock 27 MHz.
 // - SMPTE ST 2110-30 / AES67: `L24/48000/<ch>`, `a=ptime`; ST 2110-40 / RFC 8331 §4: `smpte291/90000`.
 
+import { pgroupOf } from './video.mjs';
+
 const fmtpOf = (attrs, pt) => {
   const raw = attrs.find((a) => a.startsWith(`fmtp:${pt} `))?.slice(`fmtp:${pt} `.length) ?? '';
   const out = {};
@@ -30,16 +32,6 @@ export function parseRate(s) {
   const num = Number(m[1]), den = Number(m[2] ?? 1);
   return num > 0 && den > 0 ? { num, den } : null;
 }
-
-/** ST 2110-20 Table 1/2: pgroup octets and pixels for the sampling/depth pairs this receiver handles. */
-export const PGROUPS = {
-  'YCbCr-4:2:2/8': { bytes: 4, pixels: 2 },
-  'YCbCr-4:2:2/10': { bytes: 5, pixels: 2 },
-  'YCbCr-4:2:2/12': { bytes: 6, pixels: 2 },
-  'RGB/8': { bytes: 3, pixels: 1 },
-  'RGB/10': { bytes: 15, pixels: 4 },
-  'YCbCr-4:4:4/10': { bytes: 15, pixels: 4 },
-};
 
 /** colorimetry → matrix/primaries in ffprobe names (what the frame protocol carries). */
 const COLORIMETRY = {
@@ -102,7 +94,7 @@ function section(s, sessionC, sessionAttrs) {
       colorimetry: String(fmtp.colorimetry ?? ''), tcs, range: String(fmtp.RANGE ?? 'NARROW'),
       pm: String(fmtp.PM ?? ''), tp: String(fmtp.TP ?? ''), troffUs: fmtp.TROFF !== undefined ? Number(fmtp.TROFF) : null,
       cmax: fmtp.CMAX !== undefined ? Number(fmtp.CMAX) : null, maxUdp: Number(fmtp.MAXUDP) || 1460,
-      pgroup: PGROUPS[`${sampling}/${depth}`] ?? null,
+      pgroup: pgroupOf(sampling, Number(depth)),
       matrix: col?.matrix ?? null, primaries: col?.primaries ?? null, transfer: TCS[tcs] ?? 'unknown',
       fullRange: /^FULL/.test(String(fmtp.RANGE ?? '')),
     };
@@ -149,7 +141,7 @@ export function writeSdp({ name = 'LZ Scopes test signal', origin = '0.0.0.0', s
       out.push(`m=audio ${leg.port} RTP/AVP ${flow.pt}`);
       out.push(`c=IN IP4 ${leg.group}${multicast ? `/${leg.ttl ?? 64}` : ''}`);
       out.push(`a=rtpmap:${flow.pt} L24/48000/${flow.channels}`);
-      out.push(`a=fmtp:${flow.pt} channel-order=SMPTE2110.(${flow.channels === 2 ? 'ST' : flow.channels === 1 ? 'M' : `U${String(flow.channels).padStart(2, '0')}`})`);
+      out.push(`a=fmtp:${flow.pt} channel-order=SMPTE2110.(${flow.channelOrder ?? (flow.channels === 2 ? 'ST' : flow.channels === 1 ? 'M' : `U${String(flow.channels).padStart(2, '0')}`)})`);
       out.push(`a=ptime:${flow.ptimeMs}`);
     } else if (flow.kind === 'anc') {
       out.push(`m=video ${leg.port} RTP/AVP ${flow.pt}`);

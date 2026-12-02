@@ -22,7 +22,7 @@ import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { FrameAssembler } from './frames.mjs';
-import { COMMANDS, controlAccess, isLoopback as isLoopbackAddr, validateCommand } from './control.mjs';
+import { BRIDGE_COMMANDS, COMMANDS, controlAccess, isLoopback as isLoopbackAddr, validateCommand } from './control.mjs';
 import { applyDecodeOverride, deviceInputArgs, deviceOptions, formatListArgs, parseDeviceUrl, parseFormatList, pickPixfmt } from './devices.mjs';
 import { helperList, helperPath, startHelperStream } from './helper-input.mjs';
 import { interlaceInfo, interlaceOptions, interlacePlan, probeFieldOrder } from './interlace.mjs';
@@ -38,6 +38,7 @@ import { taiMinusUtc } from './leap.mjs';
 import { CONSENT_HEADERS, OriginStore, clockAccess, consentLang, consentPage, defaultOriginsFile, newNonce, normalizeOrigin, takeNonce } from './origins.mjs';
 import { ffmpegCandidates, ffmpegFor, ffmpegInfo, noFfmpegMessage } from './ffmpeg.mjs';
 import { BridgeError, bmsg, field, toMsg } from './messages.mjs';
+import { phoneInfo, phonePage } from './phone.mjs';
 
 export { ffmpegCandidates, ffmpegInfo };
 import { FlvH264Demuxer } from './flv.mjs';
@@ -46,6 +47,7 @@ import { readStamp, stampAge } from './stamp.mjs';
 import { startOwnRtp } from './rtsp.mjs';
 import { announce } from './bonjour.mjs';
 import { cameraBridges } from './cameraBridges.mjs';
+import { CompanionRegistry, companionHttp } from './companionApi.mjs';
 import { recordRoots, freeBytes } from './record.mjs';
 import { StreamRecorder, handleUploadSocket } from './recorder.mjs';
 import { REC_URL, listRecordings, startPlayback } from './playback.mjs';
@@ -53,7 +55,11 @@ import { EventLog, eventsCsv, observePtp, observeRtp, tapStream } from './eventl
 import { METRICS_CONTENT_TYPE, metricsAccess, metricsText } from './metrics.mjs';
 import { parseSt2110Url } from './sdp.mjs';
 import { services as st2110Services, startSt2110 } from './st2110stream.mjs';
-import { savedPath } from './pcap.mjs';
+import { AutoCapture } from './autocapture.mjs';
+import { OpsConfig, parseRtpWatch } from './opsConfig.mjs';
+import { TrapSender } from './snmp.mjs';
+import { parseDolbyEUrl, startDolbyE } from './dolbye.mjs';
+import { savedPath, writeSaved } from './pcap.mjs';
 import { St2110Service } from './st2110/service.mjs';
 import { InterfaceLoad } from './st2110/netif.mjs';
 
@@ -63,6 +69,8 @@ const arg = (name, fallback) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
 let DEV = args.includes('--dev');
+/** Address the bridge listens on (phone page: reachable from the LAN only when not loopback). */
+let LISTEN_HOST = '127.0.0.1';
 /** Web origins allowed to use /clock (server/origins.mjs); set up in startBridge. */
 let ORIGINS = new OriginStore(null);
 /** Control API token (optional); with a token, clients outside 127.0.0.1 are allowed. */
@@ -93,6 +101,22 @@ const TEST_PATTERNS = {
 /** Test tone for the lavfi patterns: 1 kHz stereo; lavfi's default amplitude 1/8 = −18.06 dBFS (EBU R 68). */
 const TEST_TONE = 'sine=frequency=1000:sample_rate=48000,pan=stereo|c0=c0|c1=c0';
 
+/**
+ * Does this bridge know the input by that name? Share links name sources (#238); the receiving
+ * app asks before it adds one. Network inputs, watched folders and released files are looked up;
+ * DeckLink, AJA and NDI names only have to be well-formed (whether the device is there shows when
+ * the app connects); `pattern:` belongs to the app itself.
+ */
+export function knownSource(url) {
+  if (typeof url !== 'string' || url.length > 300) return false;
+  if (/^pattern:[\w-]{1,40}$/.test(url)) return true;
+  if (/^st2110:[a-z0-9][a-z0-9-]{0,31}$/.test(url)) return !!st2110().inputs.get(url.slice('st2110:'.length));
+  if (/^folder:[\w .-]{1,80}$/.test(url)) return WATCH_ROOTS.some((r) => `folder:${r.name}` === url);
+  if (MEDIA_URL.test(url)) return !!mediaFile(url);
+  if (/^(decklink|aja|ndi):/.test(url)) return validateInput(url) === null;
+  return false;
+}
+
 export function validateInput(url) {
   if (typeof url !== 'string' || url.length === 0 || url.length > 2048) return bmsg('input.missing', 'No source given');
   if (url in TEST_PATTERNS || url === 'resolve:') return null;
@@ -100,8 +124,10 @@ export function validateInput(url) {
   if (/^decklink:\d{1,2}$/.test(url)) return null;
   if (/^aja:\d{1,2}$/.test(url)) return null;
   if (/^ndi:[^\n\r\0]{1,200}$/.test(url) && !url.slice(4).startsWith('-')) return null;
+  if (/^wincap:\d{1,2}$/.test(url)) return null;
   if (/^folder:[\w .-]{1,80}$/.test(url)) return null;
   if (/^st2110:[a-z0-9][a-z0-9-]{0,31}$/.test(url)) return null;
+  if (url.startsWith('dolbye:')) return parseDolbyEUrl(url) ? null : bmsg('dolbye.badUrl', 'Invalid dolbye: source (dolbye:<pair>:<16|20|24>)');
   if (REC_URL.test(url)) return null;
   if (url.startsWith('st2110:')) return parseSt2110Url(url) ? null : bmsg('st2110.badUrl', 'Invalid st2110: source (SDP or audio=/anc= with address:port)');
   if (MEDIA_URL.test(url)) return mediaFile(url) ? null : bmsg('media.notReleased', 'File no longer released – open it again');
@@ -564,11 +590,14 @@ async function startStream(ws, params) {
   if (url.startsWith('decklink:')) return startDeckLink(ws, params, url);
   if (url.startsWith('aja:')) return startAja(ws, params, url);
   if (url.startsWith('ndi:')) return startNdi(ws, params, url);
+  if (url.startsWith('wincap:')) return startWincap(ws, params, url);
   if (url.startsWith('folder:')) return startFolder(ws, params, url);
   // ST 2110-20 / 2022-6 network input by name (#228, server/st2110/): `st2110:<input>`
   if (/^st2110:[a-z0-9][a-z0-9-]{0,31}$/.test(url)) return startSt2110Input(ws, params, url);
   // ST 2110 audio/ANC from the network (#226, #227), own receive with ST 2022-7 and pcap (server/st2110stream.mjs)
   if (url.startsWith('st2110:')) return startSt2110(ws, url, { ptpNow: clockNow, allowCapture: ws.recordAllowed === true, fail });
+  // Dolby E programs of a pair the browser uploads (#234, server/dolbye.mjs)
+  if (url.startsWith('dolbye:')) return startDolbyE(ws, url, { ffmpeg: ffmpegCandidates()[0], fail });
   if (url.startsWith('rec:')) {
     const ffmpeg = ffmpegCandidates()[0];
     if (!ffmpeg) return fail(ws, bmsg('ffmpeg.missing', 'ffmpeg not found'));
@@ -1146,7 +1175,8 @@ function startDeckLink(ws, params, url) {
   const input = /^[a-z]{3,10}$/.test(params.get('input') ?? '') ? ['--input', params.get('input')] : [];
   startHelperStream(ws, {
     // embedded sound (up to 16 channels) when the page asks for it (frame protocol 2)
-    bin, args: ['--capture', index, '--bits', pixel, ...input, '--audio', params.get('audio') === '1' ? '16' : '0'], label: 'DeckLink', params, audio: true,
+    // up to 64 channels where the card reports them (#234, helpers/decklink); the helper picks the largest it can open
+    bin, args: ['--capture', index, '--bits', pixel, ...input, '--audio', params.get('audio') === '1' ? '64' : '0'], label: 'DeckLink', params, audio: true,
     ctx: { ffmpeg, fail, outputSize, decodeParams, applyDecodeOverride, deviceOptions, now: clockNow, recorder: helperRecorder(ws, url, ffmpeg) },
   });
 }
@@ -1187,6 +1217,30 @@ export async function ndiStatus() {
   if (!bin) return { available: false, helper: false, runtime: false, sources: [], ...field('error', bmsg('ndi.noHelper', 'NDI helper not built (npm run build:helpers)')) };
   const r = await helperList(bin, ['--wait', '1500']);
   return { available: !!r.ok, helper: true, runtime: !!r.runtime, version: r.version, sources: r.sources ?? [], ...(r.ok ? {} : field('error', { message: r.error ?? '', code: r.code })) };
+}
+
+/**
+ * Windows screen capture in HDR (#204): DXGI Desktop Duplication through the native helper (helpers/wincap).
+ * The helper delivers what Windows composes for the display – scRGB FP16 converted to PQ 16 bit – or 8 bit SDR.
+ */
+export async function wincapStatus() {
+  const bin = helperPath('lz-wincap');
+  if (!bin) return { available: false, helper: false, outputs: [], ...field('error', bmsg('wincap.noHelper', 'Screen capture helper not built (Windows only: npm run build:helpers)')) };
+  const r = await helperList(bin);
+  return { available: !!r.ok, helper: true, platform: process.platform, outputs: r.outputs ?? [], ...(r.ok ? {} : field('error', { message: r.error ?? '', code: r.code })) };
+}
+
+function startWincap(ws, params, url) {
+  const bin = helperPath('lz-wincap');
+  if (!bin) return fail(ws, bmsg('wincap.unavailable', 'HDR screen capture not available – helper not built (Windows only, npm run build:helpers)'));
+  const ffmpeg = ffmpegCandidates()[0];
+  if (!ffmpeg) return fail(ws, bmsg('ffmpeg.missing', 'ffmpeg not found'));
+  // --width: the helper averages whole factors in linear light; the frame rate follows the page's cap (default 30)
+  const fps = Math.min(120, Math.max(1, Math.round(Number(params.get('fps')) || 30)));
+  startHelperStream(ws, {
+    bin, args: ['--capture', url.slice('wincap:'.length), '--width', String(Math.max(0, Number(params.get('width') ?? 960) || 0)), '--fps', String(fps)], label: 'Windows HDR', params,
+    ctx: { ffmpeg, fail, outputSize, decodeParams, applyDecodeOverride, deviceOptions, now: clockNow, recorder: helperRecorder(ws, url, ffmpeg) },
+  });
 }
 
 /** Recording folders released with --record-dir / LZS_RECORD_DIRS or by the desktop app (server/record.mjs). */
@@ -1232,7 +1286,14 @@ function startNdi(ws, params, url) {
 // ---- ST 2110-20 / ST 2022-6 network inputs (server/st2110/, #228, #240)
 /** Created on first use; startBridge puts the SDP files into the config folder. */
 let ST2110 = null;
-const st2110 = () => (ST2110 ??= new St2110Service({}));
+// Companion modules for live shading (#274): <configDir>/companion-modules.json once startBridge knows the profile
+let COMPANION = null;
+const companion = () => (COMPANION ??= new CompanionRegistry({}));
+// module processes never outlive LZ Scopes
+process.once('exit', () => { for (const it of COMPANION?.items.values() ?? []) it.conn.child?.kill(); });
+/** generator start/stop goes to the control clients as state (Companion feedbacks, #237) */
+const hookSt2110 = (svc) => { svc.onGenerators = () => broadcast({ type: 'state', state: controlState() }); return svc; };
+const st2110 = () => (ST2110 ??= hookSt2110(new St2110Service({})));
 
 /**
  * `st2110:<input>` (startSt2110Input): the software receiver (server/st2110/receiver.mjs) as a helper process in
@@ -1243,14 +1304,63 @@ function startSt2110Input(ws, params, url) {
   const id = url.slice('st2110:'.length);
   const inp = st2110().inputs.get(id);
   if (!inp) return fail(ws, bmsg('st2110.noInput', `No network input ${id}`, { id }));
+  if (inp.kind === 'audio' || inp.kind === 'anc') return startSt2110Named(ws, id);
   const ffmpeg = ffmpegCandidates()[0];
   if (!ffmpeg) return fail(ws, bmsg('ffmpeg.missing', 'ffmpeg not found'));
   const receiver = fileURLToPath(new URL('./st2110/receiver.mjs', import.meta.url));
-  startHelperStream(ws, {
-    bin: process.execPath, args: [receiver, '--sdp-file', st2110().inputs.file(id), ...(inp.iface ? ['--iface', inp.iface] : [])],
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, label: 'ST 2110', params,
-    ctx: { ffmpeg, fail, outputSize, decodeParams, applyDecodeOverride, deviceOptions, now: clockNow, recorder: helperRecorder(ws, url, ffmpeg), onStats: (st) => st2110().inputs.setStats(id, st) },
+  // ST 2110-22: JPEG XS needs libsvtjpegxs, which the standard ffmpeg build leaves out (docs/research/ip-formate.md)
+  let jpegxs = null;
+  ffmpegInfo(ffmpeg).then((i) => { jpegxs = i?.formats?.jpegxs ?? null; }, () => {});
+  // pcap of the video flow (#232): the card's buttons switch the rolling capture of this input and save it
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) return;
+    let m;
+    try { m = JSON.parse(String(data)); } catch { return; }
+    if (m?.type !== 'pcap') return;
+    const reply = (x) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'pcap', ...x })); };
+    if (ws.recordAllowed !== true) return reply({ state: 'error', ...bmsg('st2110.captureDenied', 'Capture only from this computer or with the control token') });
+    const rings = st2110().rings;
+    if (m.cmd === 'ring') reply({ state: 'ring', ring: rings.set(id, m.mode === 'on', { seconds: Number(m.seconds) || 60, mb: Number(m.mb) || 200 }) });
+    else if (m.cmd === 'save') {
+      const data2 = rings.status(id) ? rings.save(id) : null;
+      if (!rings.status(id)) return reply({ state: 'error', ...bmsg('st2110.ringOff', 'Rolling capture is off') });
+      if (!data2 || data2.length <= 24) return reply({ state: 'error', ...bmsg('st2110.nothingYet', 'Nothing captured yet: no packets arrived since the rolling capture was switched on') });
+      const name = `lz-scopes-${id}-ring-${new Date().toISOString().replace(/[:]/g, '-').replace(/\..*$/, '')}.pcap`;
+      writeSaved(name, data2);
+      reply({ state: 'saved', file: name, bytes: data2.length });
+    } else if (m.cmd === 'snapshot') {
+      reply({ state: 'capturing', seconds: Number(m.seconds) || 5 });
+      rings.snapshot(id, { seconds: Number(m.seconds) || 5, mb: Number(m.mb) || 50 }).then((d) => {
+        if (!d || d.length <= 24) return reply({ state: 'error', ...bmsg('st2110.nothingYet', 'Nothing captured yet: no packets arrived since the rolling capture was switched on') });
+        const name = `lz-scopes-${id}-snapshot-${new Date().toISOString().replace(/[:]/g, '-').replace(/\..*$/, '')}.pcap`;
+        writeSaved(name, d);
+        reply({ state: 'saved', file: name, bytes: d.length });
+      }, () => reply({ state: 'error', message: 'snapshot failed' }));
+    }
   });
+  startHelperStream(ws, {
+    bin: process.execPath, args: [receiver, '--sdp-file', st2110().inputs.file(id), ...(inp.iface ? ['--iface', inp.iface] : []), ...st2110().rings.args(id)],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, label: 'ST 2110', params,
+    ctx: { ffmpeg, fail, outputSize, decodeParams, applyDecodeOverride, deviceOptions, now: clockNow, recorder: helperRecorder(ws, url, ffmpeg), onStats: (st) => st2110().inputs.setStats(id, st), canDecode: (pixel) => pixel !== 'jpegxs' || jpegxs !== false },
+  });
+}
+
+/**
+ * `st2110:aud1`, `st2110:anc1` (#240): the audio/ANC receive path (server/st2110stream.mjs) with the
+ * input's SDP; an NMOS or API activation replaces the running service on the same socket.
+ */
+function startSt2110Named(ws, id) {
+  const inputs = st2110().inputs;
+  let svc = null;
+  const open = () => {
+    svc?.detach(); svc = null;
+    const sdp = inputs.get(id)?.sdp;
+    if (!sdp) { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent: 0, dropped: 0, ...bmsg('st2110.noSdp', 'Network input not connected – no SDP active') })); return; }
+    svc = startSt2110(ws, `st2110:?sdp=${encodeURIComponent(sdp)}`, { ptpNow: clockNow, allowCapture: ws.recordAllowed === true, fail });
+  };
+  const off = inputs.subscribe(id, () => { if (ws.readyState === ws.OPEN) open(); });
+  ws.on('close', () => { off(); svc?.detach(); });
+  open();
 }
 
 /** Recorder factory for the helper inputs (DeckLink, AJA, NDI): encoded recording, no sound. */
@@ -1276,8 +1386,61 @@ let streamSeq = 0;
 const STARTED = Date.now();
 let VERSION = '';
 try { VERSION = createRequire(import.meta.url)('../package.json').version ?? ''; } catch { /* not packaged with it */ }
-// PTP and RTP are polled once a second while the clock panel keeps the monitors running
+// PTP and RTP are polled once a second while a monitor runs: the permanent one (settings below) or
+// the one the clock panel keeps open
 setInterval(() => { observePtp(EVENTS, ptpMon ? ptpMon.status() : null); observeRtp(EVENTS, rtpMon ? rtpMon.status() : null); }, 1000).unref();
+
+// ---- operations settings (server/opsConfig.mjs, #239, #232): permanent PTP/RTP monitor,
+// SNMP traps, automatic pcap save on an event. GET/PUT /api/events/settings.
+// Command line / environment: --no-ptp-monitor (LZS_PTP_MONITOR=0), --rtp-watch <group:port[@num/den]> (LZS_RTP_WATCH)
+const cliOps = () => ({ ptpMonitor: !args.includes('--no-ptp-monitor') && process.env.LZS_PTP_MONITOR !== '0', rtpWatch: arg('rtp-watch', process.env.LZS_RTP_WATCH ?? '') });
+let OPS = new OpsConfig({ start: cliOps() });
+let trapSender = null, rtpFromPanel = false, rtpKey = '';
+EVENTS.on((e) => trapSender?.onEvent(e));
+
+/** Rings that an automatic save reads: the audio/ANC services and the network video inputs. */
+const captureRings = () => [
+  ...[...st2110Services.values()].filter((s) => s.ring).map((s) => ({ id: s.id, save: (w) => s.ring.save(w) })),
+  ...(ST2110 ? ST2110.rings.active().map((id) => ({ id, save: (w) => ST2110.rings.save(id, w) })) : []),
+];
+const AUTO = new AutoCapture({ log: EVENTS, rings: captureRings, write: (name, data) => writeSaved(name, data), settings: () => OPS.get().autoCapture });
+
+/** Brings monitors and traps in line with the settings (start and every change). */
+function applyOps() {
+  const s = OPS.get();
+  trapSender?.stop(); trapSender = null;
+  if (s.snmp.enabled && s.snmp.target) trapSender = new TrapSender({ target: s.snmp.target, community: s.snmp.community, base: s.snmp.oid, kinds: s.snmp.kinds, started: STARTED });
+  if (s.ptpMonitor) { if (!ptpMon) ensurePtp('', false).catch(() => {}); }
+  else if (!clockClients.size) { ptpMon?.stop(); ptpMon = null; ptpKey = ''; }
+  // an RTP stream the clock panel chose stays; the permanent one comes back when the panel lets go
+  if (!rtpFromPanel) {
+    const want = parseRtpWatch(s.rtpWatch);
+    const key = want ? `${want.group}:${want.port}@${want.rateNum}/${want.rateDen}` : '';
+    if (key !== rtpKey || (!key && rtpMon)) {
+      rtpMon?.stop(); rtpMon = null; rtpKey = key;
+      if (want) rtpMon = new RtpMonitor({ group: want.group, port: want.port, iface: '', rateNum: want.rateNum, rateDen: want.rateDen, ptpNow: () => clockNow().seconds }).start();
+    }
+  }
+}
+OPS.on(applyOps);
+
+function handleOpsSettings(req, res) {
+  const send = (code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
+  const problem = accessProblem(req);
+  if (problem) return send(problem.status, { ok: false, error: problem.error });
+  const status = () => ({ trapsSent: trapSender?.sent ?? 0, trapError: trapSender?.error ?? '', autoSaved: AUTO.saved, ptpRunning: !!ptpMon?.running, rtpRunning: !!rtpMon });
+  if (req.method === 'GET') return send(200, { ok: true, settings: OPS.get(), status: status() });
+  if (req.method !== 'PUT' && req.method !== 'POST') return send(405, { ok: false, error: 'GET or PUT' });
+  if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return send(415, { ok: false, error: 'Content-Type: application/json' });
+  let body = '';
+  req.on('data', (d) => { body += d; if (body.length > 16 * 1024) req.destroy(); });
+  req.on('end', () => {
+    let m;
+    try { m = JSON.parse(body); } catch { return send(400, { ok: false, error: 'Invalid JSON' }); }
+    const r = OPS.update(m);
+    send(r.errors.length ? 400 : 200, { ok: !r.errors.length, ...(r.errors.length ? { error: r.errors.join('; ') } : {}), settings: r.settings, status: status() });
+  });
+}
 
 function handleOps(req, res, path) {
   const problem = metricsAccess({ remote: req.socket.remoteAddress, token: CONTROL_TOKEN, presented: presentedToken(req), origin: req.headers.origin, host: req.headers.host });
@@ -1303,6 +1466,7 @@ function handleOps(req, res, path) {
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? '/', 'http://x').pathname;
   if (path === '/allow') return handleAllow(req, res);
+  if (path === '/api/events/settings') return handleOpsSettings(req, res);
   if (path === '/metrics' || path === '/api/events') return handleOps(req, res, path);
   if (path === '/api/clock-access') {
     if (req.method === 'OPTIONS') {
@@ -1334,6 +1498,7 @@ const server = createServer((req, res) => {
   }
   const mj = /^\/out\/([\w-]+)\.mjpeg$/.exec(path);
   if (mj) return serveMjpeg(mj[1], res);
+  if (path === '/api/companion' || path.startsWith('/api/companion/')) return companionHttp(companion(), accessProblem)(req, res, path);
   if (path === '/api/camera-bridges') {
     // LZ Camera Bridges found via DNS-SD (server/cameraBridges.mjs) – names and addresses only
     return cameraBridges().then((list) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(list)); });
@@ -1350,6 +1515,12 @@ const server = createServer((req, res) => {
     resolveStatus({ helper, python: pythonCandidates() }).then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });
     return;
   }
+  if (path === '/api/known-sources') {
+    // ?url=…&url=… (at most 32): which of the named inputs this bridge has – names only, never an address
+    const urls = new URL(req.url ?? '/', 'http://x').searchParams.getAll('url').slice(0, 32);
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(JSON.stringify({ known: Object.fromEntries(urls.map((u) => [u, knownSource(u)])) }));
+  }
   if (path === '/api/folders') {
     // names only – the paths stay on the bridge machine
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
@@ -1364,6 +1535,10 @@ const server = createServer((req, res) => {
     // names and free space only – the paths stay on the bridge machine
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
     return res.end(JSON.stringify(RECORD_ROOTS.map((r) => ({ name: r.name, free: freeBytes(r.dir) }))));
+  }
+  if (path === '/api/wincap') {
+    wincapStatus().then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });
+    return;
   }
   if (path === '/api/ndi') {
     ndiStatus().then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });
@@ -1401,6 +1576,26 @@ const server = createServer((req, res) => {
   if (path === '/api/outputs') {
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
     return res.end(JSON.stringify([...outputs.entries()].map(([name, o]) => ({ name, url: `/out/${name}.mjpeg`, viewers: o.clients.size, target: o.target || null }))));
+  }
+  if (path === '/phone') {
+    // slim page for a phone in the LAN: output picture + social safe zones (server/phone.mjs, #284)
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    return res.end(phonePage(consentLang(req.headers['accept-language'])));
+  }
+  if (path === '/safe-zones.json') {
+    // the masks shared with lz-resolve-tools (public/safe-zones.json, docs/safe-zones.md)
+    const file = [join(DIST, 'safe-zones.json'), fileURLToPath(new URL('../public/safe-zones.json', import.meta.url))].find((f) => existsSync(f));
+    if (!file) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
+    return createReadStream(file).pipe(res);
+  }
+  if (path === '/api/phone') {
+    // URLs of the phone page for the QR code of the panel; the UI of this machine only
+    const problem = accessProblem(req);
+    if (problem) { res.writeHead(problem.status, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: problem.error })); }
+    const q = new URL(req.url ?? '/', 'http://x').searchParams;
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(JSON.stringify(phoneInfo({ port: server.address()?.port ?? 0, host: LISTEN_HOST, outputs: [...outputs.keys()], fmt: q.get('fmt') ?? '9:16', out: (q.get('out') ?? '').replace(/[^\w-]/g, '') })));
   }
   if (DEV) { res.writeHead(404); return res.end('bridge only (dev mode) – UI via vite'); }
   let file = normalize(join(DIST, decodeURIComponent(path)));
@@ -1536,7 +1731,10 @@ clockWss.on('connection', (ws) => {
       cfg = { iface, delayReq: m.delayReq === true };
       ensurePtp(cfg.iface, cfg.delayReq).catch(() => {});
     } else if (m.type === 'rtp') {
-      rtpMon?.stop(); rtpMon = null;
+      rtpMon?.stop(); rtpMon = null; rtpKey = '';
+      // the panel's choice rules while it is open; "off" gives the permanent watch back
+      rtpFromPanel = !m.off;
+      if (m.off) applyOps();
       const port = Number(m.port), num = Number(m.rateNum) || 25, den = Number(m.rateDen) || 1;
       if (!m.off && isMulticastV4(m.group) && port >= 1024 && port <= 65535) {
         rtpMon = new RtpMonitor({ group: m.group, port, iface: cfg.iface, rateNum: num, rateDen: den, ptpNow: () => clockNow().seconds }).start();
@@ -1546,7 +1744,12 @@ clockWss.on('connection', (ws) => {
   ws.on('close', () => {
     clearInterval(tick);
     clockClients.delete(ws);
-    if (!clockClients.size) clockStopTimer = setTimeout(() => { ptpMon?.stop(); ptpMon = null; ptpKey = ''; rtpMon?.stop(); rtpMon = null; }, 5000);
+    if (!clockClients.size) clockStopTimer = setTimeout(() => {
+      // the permanent monitor (settings) keeps running; otherwise the panel's monitors stop with it
+      rtpMon?.stop(); rtpMon = null; rtpKey = ''; rtpFromPanel = false;
+      if (!OPS.get().ptpMonitor) { ptpMon?.stop(); ptpMon = null; ptpKey = ''; }
+      applyOps();
+    }, 5000);
   });
 });
 
@@ -1580,6 +1783,15 @@ function handleSt2110Http(req, res, path) {
     return readFile(p).then((d) => pcap(q.get('name'), d), () => send(404, { ok: false, error: 'No such capture' }));
   }
   if (path === '/api/st2110/pcap' && req.method === 'GET') {
+    const inId = q.get('id') ?? '';
+    if (st2110().inputs.get(inId)) {
+      return st2110().rings.snapshot(inId, { seconds: Number(q.get('seconds')) || 5, mb: Number(q.get('mb')) || 50 }).then((d) => {
+        if (!d || d.length <= 24) return send(409, { ok: false, error: 'Nothing captured (is the input connected and a source open?)' });
+        const name = `lz-scopes-${inId}-snapshot-${new Date().toISOString().replace(/[:]/g, '-').replace(/\..*$/, '')}.pcap`;
+        writeSaved(name, d);
+        return pcap(name, d);
+      });
+    }
     const svc = st2110Services.get(q.get('id') ?? '') ?? (st2110Services.size === 1 ? [...st2110Services.values()][0] : null);
     if (!svc) return send(404, { ok: false, error: 'No such service (GET /api/st2110 lists them)' });
     return svc.takeSnapshot({ seconds: Number(q.get('seconds')) || 5, mb: Number(q.get('mb')) || 50 })
@@ -1592,6 +1804,16 @@ function handleSt2110Http(req, res, path) {
     req.on('end', () => {
       let m;
       try { m = JSON.parse(body); } catch { return send(400, { ok: false, error: 'Invalid JSON' }); }
+      // a network video input (st2110:net1 …): its helper process keeps the ring (#232)
+      const inputId = String(m?.id ?? '');
+      if (st2110().inputs.get(inputId)) {
+        if (path === '/api/st2110/ring') return send(200, { ok: true, ring: st2110().rings.set(inputId, m.mode === 'on', { seconds: Number(m.seconds) || 60, mb: Number(m.mb) || 200 }) });
+        const data = st2110().rings.status(inputId) ? st2110().rings.save(inputId) : null;
+        if (!data || data.length <= 24) return send(409, { ok: false, error: st2110().rings.status(inputId) ? 'Nothing captured yet (is the input connected and receiving?)' : 'Rolling capture is off' });
+        const name = `lz-scopes-${inputId}-ring-${new Date().toISOString().replace(/[:]/g, '-').replace(/\..*$/, '')}.pcap`;
+        writeSaved(name, data);
+        return send(200, { ok: true, file: name, bytes: data.length, url: `/api/st2110/file?name=${encodeURIComponent(name)}` });
+      }
       const svc = st2110Services.get(String(m?.id ?? '')) ?? (st2110Services.size === 1 ? [...st2110Services.values()][0] : null);
       if (!svc) return send(404, { ok: false, error: 'No such service' });
       try {
@@ -1615,6 +1837,14 @@ const controlClients = new Set();
 /** @type {Map<string, (reply: { ok: boolean, error?: string, result?: unknown }) => void>} */
 const pending = new Map();
 let appState = null, seq = 0;
+/** State of the main window plus what only the bridge knows: its ST 2110 generators (`st2110gen`). */
+// only while there are generators: the window's own state stays untouched otherwise
+const controlState = () => {
+  const gen = ST2110?.generators.brief() ?? [];
+  return appState && gen.length ? { ...appState, st2110gen: gen } : appState;
+};
+/** state per app connection (named windows, #238); `appState` is the main window's */
+const states = new Map();
 const meterWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 4 * 1024 * 1024 });
 /** MediaRecorder chunks of browser sources (server/recorder.mjs) */
 const uploadWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
@@ -1629,13 +1859,22 @@ const accessProblem = (req) => controlAccess({
   origin: req.headers.origin, host: req.headers.host,
 });
 
-/** Forward a validated command to the main window; resolves with its reply. */
-export function sendToApp(command, timeoutMs = 4000) {
-  const app = [...appClients].pop();
-  if (!app) return Promise.resolve({ ok: false, status: 503, error: 'No LZ Scopes main window connected' });
+/** Window name of an app connection ('' = the main window); set when it connects (/control?role=app&window=name). */
+const windowOf = (ws) => ws.windowName ?? '';
+/** The window a command goes to: the named one, or without a name the most recent main window (#238). */
+function targetWindow(win = '') {
+  const all = [...appClients].filter((w) => windowOf(w) === win);
+  return all[all.length - 1] ?? null;
+}
+const windowNames = () => [...new Set([...appClients].map(windowOf).filter(Boolean))];
+
+/** Forward a validated command to a window of the app (default: the main window); resolves with its reply. */
+export function sendToApp(command, timeoutMs = 4000, win = '') {
+  const app = targetWindow(win);
+  if (!app) return Promise.resolve({ ok: false, status: win ? 404 : 503, error: win ? `No LZ Scopes window "${win}" connected (open the app with ?window=${win})` : 'No LZ Scopes main window connected' });
   const id = `c${++seq}`;
   return new Promise((ok) => {
-    const timer = setTimeout(() => { pending.delete(id); ok({ ok: false, status: 504, error: 'Main window does not answer' }); }, timeoutMs);
+    const timer = setTimeout(() => { pending.delete(id); ok({ ok: false, status: 504, error: win ? `Window "${win}" does not answer` : 'Main window does not answer' }); }, timeoutMs);
     pending.set(id, (reply) => { clearTimeout(timer); ok(reply); });
     app.send(JSON.stringify({ type: 'command', id, command }));
   });
@@ -1644,8 +1883,15 @@ export function sendToApp(command, timeoutMs = 4000) {
 async function runControl(raw) {
   const v = validateCommand(raw);
   if (!v.ok) return { status: 400, body: { ok: false, error: v.error } };
-  const reply = await sendToApp(v.command);
-  return { status: reply.ok ? 200 : reply.status ?? 422, body: { ok: reply.ok, ...(reply.error ? { error: reply.error } : {}), ...(reply.result !== undefined ? { result: reply.result } : {}), state: appState } };
+  // ST 2110 generators live in the bridge (server/st2110/service.mjs): no main window needed
+  if (BRIDGE_COMMANDS.includes(v.command.cmd)) {
+    try { return { status: 200, body: { ok: true, result: await st2110().generators.control(v.command), state: controlState() } }; } catch (e) { return { status: 422, body: { ok: false, error: e.message, state: controlState() } }; }
+  }
+  // `window` picks the target window of the app and is not part of the command the window sees
+  const { window: win = '', ...command } = v.command;
+  const reply = await sendToApp(command, 4000, win);
+  const state = win ? states.get(targetWindow(win)) ?? null : controlState();
+  return { status: reply.ok ? 200 : reply.status ?? 422, body: { ok: reply.ok, ...(reply.error ? { error: reply.error } : {}), ...(reply.result !== undefined ? { result: reply.result } : {}), state, ...(win ? { window: win } : {}) } };
 }
 
 function handleControlHttp(req, res, path) {
@@ -1653,7 +1899,13 @@ function handleControlHttp(req, res, path) {
   const problem = accessProblem(req);
   if (problem) return send(problem.status, { ok: false, error: problem.error });
   if (path === '/api/control/commands') return send(200, COMMANDS);
-  if (req.method === 'GET') return send(200, { ok: true, connected: appClients.size > 0, state: appState });
+  if (req.method === 'GET') {
+    // ?window=name: another window of the app (several browsers or screens on one bridge, #238)
+    const win = new URL(req.url ?? '/', 'http://x').searchParams.get('window') ?? '';
+    if (win && !/^[\w-]{1,40}$/.test(win)) return send(400, { ok: false, error: 'window: only letters, digits, _ and - (max. 40)' });
+    const w = win ? targetWindow(win) : null;
+    return send(win && !w ? 404 : 200, { ok: !win || !!w, connected: win ? !!w : [...appClients].some((c) => !windowOf(c)), state: win ? (w ? states.get(w) ?? null : null) : controlState(), windows: windowNames() });
+  }
   if (req.method !== 'POST') return send(405, { ok: false, error: 'GET or POST' });
   // JSON only: a foreign web page cannot send that without a CORS preflight, which we never allow
   if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return send(415, { ok: false, error: 'Content-Type: application/json' });
@@ -1670,23 +1922,30 @@ function handleControlHttp(req, res, path) {
 ctlWss.on('connection', (ws, req) => {
   const role = new URL(req.url ?? '', 'http://x').searchParams.get('role');
   if (role === 'app') {
+    // a window may name itself (?window=studio); without a name it is the main window
+    const name = new URL(req.url ?? '', 'http://x').searchParams.get('window') ?? '';
+    ws.windowName = /^[\w-]{1,40}$/.test(name) ? name : '';
     appClients.add(ws);
-    broadcast({ type: 'connected', connected: true });
+    if (!ws.windowName) broadcast({ type: 'connected', connected: true });
     ws.on('message', (data, isBinary) => {
       if (isBinary) return;
       let m;
       try { m = JSON.parse(String(data)); } catch { return; }
-      if (m.type === 'state') { appState = m.state; broadcast({ type: 'state', state: appState }); }
+      if (m.type === 'state') {
+        states.set(ws, m.state);
+        // the broadcast stays the main window's state: clients (Companion) know one state
+        if (!ws.windowName) { appState = m.state; broadcast({ type: 'state', state: controlState() }); }
+      }
       else if (m.type === 'result' && pending.has(m.id)) { const done = pending.get(m.id); pending.delete(m.id); done(m); }
     });
     ws.on('close', () => {
-      appClients.delete(ws);
-      if (!appClients.size) { appState = null; broadcast({ type: 'connected', connected: false }); }
+      appClients.delete(ws); states.delete(ws);
+      if (![...appClients].some((c) => !windowOf(c)) && !ws.windowName) { appState = null; broadcast({ type: 'connected', connected: false }); }
     });
     return;
   }
   controlClients.add(ws);
-  ws.send(JSON.stringify({ type: 'hello', name: 'lz-scopes', connected: appClients.size > 0, state: appState, commands: Object.keys(COMMANDS) }));
+  ws.send(JSON.stringify({ type: 'hello', name: 'lz-scopes', connected: [...appClients].some((c) => !windowOf(c)), state: controlState(), windows: windowNames(), commands: Object.keys(COMMANDS) }));
   ws.on('message', async (data, isBinary) => {
     if (isBinary) return;
     let raw;
@@ -1770,21 +2029,28 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
   // a file that is not there must not keep the bridge from starting (CLI, LZS_MEDIA_FILE)
   if (mediaFiles) for (const f of mediaFiles) { try { addMediaFile(f); } catch (e) { console.warn(`media file not released: ${e.message}`); } }
   if (controlToken !== undefined) CONTROL_TOKEN = controlToken;
-  if (configDir && !ST2110) ST2110 = new St2110Service({ dir: join(configDir, 'st2110') });
+  if (configDir) OPS = new OpsConfig({ file: join(configDir, 'events.json'), start: cliOps() });
+  OPS.on(applyOps);
+  if (configDir && !ST2110) ST2110 = hookSt2110(new St2110Service({ dir: join(configDir, 'st2110') }));
+  if (configDir && !COMPANION) COMPANION = new CompanionRegistry({ configDir, modulesDir: process.env.LZS_COMPANION_MODULES || undefined });
   DEV = dev;
+  LISTEN_HOST = host;
   return new Promise((ok, fail) => {
     server.once('error', fail);
     server.listen(port, host, async () => {
       const p = server.address().port;
       // the iPhone/iPad app finds a bridge that listens on the network via Bonjour (server/bonjour.mjs)
       const mdns = await announce({ port: p, host });
+      applyOps();
       // NMOS node (IS-04/IS-05) only on request: it opens its own port on the network
       let nmos = null;
       if (nmosPort > 0) {
         try { nmos = await st2110().startNmos({ port: nmosPort, registry: nmosRegistry }); } catch (e) { console.warn(`NMOS node not started: ${e.message}`); }
       }
       ok({ port: p, bonjour: mdns?.name ?? null, nmos: nmos ? nmos.port : null, close: () => {
-        mdns?.stop(); server.close(); ST2110?.stop();
+        mdns?.stop(); server.close(); ST2110?.stop(); void COMPANION?.stopAll();
+        // the permanent monitors and the trap socket end with the bridge
+        ptpMon?.stop(); ptpMon = null; ptpKey = ''; rtpMon?.stop(); rtpMon = null; rtpKey = ''; trapSender?.stop(); trapSender = null;
         // open sockets end too, and with them their ffmpeg processes (stream, playback, recording)
         for (const w of [wss, outWss, clockWss, meterWss, uploadWss, ctlWss]) for (const c of w.clients) c.terminate();
       } });

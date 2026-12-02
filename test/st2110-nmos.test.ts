@@ -1,5 +1,5 @@
 // NMOS node (IS-04 v1.3 Node API, IS-05 v1.1 Connection API) and the ST 2110 HTTP API (#240, #237).
-// Runs against a local HTTP server and a fake registry; not run against AMWA nmos-testing.
+// Runs against a local HTTP server and a fake registry. AMWA nmos-testing: scripts/nmos-testing.mjs.
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,8 +11,10 @@ import { St2110Service } from '../server/st2110/service.mjs';
 // @ts-expect-error plain JS module
 import { writeSdp } from '../server/st2110/sdp.mjs';
 // @ts-expect-error plain JS module
-import { videoFlow } from '../server/st2110/generator.mjs';
+import { videoFlow, audioFlow, ancFlow } from '../server/st2110/generator.mjs';
 
+const audioSdp = writeSdp({ legs: [{ group: '239.10.1.1', port: 5006 }, { group: '239.20.1.1', port: 5006 }], flow: audioFlow({ channels: 2 }) });
+const ancSdp = writeSdp({ legs: [{ group: '239.10.2.1', port: 5008 }], flow: ancFlow() });
 const sdpText = writeSdp({ legs: [{ group: '239.10.0.1', port: 5004, source: '192.0.2.10' }], flow: videoFlow({ format: 'small' }) });
 type Json = Record<string, unknown> & { id?: string };
 
@@ -53,7 +55,7 @@ describe('NMOS node over HTTP', () => {
   const get = async (p: string) => { const r = await fetch(base + p); return { status: r.status, body: await r.json() }; };
   const patch = async (p: string, body: unknown) => { const r = await fetch(base + p, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
 
-  it('IS-04: self, device with the IS-05 control, one receiver per input', async () => {
+  it('IS-04: self, device with the IS-05 control, one receiver per input (picture, sound, ancillary)', async () => {
     expect((await get('/x-nmos/')).body).toEqual(['node/', 'connection/']);
     const self = (await get('/x-nmos/node/v1.3/self')).body;
     expect(self).toMatchObject({ id: svc.nmos.nodeId, api: { versions: ['v1.3'] }, clocks: [{ name: 'clk0', ref_type: 'internal' }] });
@@ -61,7 +63,10 @@ describe('NMOS node over HTTP', () => {
     const [dev] = (await get('/x-nmos/node/v1.3/devices/')).body;
     expect(dev.controls[0].type).toBe('urn:x-nmos:control:sr-ctrl/v1.1');
     const rx = (await get('/x-nmos/node/v1.3/receivers')).body;
-    expect(rx.length).toBe(2);
+    expect(rx.length).toBe(4); // net1, net2, aud1, anc1
+    expect(rx.map((r: Json) => r.format)).toEqual(['urn:x-nmos:format:video', 'urn:x-nmos:format:video', 'urn:x-nmos:format:audio', 'urn:x-nmos:format:data']);
+    expect(rx[2].caps.media_types).toEqual(['audio/L24', 'audio/L16', 'audio/AM824']);
+    expect(rx[3].caps.media_types).toEqual(['video/smpte291']);
     expect(rx[0]).toMatchObject({ format: 'urn:x-nmos:format:video', transport: 'urn:x-nmos:transport:rtp', subscription: { sender_id: null, active: false }, caps: { media_types: ['video/raw', 'video/SMPTE2022-6'] } });
     expect((await get(`/x-nmos/node/v1.3/receivers/${rx[0].id}`)).body.id).toBe(rx[0].id);
     expect((await get('/x-nmos/node/v1.3/nothing')).status).toBe(404);
@@ -115,6 +120,34 @@ describe('NMOS node over HTTP', () => {
     expect((await get(`/x-nmos/connection/v1.1/single/receivers/${id}/active`)).body.master_enable).toBe(true);
   });
 
+  it('IS-05: sound and ancillary receivers take only their kind of SDP (2022-7 legs from the DUP group)', async () => {
+    const aud = svc.nmos.receiverId('aud1'), anc = svc.nmos.receiverId('anc1');
+    expect((await patch(`/x-nmos/connection/v1.1/single/receivers/${aud}/staged`, { transport_file: { data: sdpText, type: 'application/sdp' } })).status).toBe(400);
+    const r = await patch(`/x-nmos/connection/v1.1/single/receivers/${aud}/staged`, { master_enable: true, transport_file: { data: audioSdp, type: 'application/sdp' }, activation: { mode: 'activate_immediate' } });
+    expect(r.status).toBe(200);
+    const active = (await get(`/x-nmos/connection/v1.1/single/receivers/${aud}/active`)).body;
+    expect(active.transport_params.map((p: Json) => p.multicast_ip)).toEqual(['239.10.1.1', '239.20.1.1']);
+    expect(svc.inputs.get('aud1').summary).toMatchObject({ kind: 'audio', format: 'L24 48 kHz 2 ch', dup: true });
+    expect((await patch(`/x-nmos/connection/v1.1/single/receivers/${anc}/staged`, { master_enable: true, transport_file: { data: ancSdp, type: 'application/sdp' }, activation: { mode: 'activate_immediate' } })).status).toBe(200);
+    expect(readFileSync(svc.inputs.file('anc1'), 'utf8')).toContain('smpte291');
+  });
+
+  it('IS-05 bulk: one answer per receiver, each with its own code', async () => {
+    const ids = ['net2', 'anc1'].map((i) => svc.nmos.receiverId(i));
+    const r = await fetch(base + '/x-nmos/connection/v1.1/bulk/receivers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify([
+      { id: ids[0], params: { master_enable: false, activation: { mode: 'activate_immediate' } } },
+      { id: ids[1], params: { transport_params: [{ destination_port: 80 }, {}] } },
+      { id: '00000000-0000-5000-8000-000000000000', params: {} },
+    ]) });
+    expect(r.status).toBe(200);
+    const out = await r.json();
+    expect(out.map((x: Json) => x.code)).toEqual([200, 400, 404]);
+    expect(out[0].id).toBe(ids[0]);
+    expect(readFileSync(svc.inputs.file('net2'), 'utf8')).toBe('');
+    expect((await get('/x-nmos/connection/v1.1/bulk/receivers')).status).toBe(405);
+    expect((await get('/x-nmos/connection/v1.1/bulk/')).body).toEqual(['senders/', 'receivers/']);
+  });
+
   it('generator appears as source/flow/sender with a transport file; IS-05 disables it', async () => {
     const port = 30000 + Math.floor(Math.random() * 20000);
     const g = await svc.generators.add({ kind: 'video', format: 'small', host: '127.0.0.1', port });
@@ -130,6 +163,18 @@ describe('NMOS node over HTTP', () => {
     expect(off.status).toBe(200);
     expect(off.body.master_enable).toBe(false);
     expect(svc.generators.list()[0].running).toBe(false);
+    // bulk on senders: enable again
+    const bulk = await fetch(base + '/x-nmos/connection/v1.1/bulk/senders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify([{ id: snd.id, params: { master_enable: true, activation: { mode: 'activate_immediate' } } }]) });
+    expect((await bulk.json())[0].code).toBe(200);
+    expect(svc.generators.list()[0].running).toBe(true);
+    svc.generators.remove(g.id);
+  });
+
+  it('a 4:4:4 / RGB generator flow lists full-width components', async () => {
+    const port = 30000 + Math.floor(Math.random() * 20000);
+    const g = await svc.generators.add({ kind: 'video', format: 'small', sampling: 'RGB', depth: 12, host: '127.0.0.1', port, running: false });
+    const [flow] = (await get('/x-nmos/node/v1.3/flows')).body;
+    expect(flow.components).toEqual([{ name: 'R', width: 192, height: 108, bit_depth: 12 }, { name: 'G', width: 192, height: 108, bit_depth: 12 }, { name: 'B', width: 192, height: 108, bit_depth: 12 }]);
     svc.generators.remove(g.id);
   });
 
@@ -141,7 +186,44 @@ describe('NMOS node over HTTP', () => {
     expect(types.slice(0, 2)).toEqual(['node', 'device']);
     expect(types.indexOf('receiver')).toBeGreaterThan(types.indexOf('device'));
     await svc.nmos.heartbeat();
-    expect(heartbeats).toBe(1);
+    expect(heartbeats).toBe(2); // one right after the registration, one on the interval
+  });
+});
+
+describe('NMOS registry failover (IS-04 discovery)', () => {
+  it('a registry that answers 5xx is left for the next by priority; a new announcement gets it back', async () => {
+    const svc = new St2110Service({ dir: mkdtempSync(join(tmpdir(), 'lzs-fo-')) });
+    const seen: string[] = [];
+    const down = new Set<string>();
+    const known = new Set<string>(); // registries that have the node (b does not share a with it)
+    const fake = async (url: string) => {
+      const host = new URL(url).host, hb = url.includes('/health/');
+      seen.push(`${host} ${hb ? 'hb' : 'reg'}`);
+      if (down.has(host)) return { status: 503 };
+      if (!hb) { known.add(host); return { status: 201 }; }
+      return { status: known.has(host) ? 200 : 404 };
+    };
+    const node = new NmosNode({ inputs: svc.inputs, generators: svc.generators, fetchImpl: fake, heartbeatMs: 60000 });
+    node.candidates.set('http://a.invalid', 0); node.candidates.set('http://b.invalid', 10);
+    node.reg.url = 'http://a.invalid'; node.reg.state = 'idle';
+    await node.heartbeat();
+    expect(node.reg.state).toBe('registered');
+    expect(seen.at(-1)).toBe('a.invalid hb'); // heartbeat right after the registration
+    down.add('a.invalid');
+    await node.heartbeat();
+    expect(node.reg.url).toBe('http://b.invalid');
+    expect(node.reg.state).toBe('registered');
+    // failover: heartbeat first, b answers 404 → register there, then heartbeat again
+    const after = seen.slice(seen.lastIndexOf('a.invalid hb') + 1);
+    expect(after[0]).toBe('b.invalid hb');
+    expect(after).toContain('b.invalid reg');
+    expect(seen.at(-1)).toBe('b.invalid hb');
+    down.delete('a.invalid');
+    node.addRegistry('http://a.invalid', 0); // announced again: back to the better one
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect(node.reg.url).toBe('http://a.invalid');
+    clearInterval(node.reg.timer);
+    await svc.stop();
   });
 });
 

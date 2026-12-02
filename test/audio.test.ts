@@ -5,6 +5,7 @@ import { ALL_CASES, measure, toneSegments } from '../src/audio/dsp/testsignals';
 import { DEFAULT_GEN, ToneGenerator, expectedSine, type GenConfig } from '../src/audio/dsp/signals';
 import { spectrumDb, thirdOctaveBands, thirdOctaveCentres } from '../src/audio/dsp/fft';
 import { toDb } from '../src/audio/dsp/truepeak';
+import { readAvTone } from '../server/avcode.mjs';
 
 describe('K-filter coefficients (BS.1770-5 Tables 1 and 2, audio.md c.1)', () => {
   it('48 kHz reproduces the norm table', () => {
@@ -106,14 +107,19 @@ describe('generator', () => {
     expect(lv.polarity(1)).toBe('−');
     expect(lv.correlation(500)!).toBeLessThan(-0.99);
   });
-  it('A/V-sync beep: 80 ms at the sync frame, silent in between', () => {
+  it('A/V-sync beep: 80 ms at the sync frame, the second counter 150–550 ms, silent otherwise (#236)', () => {
     const g = new ToneGenerator(fs, 2, { ...DEFAULT_GEN, signal: 'avsync', level: -6, running: true });
-    g.avFrame0 = 24000; g.avPeriod = fs;
+    g.avFrame0 = 24000; g.avPeriod = fs; g.avSecond0 = 4242;
     const n = 2 * fs, L = new Float32Array(n), R = new Float32Array(n);
     for (let off = 0; off < n; off += 128) { const len = Math.min(128, n - off); g.render([L.subarray(off, off + len), R.subarray(off, off + len)], len, off); }
     expect(rms(L, 24000 + 10, 24000 + 3800)).toBeGreaterThan(0.3);
-    expect(rms(L, 24000 + 3900, 24000 + 47000)).toBe(0);
+    expect(rms(L, 24000 + 3900, 24000 + 7150)).toBe(0);
+    // FSK 14 dB below the beep, then silence up to the next beep
+    expect(rms(L, 24000 + 7300, 24000 + 26300)).toBeGreaterThan(0.05);
+    expect(rms(L, 24000 + 26450, 24000 + 47000)).toBe(0);
     expect(rms(L, 72000 + 10, 72000 + 3800)).toBeGreaterThan(0.3);
+    const x = L.subarray(24000, 72000);
+    expect(readAvTone(x, 0, fs)).toBe(4242);
   });
 });
 

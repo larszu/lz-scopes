@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type App, ROOT, launchApp, until, which } from './app';
+import { type App, ROOT, launchApp, until, which, lastCard } from './app';
 
 // Transport of a file through the bridge (#191, server/clip.mjs): the app releases the clip at
 // start (LZS_MEDIA_FILE), the source card plays it, holds one picture on Pause and goes exactly
@@ -35,11 +35,11 @@ const frameOf = (tc: string) => {
 test('Datei über die Bridge: Pause hält ein Bild, Einzelbild geht genau eines weiter', async () => {
   const { page } = a;
   await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
-  const url = page.locator('#source-list .src').last().locator('input.url');
+  const url = (await lastCard(page)).locator('input.url');
   await url.fill('file:takt.mov');
   await url.press('Enter');
   await until(async () => (await a.state()).sources.some((x) => x.status === 'live'), 60_000, 'Datei wird live');
-  const card = page.locator('#source-list .src').last();
+  const card = (await lastCard(page));
   await expect(card).toContainText('640×360');
   const tc = card.locator('.tc');
   const transport = card.locator('.transport');

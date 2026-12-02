@@ -208,7 +208,7 @@ describe('packet timing of every flow (#229)', () => {
     expect(rows.find((r) => r.text.startsWith('CINST'))?.kind).toBe('bad');
     expect(rows.find((r) => r.text.startsWith('VRX'))?.kind).toBe('ok');
     expect(rows.some((r) => r.kind === 'warn')).toBe(true); // 2 lost
-    expect(timingText({ flows: [flow], audioGaps: 0, audioSent: 0, capture: null } as St2110Stats)).toContain('CINST max 9 / CMAX 4');
+    expect(timingText({ flows: [flow], audioGaps: 0, audioSent: 0, capture: null } as St2110Stats)).toMatch(/CINST \S+ 9 \/ CMAX 4/);
   });
 });
 

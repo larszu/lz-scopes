@@ -186,7 +186,44 @@ describe('NMOS node over HTTP', () => {
     expect(types.slice(0, 2)).toEqual(['node', 'device']);
     expect(types.indexOf('receiver')).toBeGreaterThan(types.indexOf('device'));
     await svc.nmos.heartbeat();
-    expect(heartbeats).toBe(1);
+    expect(heartbeats).toBe(2); // one right after the registration, one on the interval
+  });
+});
+
+describe('NMOS registry failover (IS-04 discovery)', () => {
+  it('a registry that answers 5xx is left for the next by priority; a new announcement gets it back', async () => {
+    const svc = new St2110Service({ dir: mkdtempSync(join(tmpdir(), 'lzs-fo-')) });
+    const seen: string[] = [];
+    const down = new Set<string>();
+    const known = new Set<string>(); // registries that have the node (b does not share a with it)
+    const fake = async (url: string) => {
+      const host = new URL(url).host, hb = url.includes('/health/');
+      seen.push(`${host} ${hb ? 'hb' : 'reg'}`);
+      if (down.has(host)) return { status: 503 };
+      if (!hb) { known.add(host); return { status: 201 }; }
+      return { status: known.has(host) ? 200 : 404 };
+    };
+    const node = new NmosNode({ inputs: svc.inputs, generators: svc.generators, fetchImpl: fake, heartbeatMs: 60000 });
+    node.candidates.set('http://a.invalid', 0); node.candidates.set('http://b.invalid', 10);
+    node.reg.url = 'http://a.invalid'; node.reg.state = 'idle';
+    await node.heartbeat();
+    expect(node.reg.state).toBe('registered');
+    expect(seen.at(-1)).toBe('a.invalid hb'); // heartbeat right after the registration
+    down.add('a.invalid');
+    await node.heartbeat();
+    expect(node.reg.url).toBe('http://b.invalid');
+    expect(node.reg.state).toBe('registered');
+    // failover: heartbeat first, b answers 404 → register there, then heartbeat again
+    const after = seen.slice(seen.lastIndexOf('a.invalid hb') + 1);
+    expect(after[0]).toBe('b.invalid hb');
+    expect(after).toContain('b.invalid reg');
+    expect(seen.at(-1)).toBe('b.invalid hb');
+    down.delete('a.invalid');
+    node.addRegistry('http://a.invalid', 0); // announced again: back to the better one
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect(node.reg.url).toBe('http://a.invalid');
+    clearInterval(node.reg.timer);
+    await svc.stop();
   });
 });
 

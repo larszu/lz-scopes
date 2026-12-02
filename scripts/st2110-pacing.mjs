@@ -2,7 +2,7 @@
 // How well does the software sender keep the ST 2110-21 schedule? (#237)
 // Sends a generator flow over 127.0.0.1 and measures it with the receiver in a separate process
 // (server/st2110/receiver.mjs, so the sender's busy loop does not delay the receive time stamps),
-// once with the fine pacing ('spin') and once with the old timer pacing ('timer').
+// once with the timer pacing ('timer', the default) and once with the busy-loop pacing ('spin').
 //
 //   node scripts/st2110-pacing.mjs [--format small|720p50|1080p25] [--seconds 6] [--pacing spin,timer]
 //

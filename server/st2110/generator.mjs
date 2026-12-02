@@ -305,14 +305,14 @@ export function sdiFlow({ frame = 0x21, frate = 0x12, pt = 98 } = {}) {
  * Sends flows in real time. `legs`: [{ host, port, iface? }] (two legs = ST 2022-7, same packets on
  * both). One Sender per flow; status() counts packets and late sends.
  *
- * Pacing (#237): `pacing: 'spin'` (default) waits for each packet's slot in a short busy loop (at
- * most `spinMs` per turn of the event loop, then other work runs) and sends it then, instead of
- * sending everything that is due once a timer fires. Node's timers are only good to about 1 ms;
- * the busy loop gets each packet out within a few µs of its slot while it owns the thread.
- * `pacing: 'timer'` is the earlier burst behaviour. Measured values: docs/research/st2110-netz.md.
+ * Pacing (#237): `pacing: 'timer'` (default) sends every packet whose slot has come when the event
+ * loop turns (timer while the next slot is more than 2 ms away, otherwise setImmediate).
+ * `pacing: 'spin'` waits for each slot in a busy loop (at most `spinMs` per turn). Measured on an
+ * M1 Pro (docs/research/st2110-netz.md) the busy loop is worse: libuv hands the datagrams to the
+ * kernel when the loop turns, so they leave in bursts after the spin. It stays for comparison.
  */
 export class Sender {
-  constructor(flow, { legs, ttl = 32, clock = createClock(), socket = null, ssrc = randomBytes(4).readUInt32BE(0), pacing = 'spin', spinMs = 2 } = {}) {
+  constructor(flow, { legs, ttl = 32, clock = createClock(), socket = null, ssrc = randomBytes(4).readUInt32BE(0), pacing = 'timer', spinMs = 2 } = {}) {
     if (!legs?.length || legs.length > 2) throw new Error('one or two destinations');
     Object.assign(this, { flow, legs, ttl, clock, ssrc, pacing, spinMs });
     this.socket = socket ?? dgram.createSocket({ type: 'udp4', reuseAddr: true });

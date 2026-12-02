@@ -184,7 +184,7 @@ export function recordReader(onRecord) {
     buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
     while (buf.length >= 8) {
       const len = buf.readUInt32LE(4);
-      if (len > 64 * 1024) throw new Error('record too long');
+      if (len > 256 * 1024 * 1024) throw new Error('record too long');
       if (buf.length < 8 + len) break;
       onRecord(buf.toString('ascii', 0, 4), buf.subarray(8, 8 + len));
       buf = buf.subarray(8 + len);

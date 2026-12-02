@@ -569,7 +569,7 @@ export class NmosNode {
    * Registries to choose from (IS-04 discovery): url → priority, from --nmos-registry or DNS-SD.
    * The lowest priority value wins; one that failed is passed over for a minute (failover).
    */
-  addRegistry(url, pri = 0) { this.candidates.set(url, pri); this.pickRegistry(); }
+  addRegistry(url, pri = 0) { this.candidates.set(url, pri); this.failed.delete(url); this.pickRegistry(); }
   dropRegistry(url) { this.candidates.delete(url); if (this.reg.url === url) this.pickRegistry(true); }
   bestRegistry() {
     const now = Date.now();
@@ -585,7 +585,7 @@ export class NmosNode {
   }
   async heartbeat(depth = 0) {
     if (!this.reg.url) return;
-    const url = this.reg.url;
+    const url = this.reg.url, wasRegistered = this.reg.state === 'registered';
     try {
       if (this.reg.state !== 'registered') {
         this.reg.registered.clear();
@@ -594,7 +594,11 @@ export class NmosNode {
         this.reg.state = 'registered'; this.reg.error = ''; this.reg.since = Date.now();
         // v1.3 nodes stop the _nmos-node._tcp announcement while registered (IS-04 discovery)
         this.advertise(false);
-        return;
+        // first heartbeat right after the registration, then on the interval from now
+        clearInterval(this.reg.timer);
+        this.reg.timer = setInterval(() => this.heartbeat(), this.heartbeatMs);
+        this.reg.timer.unref?.();
+        return this.heartbeat(depth);
       }
       const r = await this.fetchImpl(`${url.replace(/\/+$/, '')}/x-nmos/registration/${NODE_VER}/health/nodes/${this.nodeId}`, { method: 'POST', signal: AbortSignal.timeout(this.heartbeatMs) });
       if (r.status === 404) { this.reg.state = 'idle'; return this.heartbeat(depth); }
@@ -607,7 +611,9 @@ export class NmosNode {
       if (this.candidates.size > 1 && depth < this.candidates.size) {
         this.failed.set(url, Date.now());
         const next = this.bestRegistry();
-        if (next && next !== url) { this.reg.url = next; this.reg.state = 'idle'; return this.heartbeat(depth + 1); }
+        // registered before: the registries of a cluster share their data, so the next one gets a
+        // heartbeat first; only a 404 there means registering again (IS-04 behaviour)
+        if (next && next !== url) { this.reg.url = next; this.reg.state = wasRegistered ? 'registered' : 'idle'; return this.heartbeat(depth + 1); }
       }
     }
   }

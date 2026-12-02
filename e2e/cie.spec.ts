@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, launchApp, singlePanel, until } from './app';
+import { type App, launchApp, singlePanel, until, openCard } from './app';
 
 // CIE diagram (#181): the share of the picture outside the target gamut. The same bars are read
 // twice – tagged Rec.709 nothing is outside, tagged Rec.2020 the saturated bars are.
@@ -21,6 +21,7 @@ test('Anteil außerhalb Rec.709: Balken als 709 nichts, als 2020 deutlich', asyn
   expect(inside.share).toBe(0);
 
   // the same code values read as Rec.2020: the saturated bars no longer fit into Rec.709
+  await openCard(page.locator('#source-list .src').first());
   await page.locator('#source-list .src').first().locator('details.src-colour > summary').click();
   await page.locator('#source-list .src').first().locator('select').filter({ hasText: 'Gamut auto' }).selectOption('2020');
   const wide = await until(async () => { const o = await outside(); return o && o.share > 0 ? o : false; }, 30_000, 'Anteil außerhalb steigt');

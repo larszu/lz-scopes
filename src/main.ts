@@ -1,8 +1,9 @@
 import './vendor/dockview.css';
 import {
   $, button, checkbox, chip, field, filePicker, groupedSelect, h, hint, iconButton, download, modal, numberInput, openModal, popover, row,
-  link, select, settingControl, tabs, settingsForm, slider, statusDot, table, textInput, applySetting, describeSettings, kicker, type Kid, type Option, type PopoverEl, type Setting,
+  link, select, settingControl, picker, type PickItem, tabs, settingsForm, slider, statusDot, table, textInput, applySetting, describeSettings, kicker, type Kid, type Option, type PopoverEl, type Setting,
 } from './ui';
+import { groupSources, shortFormat, sourceGroup, type SourceGroup } from './sourceList';
 import './style.css';
 import { DEFAULT_SCHEME, DEFAULT_THEME, SCHEMES, THEMES, applyScheme, applyTheme, currentSignet, isScheme, isTheme, type SchemePref, type UiTheme } from './theme';
 import { DISPLAY_LABELS, FALSE_COLOR_PRESETS, falseColorName, GAMUTS, HDR_PREVIEW_LABELS, HLG_PEAKS, HLG_SURROUND_REF, LUMA, detectDisplay, setHlgSurround, transferLabel, type DisplaySpace, type GamutId, type HdrPreview } from './color';
@@ -173,6 +174,13 @@ applyTheme(state.theme);
 applyScheme(state.scheme);
 const detected = detectDisplay();
 const sources: Source[] = [];
+/** Sidebar: cards unfolded, groups folded in, search text. A card starts folded (one row); a new source starts unfolded. */
+const srcOpen = new Set<string>();
+const GROUPS_KEY = 'lzs.srcGroupsClosed';
+const srcGroupClosed = new Set<SourceGroup>((() => { try { return JSON.parse(localStorage.getItem(GROUPS_KEY) ?? '[]'); } catch { return []; } })());
+let srcFilter = '';
+/** The search field appears from this many sources on. */
+const SRC_SEARCH_FROM = 8;
 let frozen = false;
 let fpsFrames = 0, displayFps = 0, fpsT = performance.now();
 
@@ -242,6 +250,7 @@ const side = h('aside', { class: 'side', id: 'side' },
   // scrolled out of sight below two expanded cards)
   h('div', { class: 'add-group found', id: 'found', hidden: true }),
   h('div', { class: 'add', id: 'add' }),
+  h('input', { type: 'search', class: 'src-search', id: 'source-search', hidden: true, placeholder: t('main.src.search'), 'aria-label': t('main.src.search'), autocomplete: 'off', oninput: (e: Event) => { srcFilter = (e.target as HTMLInputElement).value; renderSources(); } }),
   h('div', { id: 'source-list' }),
   h('div', { class: 'resolve-live', id: 'resolve-live', hidden: true }),
   h('details', { class: 'gen', id: 'gen-wrap' }, h('summary', {}, t('main.toneGen')), h('div', { id: 'gen' })),
@@ -578,6 +587,7 @@ function addSource(kind: SourceKind, name?: string, url = '', settings?: Partial
     renderSources();
   };
   sources.push(s);
+  srcOpen.add(s.id); // a new source is there to be set up: its card starts unfolded
   renderSources(); renderPanels(); save(); refreshMenu();
   return s;
 }
@@ -853,15 +863,43 @@ function followPanel(p: PanelState, idx: number | undefined) {
   save(); renderPanels();
 }
 
+/**
+ * One row per source: unfold arrow, status, number in its identity colour, name, short format and
+ * a ⋯ menu for the rare actions. Everything else sits in the body of the card (foldCard).
+ */
+function srcHead(s: Source, i: number, name: HTMLElement, actions: Kid[]): HTMLElement {
+  const fmt = s.status === 'error' ? t('main.src.error') : shortFormat(s);
+  const menu = popover({ label: '⋯', title: t('main.src.more'), cls: 'src-menu', align: 'end', content: () => actions });
+  menu.panel.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('button')) menu.close(); });
+  const toggle = iconButton('▸', t('main.src.fold'), () => {}, { attrs: { class: 'icon src-toggle', 'aria-expanded': String(srcOpen.has(s.id)) } });
+  const head = h('div', { class: 'src-head' }, toggle, statusDot(s.status),
+    h('span', { class: 'idx', style: `--src-col:${sourceColour(s)}` }, String(i + 1)), name,
+    h('span', { class: 'src-fmt', 'data-fmt': s.id, title: s.status === 'error' ? s.message : '' }, fmt), menu);
+  // a click on the row (not on a field or button) folds the card too
+  head.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('input, button, select, .pop')) toggle.click(); });
+  return head;
+}
+
+/** Wrap everything below the head in the body of the card and apply the unfolded state. */
+function foldCard(card: HTMLElement, s: Source): HTMLElement {
+  card.dataset.idx = String(sources.indexOf(s)); // position in the list: the groups reorder the cards
+  const head = card.firstElementChild as HTMLElement;
+  const body = h('div', { class: 'src-body' }, ...[...card.children].slice(1));
+  card.append(body);
+  const toggle = head.querySelector<HTMLButtonElement>('.src-toggle')!;
+  const apply = (open: boolean) => { card.classList.toggle('open', open); body.hidden = !open; toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open ? '▾' : '▸'; };
+  apply(srcOpen.has(s.id));
+  toggle.onclick = () => { if (srcOpen.has(s.id)) srcOpen.delete(s.id); else srcOpen.add(s.id); apply(srcOpen.has(s.id)); };
+  return card;
+}
+
 /** Card of a camera or a split: what it is made of; colour and chain belong to the input. */
 function derivedCard(s: CameraSource | SplitSource, i: number): HTMLElement {
-  const head = h('div', { class: 'src-head' },
-    statusDot(s.status),
-    h('span', { class: 'idx', style: `--src-col:${sourceColour(s)}` }, String(i + 1)),
+  const head = srcHead(s, i,
     s instanceof CameraSource
       ? h('input', { class: 'name', value: s.name, 'aria-label': t('main.sources'), onchange: (e: Event) => { s.name = (e.target as HTMLInputElement).value; save(); renderPanels(); } })
       : h('span', { class: 'name' }, s.name),
-    iconButton('✕', s instanceof CameraSource ? t('main.src.remove') : t('panel.splitOff'), () => (s instanceof CameraSource ? removeSource(s) : setSplit(s.panel, false))));
+    [button(s instanceof CameraSource ? t('main.src.remove') : t('panel.splitOff'), () => (s instanceof CameraSource ? removeSource(s) : setSplit(s.panel, false)), { variant: 'danger' })]);
   const card = h('div', { class: `src derived ${s.status}`, 'data-derived': s.kind }, head);
   if (s instanceof CameraSource) {
     const size = s.cropSize;
@@ -887,15 +925,14 @@ function derivedCard(s: CameraSource | SplitSource, i: number): HTMLElement {
       hint(t('cam.colour', { input: s.parent.name })));
   } else card.append(hint(t('split.card', { n: s.panel + 1 })));
   card.append(h('div', { class: 'msg', 'data-msg': s.id, role: s.status === 'error' ? 'alert' : null }, s.message));
-  return card;
+  return foldCard(card, s);
 }
 
 /** A control row with a layout class: 'opts' = grid of short selects, 'stack' = one long select per line. */
 function classRow(cls: 'opts' | 'stack', ...kids: Parameters<typeof row>) { const r = row(...kids); r.classList.add(cls); return r; }
 
 function renderSources() {
-  const pb = playbackBar();
-  $('#source-list').replaceChildren(...(pb ? [pb] : []), ...sources.map((s, i) => {
+  const cards = sources.map((s, i) => {
     if (isDerived(s)) return derivedCard(s, i);
     const set = s.settings;
     const upd = (patch: Partial<SourceSettings>, reconnect = false) => {
@@ -905,12 +942,10 @@ function renderSources() {
     };
     const running = s.status === 'live' || s.status === 'connecting';
     const card = h('div', { class: `src ${s.status}` },
-      h('div', { class: 'src-head' },
-        statusDot(s.status),
-        h('span', { class: 'idx', style: `--src-col:${sourceColour(s)}` }, String(i + 1)),
+      srcHead(s, i,
         h('input', { class: 'name', value: s.name, 'aria-label': t('main.sources'), onchange: (e: Event) => { s.name = (e.target as HTMLInputElement).value; save(); renderPanels(); } }),
-        s.kind !== 'audio' && button(t('cam.split'), () => openSplitDialog(s), { small: true, title: t('cam.splitTitle'), attrs: { class: 'btn mini camsplit-open' } }),
-        iconButton('✕', t('main.src.remove'), () => removeSource(s))),
+        [s.kind !== 'audio' && button(t('cam.split'), () => openSplitDialog(s), { title: t('cam.splitTitle'), attrs: { class: 'btn camsplit-open' } }),
+          button(t('main.src.remove'), () => removeSource(s), { variant: 'danger' })]),
     );
     if (s.kind === 'stream') {
       const urlIn = textInput(s.url, () => {}, { placeholder: 'rtsp://user:pass@host:554/stream', mono: true, onEnter: () => connect(), attrs: { class: 'url' } });
@@ -997,8 +1032,27 @@ function renderSources() {
     card.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); card.classList.add('drop'); } });
     card.addEventListener('dragleave', () => card.classList.remove('drop'));
     card.addEventListener('drop', (e) => { card.classList.remove('drop'); const f = [...(e.dataTransfer?.files ?? [])]; if (f.length && isLutFile(f[0])) { e.preventDefault(); loadLutInto(s, f[0], e.shiftKey ? 'lut2' : 'lut1'); } });
-    return card;
-  }));
+    return foldCard(card, s);
+  });
+  const q = srcFilter.trim().toLowerCase();
+  const search = $<HTMLInputElement>('#source-search');
+  search.hidden = sources.length < SRC_SEARCH_FROM;
+  if (search.hidden && srcFilter) { srcFilter = ''; search.value = ''; }
+  const match = (s: Source) => !q || `${s.name} ${s.url} ${shortFormat(s)}`.toLowerCase().includes(q);
+  const pb = playbackBar();
+  const groups = groupSources(sources, (s) => ({ kind: s.kind, url: s.url, derived: isDerived(s) }));
+  const grouped = groups.length > 1;
+  const parts = groups.map((g) => {
+    const rows = g.items.filter((x) => match(x.item)).map((x) => cards[x.index]);
+    if (!rows.length) return null;
+    const closed = grouped && !q && srcGroupClosed.has(g.group);
+    const name = t(`main.srcg.${g.group}` as 'main.srcg.devices');
+    return h('section', { class: `src-group${closed ? ' closed' : ''}`, 'data-group': g.group },
+      grouped && h('button', { type: 'button', class: 'src-ghead', 'aria-expanded': String(!closed), title: t('main.srcg.toggle', { name }), onclick: () => { if (srcGroupClosed.has(g.group)) srcGroupClosed.delete(g.group); else srcGroupClosed.add(g.group); try { localStorage.setItem(GROUPS_KEY, JSON.stringify([...srcGroupClosed])); } catch { /* ignore */ } renderSources(); } },
+        h('span', { class: 'src-gcaret', 'aria-hidden': 'true' }, closed ? '▸' : '▾'), h('span', { class: 'src-gname' }, name), h('span', { class: 'src-gcount' }, String(rows.length))),
+      h('div', { class: 'src-gbody', hidden: closed }, ...rows));
+  }).filter((x): x is HTMLElement => !!x);
+  $('#source-list').replaceChildren(...(pb ? [pb] : []), ...(parts.length ? parts : [h('p', { class: 'hint' }, t('main.src.noMatch'))]));
 }
 
 /** Source cards whose "Colour" block is open (kept across rebuilds of the list). */
@@ -1369,11 +1423,15 @@ function addSourceOfKind(kind: string) {
  * The "+ Quelle" bar, in groups (UX analysis 11/2026, #221): devices, network, files & this
  * computer, test & sound. Built after start-up, because it asks the desktop app.
  */
+const ADD_KEY = 'lzs.addClosed';
+const addClosed = () => { try { return !!localStorage.getItem(ADD_KEY); } catch { return false; } };
 function renderAddMenu() {
+  $('#add').classList.toggle('closed', addClosed());
   const b = (kind: string, label: string, title = '') => button(label, () => addSourceOfKind(kind), { title, small: true });
   const group = (label: string, ...kids: HTMLElement[]) => h('div', { class: 'add-group' }, h('span', { class: 'add-label' }, label), h('div', { class: 'add-btns' }, ...kids));
   $('#add').replaceChildren(
-    h('span', { class: 'add-title' }, t('main.add.source')),
+    // the buttons fold away once the sources are set up (kept per user)
+    h('button', { type: 'button', class: 'add-title', 'aria-expanded': String(!addClosed()), title: t('main.add.fold'), onclick: () => { try { localStorage.setItem(ADD_KEY, addClosed() ? '' : '1'); } catch { /* ignore */ } renderAddMenu(); } }, `${addClosed() ? '▸' : '▾'} ${t('main.add.source')}`),
     group(t('main.add.gDevices'), b('decklink', 'Blackmagic DeckLink', t('main.add.decklinkTitle')), b('aja', 'AJA', t('main.add.ajaTitle')),
       b('device', t('main.add.device'), t('main.add.deviceTitle')), b('webcam', t('main.add.webcam'), t('main.add.webcamTitle'))),
     group(t('main.add.gNetwork'), b('stream', t('main.add.stream'), t('menu.src.streamTitle')), b('ndi', 'NDI®', `${t('bridgeui.ndiTitle')} ${NDI_NOTICE}`),
@@ -1526,12 +1584,18 @@ function fillHead(v: PanelView) {
       const m = parseScopeMenu(val);
       p.scope = m.scope; if (m.picture) p.picture = m.picture; p.view = undefined; if (m.scope === 'vector' || m.scope === 'hls' || m.scope === 'cie') p.colorize = true; save(); fillHead(v); dock.setTitle(idx);
     }, '', { 'aria-label': t('ui.scope') }),
-    multi && groupedSelect(p.follow !== undefined && followable.includes(p.follow) ? `follow:${p.follow}` : panelSource(p)?.id ?? '', [
-      // the level in the header (#262): cameras or inputs; the panel's own source always stays listed
-      ['', sources.map((s, i) => [s, i] as const).filter(([s]) => listed(s) || s === panelSource(p)).map(([s, i]) => [s.id, `${i + 1} ${s.name}`] as [string, string])],
-      ...(followable.length ? [[t('panel.followGroup'), followable.map((j) => [`follow:${j}`, t('panel.followPanel', { n: j + 1 })] as [string, string])] as [string, [string, string][]]] : []),
-      [t('panel.allPanels'), sources.map((s, i) => [s, i] as const).filter(([s]) => listed(s)).map(([s, i]) => [`all:${s.id}`, t('panel.allPanelsTo', { n: i + 1, name: s.name })] as [string, string])],
-    ], (val) => (val.startsWith('all:') ? switchAll(val.slice(4)) : val.startsWith('follow:') ? followPanel(p, Number(val.slice(7))) : switchSource(p, val)), t('panel.sourceTitle'), { class: 'srcsel', style: `--src-col:${sourceColour(panelSource(p))}` }),
+    multi && picker({
+      value: p.follow !== undefined && followable.includes(p.follow) ? `follow:${p.follow}` : panelSource(p)?.id ?? '',
+      title: t('panel.sourceTitle'), cls: 'srcsel', style: `--src-col:${sourceColour(panelSource(p))}`, recentKey: 'lzs.recentSources',
+      searchLabel: t('panel.srcSearch'), recentLabel: t('panel.srcRecent'), emptyLabel: t('panel.srcNone'),
+      items: [
+        // the level in the header (#262): cameras or inputs; the panel's own source always stays listed
+        ...groupSources(sources, (s) => ({ kind: s.kind, url: s.url, derived: isDerived(s) })).flatMap((g) => g.items).filter(({ item: s }) => listed(s) || s === panelSource(p)).map(({ item: s, index: i }): PickItem => ({ value: s.id, label: `${i + 1} ${s.name}`, group: t(`main.srcg.${sourceGroup({ kind: s.kind, url: s.url, derived: isDerived(s) })}` as 'main.srcg.devices'), colour: sourceColour(s), status: s.status, meta: shortFormat(s) })),
+        ...followable.map((j): PickItem => ({ value: `follow:${j}`, label: t('panel.followPanel', { n: j + 1 }), group: t('panel.followGroup') })),
+        ...sources.map((s, i) => [s, i] as const).filter(([s]) => listed(s)).map(([s, i]): PickItem => ({ value: `all:${s.id}`, label: t('panel.allPanelsTo', { n: i + 1, name: s.name }), group: t('panel.allPanels') })),
+      ],
+      onChange: (val) => (val.startsWith('all:') ? switchAll(val.slice(4)) : val.startsWith('follow:') ? followPanel(p, Number(val.slice(7))) : switchSource(p, val)),
+    }),
     // A/B split in one click (#177); ⚙ holds B, the line and "other panels follow"
     p.scope === 'picture' && iconButton('◧', splitOn(p) ? t('panel.splitOff') : t('panel.splitOn'), () => setSplit(idx, !splitOn(p)), { pressed: splitOn(p), attrs: { class: `icon splitbtn${splitOn(p) ? ' on' : ''}` } }),
     stageChip(p),
@@ -2288,6 +2352,8 @@ function updateSourceText() {
   for (const s of sources) {
     const el = document.querySelector<HTMLElement>(`[data-msg="${s.id}"]`);
     if (el && el.textContent !== s.message) el.textContent = s.message;
+    const fm = document.querySelector<HTMLElement>(`[data-fmt="${s.id}"]`), ft = s.status === 'error' ? t('main.src.error') : shortFormat(s);
+    if (fm && fm.textContent !== ft) fm.textContent = ft;
   }
 }
 
@@ -3345,6 +3411,7 @@ for (const saved of state.sources) {
   }
   [saved.settings.chain?.lut1, saved.settings.chain?.lut2].forEach((n) => { if (n) ensureLut(n); });
   const s = addSource(saved.kind, saved.name, saved.url, saved.settings);
+  srcOpen.delete(s.id); // restored cards start folded: one row each
   restored.push(s);
   if (saved.pattern) Object.assign(s.pattern, saved.pattern);
   if (saved.audioIn) Object.assign(s.audioIn, saved.audioIn);

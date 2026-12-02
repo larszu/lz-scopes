@@ -637,7 +637,8 @@ async function startStream(ws, params) {
   // page may add tiles later, and their frames need the proto-2 header)
   const scaleVf = vf[0];
   const tileCapable = video && !h264 && params.has('tiles');
-  let tiles = tileCapable ? parseTiles(params.get('tiles')) : [];
+  let tileSpec = tileCapable ? String(params.get('tiles') ?? '') : '';
+  let tiles = parseTiles(tileSpec);
   if (cropPx) vf.unshift(cropFilter(cropPx));
   if (fieldPlan.filter) vf.unshift(fieldPlan.filter);
   if (fpsLimit) vf.push(`fps=${fpsLimit}`);
@@ -691,22 +692,24 @@ async function startStream(ws, params) {
   // tile pictures (#217, server/tiles.mjs): planned at every launch, so an old process never
   // hands frames of the old size to the new assemblers; their sizes go to the page first
   const tilePixFmt = yp?.yuv ? 'ayuv64le' : depth === 16 ? 'rgba64le' : 'rgba';
-  let tilePlan = null, tileBudget = 0;
+  // generation: frames of an earlier tile list (still in the pipe) never pass for the new one
+  let tilePlan = null, tileBudget = 0, tileGen = 0;
   const tileNo = [];
   const planTiles = () => {
     tilePlan = tiles.length ? tileGraph({ tiles, srcW: info.width, srcH: info.height, scale: scaleVf, pre: fieldPlan.filter ? [fieldPlan.filter] : [] }) : null;
     const outs = tilePlan?.outputs ?? [];
     tileNo.length = 0; outs.forEach(() => tileNo.push(0));
+    const gen = ++tileGen;
     tileBudget = outs.reduce((a, o) => a + o.width * o.height * 4 * (depth / 8), 0);
     if (tileCapable && ws.readyState === ws.OPEN) {
-      ws.send(JSON.stringify({ type: 'tiles', tiles: outs.map((o) => ({ width: o.width, height: o.height, crop: [o.crop.x, o.crop.y, o.crop.w, o.crop.h], fps: o.fps || msg.fps, depth, format: yp?.yuv ? 'yuv' : 'rgb' })) }));
+      ws.send(JSON.stringify({ type: 'tiles', spec: tileSpec, gen, tiles: outs.map((o) => ({ width: o.width, height: o.height, crop: [o.crop.x, o.crop.y, o.crop.w, o.crop.h], fps: o.fps || msg.fps, depth, format: yp?.yuv ? 'yuv' : 'rgb' })) }));
     }
-    return outs;
+    return { outs, gen };
   };
-  const sendTile = (k, frame) => {
+  const sendTile = (k, frame, gen) => {
     if (ws.readyState !== ws.OPEN) return;
     // same rule as the analysis picture: drop instead of queueing when the page falls behind
-    if (ws.bufferedAmount < (bytesPerFrame + tileBudget) * 2) { ws.send(Buffer.concat([packetHeader(tileMagic(k), tileNo[k], NaN), frame]), { binary: true }); sent++; } else dropped++;
+    if (ws.bufferedAmount < (bytesPerFrame + tileBudget) * 2) { ws.send(Buffer.concat([packetHeader(tileMagic(k), tileNo[k], gen), frame]), { binary: true }); sent++; } else dropped++;
     tileNo[k]++;
   };
 
@@ -730,7 +733,7 @@ async function startStream(ws, params) {
     // another set of tile pictures (#217): ffmpeg again with the new graph
     if (m?.type === 'tiles') {
       if (!tileCapable) return;
-      tiles = parseTiles(String(m.tiles ?? ''));
+      tileSpec = String(m.tiles ?? ''); tiles = parseTiles(tileSpec);
       if (current) restart(); else relaunch();
       return;
     }
@@ -850,7 +853,7 @@ async function startStream(ws, params) {
     recAudio = own ? null : recordAudioMap(url, { soundInProcess: fd3 });
     const rec = recorder?.outputs(4) ?? { args: [], pipes: 0, sessions: [] };
     // tile pictures after the recording pipes (fd 4 + rec.pipes …); a paused clip: one picture each
-    const outs = planTiles();
+    const { outs, gen: tgen } = planTiles();
     const tileFd = 4 + rec.pipes;
     const tileArgs = tilePlan ? ['-filter_complex', tilePlan.graph, ...tileOutputArgs(outs, tilePixFmt, tileFd, paused ? 1 : 0)] : [];
     const args = ffmpegArgs({ url, transport, vf: vf.join(','), depth, video, audio: sound ? mode : 'none', pts: withPts, device, pixFmt: yp?.yuv ? 'ayuv64le' : '', log: wantTc || wantSignal ? 'level+info' : 'error',
@@ -892,7 +895,7 @@ async function startStream(ws, params) {
     main.stdout.on('data', video ? onVideo : onAudio);
     if (fd3) main.stdio[3].on('data', onAudio);
     outs.forEach((o, k) => {
-      const asm = new FrameAssembler(o.width * o.height * 4 * (depth / 8), (frame) => sendTile(k, frame));
+      const asm = new FrameAssembler(o.width * o.height * 4 * (depth / 8), (frame) => sendTile(k, frame, tgen));
       main.stdio[tileFd + k]?.on('data', (c) => asm.push(c));
     });
     let side = null;

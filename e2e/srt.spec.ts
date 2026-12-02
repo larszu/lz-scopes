@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { type App, LISTEN_TIMEOUT_S, RW_TIMEOUT_S, SHIPPED_FFMPEG, freePort, launchApp, menuClick, own, singlePanel, startMediamtx, traceNear, until, waveProfile, which } from './app';
+import { type App, LISTEN_TIMEOUT_S, RW_TIMEOUT_S, SHIPPED_FFMPEG, freePort, launchApp, menuClick, own, singlePanel, startMediamtx, traceNear, until, waveProfile, which, lastCard } from './app';
 
 // SRT end to end, everything through the ffmpeg the app ships (npm run ffmpeg:fetch):
 //  - receive: shipped ffmpeg publishes SMPTE HD bars (H.264/MPEG-TS) to a local SRT listener
@@ -38,7 +38,7 @@ test('SRT-Empfang: mediamtx-Listener → Bridge (mitgeliefertes ffmpeg) → Wave
   await new Promise((r) => setTimeout(r, 1500));
   const { page } = a;
   await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
-  const url = page.locator('#source-list .src').last().locator('input.url');
+  const url = (await lastCard(page)).locator('input.url');
   await url.fill(`srt://127.0.0.1:${mtx.srt}?streamid=read:e2e`);
   await url.press('Enter');
   const st = await until(async () => {
@@ -51,7 +51,7 @@ test('SRT-Empfang: mediamtx-Listener → Bridge (mitgeliefertes ffmpeg) → Wave
   // smptehdbars (RP 219): 75 % white bar after the 40 % grey; Y′ = 0.75 (same point as rtsp.spec.ts)
   const x = (240 + 205.7 / 2) / 1920;
   await until(async () => traceNear((await waveProfile(page, 'wf-luma', [x]))[0], 0.75) > 0.5, 60_000, '75-%-Balken im Waveform');
-  const card = page.locator('#source-list .src.live').last();
+  const card = (await lastCard(page));
   await expect(card).toContainText('1280×720');
   await expect(card.locator('[data-ffmpeg-source]')).toContainText('SRT-Empfang mit ffmpeg');
   // end the stream: a live 720p source keeps software WebGL busy and starved the next test's window (local Mac: 5 min)

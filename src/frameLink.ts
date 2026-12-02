@@ -43,6 +43,10 @@ export function openFrameSocket(url: string, delayMs = 0): FrameSocket {
       sock.onmessage?.({ data: m.data, meta: m.meta });
       // video frames are handed over one at a time: ask for the next once this one is taken
       if (m.meta) w.postMessage({ type: 'ack' });
+    } else if (m.type === 'tile') {
+      // a tile picture (#217): taken at once, then the next one may come
+      sock.onmessage?.({ data: m.data });
+      w.postMessage({ type: 'tileAck' });
     } else if (m.type === 'error') sock.onerror?.();
     else if (m.type === 'close') sock.onclose?.();
   };

@@ -120,3 +120,12 @@ describe('active camera (#217)', () => {
     expect([tileCam, mv, direct].every((s) => onLevel('all', s))).toBe(true);
   });
 });
+
+describe('seams on a clean picture (#217)', () => {
+  it('an 8-bit ramp has no seams: no layout fits, no line moves', () => {
+    const w = 320, h = 180, ramp = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) ramp[y * w + x] = Math.round((x / (w - 1)) * 255) / 255;
+    expect(guessLayout(ramp, w, h).score).toBeLessThan(1000);
+    expect(fitTiles(layoutTiles('2x2'), seamProfiles(ramp, w, h)).found).toBe(0);
+  });
+});

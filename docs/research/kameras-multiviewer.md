@@ -20,6 +20,8 @@
   eigenen Länge geprüft – mindestens das 3-Fache des Medians erreicht; bei mehreren gewinnt die mit
   den meisten Seiten. So gilt 2 + 8 nicht als 4 × 4 (die Viertel-Linien fehlen oben). Danach rasten
   die Linien auf das Profilmaximum im Fenster ± 6 % ein, bei einer Randlinie auf deren Mitte.
+  Gemessen wird gegen mindestens 1 % Luma je Schritt: Sonst gälte in einer sauberen 8-bit-Rampe jede
+  Codestufe als Fuge.
 - **OCR der Kachel-Labels: bewusst weggelassen.** Brauchbare Texterkennung im Browser heißt
   Tesseract.js (WASM-Kern ≈ 3 MB plus Sprachdaten ≈ 2–10 MB je Sprache) oder ein eigenes Modell.
   Das ist eine schwere neue Abhängigkeit für einen Namen, den man einmal tippt. Multiviewer-Labels
@@ -40,6 +42,12 @@
   per `split` in je eine Kette `crop,scale[,fps]`, mit eigener Breite B (0 = eigene Größe der Kachel)
   und Rate R (0 = die des Eingangs). Dekodiert wird einmal; die Kachelbilder kommen als `LZT<k>`-Rahmen
   auf demselben WebSocket. Eine geänderte Liste (`{type:'tiles'}`) startet ffmpeg mit dem neuen Graphen neu.
+- **Gegendruck**: Der Frame-Worker reicht je Kachel nur das neueste Bild weiter und immer nur eins
+  zugleich an die Seite (Quittung `tileAck`, wie beim Hauptbild). Ohne das lief die Nachrichten-Warteschlange
+  einer ausgelasteten Seite mit mehreren MB je Kachelbild voll, bis sie nicht mehr antwortete
+  (gefunden im E2E-Test unter Last).
+- **Generation**: Jede Kachelliste hat eine Nummer (`gen` im `tiles`-Text, Kopfwert der `LZT`-Rahmen).
+  Bilder der alten Liste, die nach einer Änderung noch unterwegs sind, gelten so nie für die neue.
 - Die Seite fragt Kachelbilder nur für die Kameras an, die gerade **gezeigt** werden (Panels,
   Referenz, Übersicht). Eine 2×2-Kachel eines 1080p-Multiviewers hat so 960 × 540 statt 480 × 270.
   Breite und Rate je Kamera stehen auf ihrer Karte (eigene Größe/1920/960/480, Eingang/25/10/5 fps).

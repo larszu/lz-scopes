@@ -4,6 +4,9 @@ import type { Translation } from '../types';
 
 export default {
   'panel.sourceTitle': 'Quelle dieses Panels (unten: alle Panels umschalten)',
+  'panel.srcSearch': 'Quellen suchen',
+  'panel.srcRecent': 'Zuletzt benutzt',
+  'panel.srcNone': 'Keine Quelle passt',
   'panel.pinned': 'Angeheftet: behält seine Quelle',
   'panel.pin': 'Anheften: Panel behält seine Quelle bei „Alle Panels“ und neuen Geräten',
   'panel.solo': 'Groß / zurück (Doppelklick auf den Kopf, Esc)',

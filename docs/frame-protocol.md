@@ -103,8 +103,8 @@ For cameras cut out of a multiviewer the bridge crops **before** the scaler, fro
 
 - `crop=x,y,w,h` (shares 0…1): the analysis picture is this part of the input; `width` then applies to the crop. `info.crop` = `[x, y, w, h]` in source pixels (even values).
 - `tiles=x:y:w:h:W:R;…` (up to 16): further pictures from **the same ffmpeg** – the decoded picture goes through `split` into one `crop,scale[,fps]` chain per tile, with its own width `W` (0 = the tile's own size) and rate `R` (0 = the input's). Asking for `tiles` (also empty) switches to protocol 2 and sets `info.tiles: true`.
-- Before the first tile picture, and after every change, a text message lists them: `{"type":"tiles","tiles":[{"width":960,"height":540,"crop":[x,y,w,h],"fps":25,"depth":8,"format":"rgb"}]}`.
-- Tile pictures are binary messages with the 16-byte header: magic `LZT` + the tile index as one byte, uint32 frame number of that tile, float64 NaN; the payload as for `LZV1` (RGBA 8/16 bit, or A Y′ Cb Cr 16 bit with `format=yuv`).
+- Before the first tile picture, and after every change, a text message lists them with the list they answer and a generation number: `{"type":"tiles","spec":"…","gen":2,"tiles":[{"width":960,"height":540,"crop":[x,y,w,h],"fps":25,"depth":8,"format":"rgb"}]}`.
+- Tile pictures are binary messages with the 16-byte header: magic `LZT` + the tile index as one byte, uint32 frame number of that tile, float64 the generation (a picture of an earlier list, still on its way, is dropped by it); the payload as for `LZV1` (RGBA 8/16 bit, or A Y′ Cb Cr 16 bit with `format=yuv`).
 - `{"type":"tiles","tiles":"x:y:w:h:W:R;…"}` from the page changes the list; ffmpeg restarts with the new graph (a short gap). Not with `codec=h264` and not on the capture-helper inputs (DeckLink, AJA, NDI): there the page crops the scaled picture.
 
 ```

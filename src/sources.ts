@@ -225,6 +225,9 @@ export class Source {
   /** this connection asked for tile support (`tiles=`): never connect again for it, even if the bridge has none */
   private tileParam = false;
   tileInfo: TileInfo[] = [];
+  /** the tile list and generation the bridge's tile pictures belong to (server/index.mjs planTiles) */
+  private tileInfoSpec = '';
+  private tileGen = -1;
   private tileFrames: (TileFrame | null)[] = [];
   /** time code of the source (bridge showinfo / Resolve), see src/clock/source.ts */
   tc: SourceTc | null = null;
@@ -602,7 +605,7 @@ export class Source {
     }
     if (this.lowLatency && ll.ownRtp) q.set('rtp', 'own');
     // tile pictures (#217): asked for even when the list is empty, so they can be added later
-    this.tileInfo = []; this.tileFrames = []; this.tileSent = [];
+    this.tileInfo = []; this.tileFrames = []; this.tileSent = []; this.tileInfoSpec = '';
     this.tileParam = this.wantTiles && q.get('codec') !== 'h264';
     if (this.tileParam) { q.set('tiles', this.tileSpecs.join(';')); this.tileSent = [...this.tileSpecs]; }
     // QC metrics from ffmpeg (#202): costs about 6 ms per 1080p frame in the bridge, so only on request
@@ -641,6 +644,7 @@ export class Source {
         } else if (msg.type === 'tiles') {
           // the tile pictures the bridge sends from now on (server/tiles.mjs)
           this.tileInfo = Array.isArray(msg.tiles) ? msg.tiles : []; this.tileFrames = [];
+          this.tileInfoSpec = String(msg.spec ?? ''); this.tileGen = Number(msg.gen);
         } else if (msg.type === 'signal') {
           // QC metrics of the bridge (server/signalstats.mjs); `at` tells the QC check how old they are
           this.signal = { ...msg, at: performance.now() };
@@ -704,7 +708,8 @@ export class Source {
         if (magic.startsWith('LZT')) {
           // a tile picture (#217): index in the fourth byte, size from the tiles message
           const k = head.getUint8(3), ti = this.tileInfo[k];
-          if (this.frozen || !ti || buf.byteLength - 16 !== ti.width * ti.height * 4 * (ti.depth / 8)) return;
+          // a picture of an earlier tile list (still on its way) belongs to no tile any more
+          if (this.frozen || !ti || head.getFloat64(8, true) !== this.tileGen || buf.byteLength - 16 !== ti.width * ti.height * 4 * (ti.depth / 8)) return;
           const prev = this.tileFrames[k];
           this.tileFrames[k] = { info: ti, data: ti.depth === 16 ? new Uint16Array(buf, 16) : new Uint8Array(buf, 16), seq: (prev?.seq ?? 0) + 1 };
           return;
@@ -781,7 +786,7 @@ export class Source {
   /** Newest picture of the tile asked for with `spec`, or null (none yet, not in the bridge). */
   tileFrame(spec: string): TileFrame | null {
     const k = this.tileSent.indexOf(spec);
-    return k >= 0 && this.tileInfo.length === this.tileSent.length ? this.tileFrames[k] ?? null : null;
+    return k >= 0 && this.tileInfoSpec === this.tileSent.join(';') ? this.tileFrames[k] ?? null : null;
   }
 
   /** Send a text message on this source's bridge connection; false without one. */
@@ -1159,7 +1164,7 @@ export class Source {
     this.held.clear();
     this.clip = null;
     this.signal = null;
-    this.tileInfo = []; this.tileFrames = []; this.tileSent = [];
+    this.tileInfo = []; this.tileFrames = []; this.tileSent = []; this.tileInfoSpec = '';
     this.element = null; this.data = null; this.pack = null; this.yuv = null; this.info = null; this.tc = null; this.vanc = null; this.width = 0; this.height = 0; this.stats = null;
     this.fps = 0; this.dropped = 0;
     if (this.status !== 'idle') this.set('idle');

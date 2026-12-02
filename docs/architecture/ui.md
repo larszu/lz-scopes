@@ -38,6 +38,8 @@ src/ui/
   controls.ts     select, groupedSelect, numberInput, checkbox, slider, colour, textInput,
                   button, iconButton, segmented, field, row, toolbar, hint, kicker, section,
                   disclosure, chip, statusDot, table, inlineLabel
+  picker.ts       picker(): compact dropdown for long lists – groups, search from 8 entries,
+                  recent entries on top, keyboard (↑ ↓ Home End Enter Esc); built on popover().
   popover.ts      popover(): native popover="auto" (top layer, Esc, outside click, one open),
                   placed next to its trigger and clamped to the viewport; bottom sheet on phones.
                   place(): the one placement routine (below/above or beside, flip, clamp,

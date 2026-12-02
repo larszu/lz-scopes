@@ -175,6 +175,12 @@ export function moveEdge(tiles: Frac[], axis: 'x' | 'y', from: number, to: numbe
 }
 
 /**
+ * Smallest step the profiles are measured against (1 % luma): a clean picture (a ramp, a flat
+ * field) has a median step near 0, and one 8-bit code step would already stand out as a "seam".
+ */
+const SEAM_FLOOR = 0.01;
+
+/**
  * Seam profiles of a picture (luma 0…1, row by row): for every column the mean horizontal step
  * |L(x) − L(x−1)| down the whole height, for every row the mean vertical step along the width,
  * each divided by its median. A multiviewer's tile border (a line, or two different pictures
@@ -191,7 +197,7 @@ export function seamProfiles(luma: ArrayLike<number>, w: number, h: number): { c
   for (let x = 1; x < w; x++) cols[x] /= h;
   const norm = (p: Float64Array) => {
     const m = [...p.slice(1)].sort((a, b) => a - b)[Math.floor((p.length - 1) / 2)] || 0;
-    for (let i = 0; i < p.length; i++) p[i] /= Math.max(m, 1e-3);
+    for (let i = 0; i < p.length; i++) p[i] /= Math.max(m, SEAM_FLOOR);
     return p;
   };
   return { cols: norm(cols), rows: norm(rows) };
@@ -241,7 +247,7 @@ export function guessLayout(luma: ArrayLike<number>, w: number, h: number): { la
   const steps: number[] = [];
   for (let i = 1; i < luma.length; i += 7) if (i % w) steps.push(Math.abs(luma[i] - luma[i - 1]));
   steps.sort((a, b) => a - b);
-  const med = Math.max(1e-3, steps[steps.length >> 1] ?? 0);
+  const med = Math.max(SEAM_FLOOR, steps[steps.length >> 1] ?? 0);
   const L = (x: number, y: number) => luma[Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x))];
   /** mean step across a border segment (best of ±3 px around it), × median step */
   const side = (axis: 'x' | 'y', at: number, from: number, to: number) => {

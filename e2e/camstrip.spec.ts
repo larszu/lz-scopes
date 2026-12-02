@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp, singlePanel, until, waveLevels } from './app';
+import { type App, expectOk, lastCard, launchApp, singlePanel, until, waveLevels } from './app';
 
 // Cameras of a bridge input (#217): the bridge cuts the tiles out before scaling (one ffmpeg,
 // `split` → crop,scale), the camera strip with keys and the control API, the overview with its
@@ -18,7 +18,7 @@ const cams = async () => (await a.state() as unknown as { cameras: Cams }).camer
 test('Bridge schneidet die Kacheln vor dem Skalieren, Leiste mit Tasten und Steuer-API', async () => {
   const { page } = a;
   await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
-  const url = page.locator('#source-list .src').last().locator('input.url');
+  const url = (await lastCard(page)).locator('input.url');
   await url.fill('test:ramp');
   await url.press('Enter');
   const mv = await until(async () => (await a.state()).sources.find((x) => x.kind === 'stream' && x.status === 'live'), 60_000, 'Rampe live');
@@ -33,7 +33,8 @@ test('Bridge schneidet die Kacheln vor dem Skalieren, Leiste mit Tasten und Steu
   // the tile picture from the bridge: 960 × 540 although the input is scaled to 960 (CPU crop: 480)
   const c2 = await until(async () => { const c = (await cams()).list[1]; return c.bridge && c.width === 960 ? c : false; }, 60_000, 'Kachelbild aus der Bridge');
   expect(c2.height).toBe(540);
-  await expect(page.locator('.src.derived [data-cam-bridge]').first()).toContainText('in der Bridge geschnitten');
+  // the camera card says where the picture comes from (folded cards keep the chip in the DOM)
+  await expect(page.locator('#source-list [data-cam-bridge]').first()).toContainText('in der Bridge geschnitten');
   await until(async () => {
     const v = await waveLevels(page, 'wf-luma', [0.1, 0.9]);
     return Math.abs(v[0] - 0.55) < 0.04 && Math.abs(v[1] - 0.95) < 0.04;
@@ -63,12 +64,12 @@ test('Übersicht mit Ampel gegen die Referenz, Vergleich als Geist', async () =>
   expectOk(await a.control({ cmd: 'camera.view', view: 'overview' }));
   await expect(page.locator('#cam-overview')).toBeVisible();
   await expect(page.locator('#cam-overview .cam-card')).toHaveCount(4);
-  const lights = await until(async () => {
-    const l = (await cams()).list.map((c) => c.light);
-    return l[1] && l[2] ? l : false;
-  }, 30_000, 'Ampeln');
-  expect(lights[1]).toBe('bad');
-  expect(lights[2]).toBe('ok');
+  // the overview asks the bridge for every camera's tile (one restart of ffmpeg): wait until the lights settle
+  let seen: (string | null)[] = [];
+  await until(async () => {
+    seen = (await cams()).list.map((c) => c.light);
+    return seen[1] === 'bad' && seen[2] === 'ok';
+  }, 30_000, 'Ampeln').catch((e) => { console.log('Ampeln', seen, JSON.stringify(list)); throw e; });
   await expect(page.locator(`#cam-overview .cam-card[data-cam="${list[1].id}"] .cam-light`)).toHaveAttribute('data-light', 'bad');
   // a card makes its camera active and goes back to the single view
   await page.locator(`#cam-overview .cam-card[data-cam="${list[2].id}"]`).click();
@@ -86,19 +87,32 @@ test('Übersicht mit Ampel gegen die Referenz, Vergleich als Geist', async () =>
 
 test('Ebene Kamera/Eingang in der Kopfleiste (#262), Raster im Dialog', async () => {
   const { page } = a;
-  const mvName = (await a.state()).sources.find((x) => x.kind === 'stream')!.name;
-  const srcsel = page.locator('.phead select.srcsel').first();
-  await expect(srcsel.locator('option', { hasText: mvName }).first()).toBeAttached();
+  const st = await a.state();
+  const mvId = st.sources.find((x) => x.kind === 'stream')!.id, cam4 = st.sources.find((x) => x.name === 'Kam 4')!.id;
+  // the values the panel head's source picker offers (it is a dropdown: open, read, close)
+  const offered = async () => {
+    await page.locator('.phead .picker-trigger').first().click();
+    const items = page.locator('.picker-pop:popover-open .pk-item');
+    await expect(items.first()).toBeVisible();
+    const v = await items.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.value ?? ''));
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.picker-pop:popover-open')).toHaveCount(0);
+    return v;
+  };
+  expect(await offered()).toContain(mvId);
   await page.locator('.level-seg button[data-level="camera"]').click();
   await expect(page.locator('.level-seg button[data-level="camera"]')).toHaveAttribute('aria-pressed', 'true');
   // the multiviewer itself is no camera: gone from the panel's selection (the panel shows a camera)
-  await expect(srcsel.locator('option', { hasText: mvName })).toHaveCount(0);
+  expect(await offered()).not.toContain(mvId);
   expectOk(await a.control({ cmd: 'sources.level', level: 'input' }));
-  await expect(page.locator('.phead select.srcsel').first().locator('option', { hasText: 'Kam 4' })).toHaveCount(0);
+  await expect(page.locator('.level-seg button[data-level="input"]')).toHaveAttribute('aria-pressed', 'true');
+  expect(await offered()).not.toContain(cam4);
   expectOk(await a.control({ cmd: 'sources.level', level: 'all' }));
 
   // split dialog: the ramp has no tile borders; a dragged line moves the tiles
-  await page.locator('.src:not(.derived) .camsplit-open').last().click();
+  // "Split …" sits in the card's ⋯ menu
+  await page.locator(`#source-list .src[data-idx="${st.sources.findIndex((x) => x.id === mvId)}"] .src-head .pop-trigger`).click();
+  await page.locator('.src-menu:popover-open .camsplit-open').click();
   const dlg = page.locator('dialog.camsplit');
   await expect(dlg).toBeVisible();
   await dlg.locator('[data-find-seams]').click();
@@ -113,5 +127,5 @@ test('Ebene Kamera/Eingang in der Kopfleiste (#262), Raster im Dialog', async ()
   await dlg.getByRole('button', { name: 'Kameras anlegen' }).click();
   // camera 2 starts at 60 % now: its tile picture from the bridge is 0.4 × 1920 = 768 wide
   expectOk(await a.control({ cmd: 'camera.select', camera: 2 }));
-  await until(async () => { const c = (await cams()).list; return c.length === 4 && c[1].bridge && Math.abs(c[1].width - 768) <= 2 ? c : false; }, 60_000, 'Kachel 2 nach dem Ziehen');
+  await until(async () => { const c = (await cams()).list; return c.length === 4 && c[1].bridge && Math.abs(c[1].width - 768) <= 2 ? c : false; }, 60_000, 'Kachel 2 nach dem Ziehen').catch(async (e) => { console.log('C2', JSON.stringify((await cams()).list), JSON.stringify((await a.state()).panels)); throw e; });
 });

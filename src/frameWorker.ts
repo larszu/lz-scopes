@@ -30,10 +30,12 @@ export interface FrameMeta {
   av?: [number, number][];
 }
 
-type In = { type: 'open'; url: string; delayMs?: number; unpackV210?: boolean } | { type: 'ack' } | { type: 'close' } | { type: 'send'; data: string };
+type In = { type: 'open'; url: string; delayMs?: number; unpackV210?: boolean } | { type: 'ack' } | { type: 'tileAck' } | { type: 'close' } | { type: 'send'; data: string };
 export type Out =
   | { type: 'text'; data: string }
   | { type: 'bin'; data: ArrayBuffer; meta?: FrameMeta }
+  /** a tile picture (#217, server/tiles.mjs): acknowledged with 'tileAck' like a frame with 'ack' */
+  | { type: 'tile'; data: ArrayBuffer }
   | { type: 'error' } | { type: 'close' };
 
 const post = (m: Out, transfer: Transferable[] = []) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m, transfer);
@@ -65,6 +67,23 @@ function offer(data: ArrayBuffer, meta: Omit<FrameMeta, 'replaced'>, pts: number
   }
   queue(data, meta);
 }
+/**
+ * Tile pictures (#217): like the main picture, only the newest one per tile waits here and one is
+ * on its way to the main thread at a time. Without this a busy page received every tile frame of
+ * the bridge (several MB per picture) and its message queue grew until it stopped answering.
+ */
+const tileWaiting = new Map<number, ArrayBuffer>();
+let tileInflight = false, tileNext = 0;
+function flushTile() {
+  if (tileInflight || !tileWaiting.size) return;
+  // round robin over the tile indices, so one busy tile cannot starve the others
+  const keys = [...tileWaiting.keys()].sort((a, b) => a - b);
+  const k = keys.find((x) => x >= tileNext) ?? keys[0];
+  const data = tileWaiting.get(k)!;
+  tileWaiting.delete(k); tileNext = k + 1; tileInflight = true;
+  post({ type: 'tile', data }, [data]);
+}
+
 /** A/V samples not yet handed over (kept across replaced frames) */
 let av: [number, number][] = [];
 
@@ -172,8 +191,9 @@ function open(url: string) {
     if (info?.proto === 2) {
       const head = new DataView(buf, 0, 16);
       const magic = String.fromCharCode(head.getUint8(0), head.getUint8(1), head.getUint8(2), head.getUint8(3));
-      // sound and tile pictures (#217, server/tiles.mjs) pass as they are
-      if (magic === 'LZA1' || magic.startsWith('LZT')) { post({ type: 'bin', data: buf }, [buf]); return; }
+      if (magic === 'LZA1') { post({ type: 'bin', data: buf }, [buf]); return; }
+      // tile pictures (#217, server/tiles.mjs): the newest per tile, one at a time
+      if (magic.startsWith('LZT')) { tileWaiting.set(head.getUint8(3), buf); flushTile(); return; }
       const n = head.getUint32(4, true), hv = head.getFloat64(8, true); // H.264: bridge clock (ms), LZV1: PTS (s)
       if (magic === 'LZHK' || magic === 'LZHD') { decode(buf, magic === 'LZHK', n, hv); return; }
       if (magic !== 'LZV1' || !info) return;
@@ -204,6 +224,7 @@ self.onmessage = (e: MessageEvent<In>) => {
   const m = e.data;
   if (m.type === 'open') { unpackV210 = !!m.unpackV210; delay = m.delayMs && m.delayMs > 0 ? new DelayBuffer(m.delayMs) : null; open(m.url); }
   else if (m.type === 'ack') { inflight = false; flush(); }
+  else if (m.type === 'tileAck') { tileInflight = false; flushTile(); }
   else if (m.type === 'send') { if (ws?.readyState === WebSocket.OPEN) ws.send(m.data); }
   else if (m.type === 'close') { const s = ws; ws = null; s?.close(); decoder?.close(); decoder = null; self.close(); }
 };

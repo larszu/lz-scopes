@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import dgram from 'node:dgram';
-import { type App, freePort, launchApp, until } from './app';
+import { type App, freePort, launchApp, until, lastCard } from './app';
 
 // ST 2110-30/-40 end to end (#226, #227, #232) over the loopback interface: this test sends
 // generated RTP (no real 2110 sender here) – L24 stereo, 1 kHz at −18 dBFS on both channels,
@@ -53,7 +53,7 @@ test('ST 2110-30 aus dem Netz: Dialog → Bridge → Lautheit, Zähler, pcap', a
     }, 60_000, 'Lautheit −18 LUFS und Paketzähler');
     expect(audio.st2110!.flows[0].audio!.order).toEqual(['ST']);
     // pcap snapshot from the card, then the download link
-    await page.locator('#source-list .src').last().locator('[data-st2110="snapshot"]').click();
+    await (await lastCard(page)).locator('[data-st2110="snapshot"]').click();
     const link = page.locator('#source-list [data-st2110="file"]');
     await expect(link).toBeVisible({ timeout: 30_000 });
     const href = await link.getAttribute('href');

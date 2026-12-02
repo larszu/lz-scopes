@@ -29,6 +29,7 @@ import { writeSdp } from './sdp.mjs';
 import { createClock } from './clock.mjs';
 import { taiMinusUtc } from '../leap.mjs';
 import { blitsValue, glitsGate } from '../idents.mjs';
+import { AV_FLASH_S, avCodeBits, avCodeCells, avTone } from '../avcode.mjs';
 
 /** Formats offered (ST 2110-20 fmtp values). `small` is for tests only. */
 export const VIDEO_FORMATS = {
@@ -109,12 +110,34 @@ export const frameAt = (t, rate, epochSec) => Number(((BigInt(epochSec) * BigInt
 
 // ---- flows: each yields a schedule of { at, buf } per period n
 
+/** UTC second (Unix) and the phase in it for a time `at` s after the PTP epoch second `epochSec`. */
+export function utcSecond(epochSec, at) {
+  const tai = epochSec + at, utc = tai - taiMinusUtc(tai * 1000 - 37000);
+  return { sec: Math.floor(utc), phase: utc - Math.floor(utc) };
+}
+
+/**
+ * A/V marker picture (#236, server/avcode.mjs): white for the flash, else black with the second
+ * counter as a row of cells. Same row(i) form as barsPicture (Cb Y0 Cr Y1 …, 10-bit narrow range).
+ */
+export function avPicture(width, height, value) {
+  const row = (y) => { const r = new Uint16Array(width * 2); for (let x = 0; x < width; x += 2) r.set([512, y, 512, y], x * 2); return r; };
+  const black = row(64), white = row(940);
+  if (value === 'flash') return () => white;
+  const cells = avCodeCells(width, height, value), code = row(64);
+  for (const c of cells) if (c.on) for (let x = c.x; x < Math.min(width, c.x + c.w); x++) code[x * 2 + 1] = 940;
+  const y0 = cells[0].y, y1 = cells[0].y + cells[0].h;
+  return (i) => (i >= y0 && i < y1 ? code : black);
+}
+
 /**
  * ST 2110-20 video flow (static picture: payloads built once, headers per packet). `sampling`
  * YCbCr-4:2:2 (default), YCbCr-4:4:4 or RGB; `depth` 8, 10 or 12; `packing` 'row' (one SRD per
- * packet) or 'block' (packets filled across row ends, up to 3 SRDs, as UHD senders do).
+ * packet) or 'block' (packets filled across row ends, up to 3 SRDs, as UHD senders do). `signal:
+ * 'avsync'` sends the A/V marker instead of bars (#236, 4:2:2 only): a white frame at every whole UTC
+ * second, then the second counter; the payloads are built once per second.
  */
-export function videoFlow({ format = 'small', depth = 10, matrix = 'bt709', sampling = 'YCbCr-4:2:2', packing = 'row', pt = 96, tp = '2110TPN', maxUdp = STD_UDP } = {}) {
+export function videoFlow({ format = 'small', depth = 10, matrix = 'bt709', sampling = 'YCbCr-4:2:2', packing = 'row', pt = 96, tp = '2110TPN', maxUdp = STD_UDP, signal = 'bars' } = {}) {
   const f = VIDEO_FORMATS[format];
   if (!f) throw new Error(`unknown format ${format}`);
   const pgroup = pgroupOf(sampling, depth);
@@ -131,14 +154,27 @@ export function videoFlow({ format = 'small', depth = 10, matrix = 'bt709', samp
     return packSamples(full, depth);
   };
   const payloads = packetizeFrame(fmt, (r) => { const k = pic(r); if (!rows.has(k)) rows.set(k, rowBytes(k)); return rows.get(k); });
+  const basePayloads = payloads;
   const m = model({ rate: f.rate, height: f.height, interlace: f.interlace, tp, npackets: payloads.length });
   const flow = {
     kind: 'video', format, width: f.width, height: f.height, rate: f.rate, interlace: f.interlace, sampling, depth, pt, tp, packing: fmt.mode,
     colorimetry: matrix === 'bt2020' ? 'BT2020' : 'BT709', tcs: 'SDR', npackets: payloads.length, model: m,
-    picture: pic,
+    picture: pic, signal,
+  };
+  // A/V marker: payloads per picture kind, the counter picture rebuilt when the second changes
+  const av = new Map();
+  const avPayloads = (key) => {
+    if (!av.has(key)) {
+      if (av.size > 2) for (const k of av.keys()) if (k !== 'flash') { av.delete(k); break; }
+      const p = avPicture(f.width, f.height, key), cache = new Map();
+      av.set(key, packetizeFrame(fmt, (r) => { const k = p(r); if (!cache.has(k)) cache.set(k, packRow422(k, depth)); return cache.get(k); }));
+    }
+    return av.get(key);
   };
   flow.period = (n, epochSec) => {
     const a = alignment(n, f.rate, epochSec);
+    let payloads = basePayloads;
+    if (signal === 'avsync') { const u = utcSecond(epochSec, a.at); payloads = avPayloads(u.phase < AV_FLASH_S ? 'flash' : u.sec % 65536); }
     const tsField2 = f.interlace ? alignment(2 * n + 1, { num: f.rate.num * 2, den: f.rate.den }, epochSec).ts : a.ts;
     const tvd = a.at + m.troffset;
     return payloads.map((p, j) => ({ at: tvd + m.tpr(j) - m.trs / 2, marker: p.marker, ts: p.field ? tsField2 : a.ts, payload: p.payload }));
@@ -153,6 +189,7 @@ export function videoFlow({ format = 'small', depth = 10, matrix = 'bt709', samp
  * - 'glits': GLITS on every channel pair (1 kHz, L/R interruptions, server/idents.mjs);
  * - 'blits': EBU BLITS in 5.1 order L R C LFE Ls Rs on the first six channels (channel-order 51,
  *   further channels silent), `levelDb` is the −18 dBFS reference.
+ * - 'avsync': the A/V beep at every whole UTC second plus the second counter (#236).
  * The time of every sample counts from the SMPTE epoch, so all generators of a plant are in phase.
  */
 export function audioFlow({ channels = 2, freq = 1000, levelDb = -18, signal = 'tone', ptimeMs = channels > 8 ? 0.125 : 1, pt = 97 } = {}) {
@@ -165,9 +202,20 @@ export function audioFlow({ channels = 2, freq = 1000, levelDb = -18, signal = '
   // one cycle of the signal in samples: the tone repeats every second, GLITS every 4 s, BLITS every 13.4 s
   const cycle = BigInt(signal === 'blits' ? 643200 : signal === 'glits' ? 192000 : 48000);
   const flow = { kind: 'audio', channels, freq, levelDb, signal, ptimeMs, pt, rate, samplesPerPacket: spp, channelOrder: signal === 'blits' && channels === 6 ? '51' : null };
+  let bits = { v: -1, b: [] };
   flow.period = (n, epochSec) => {
     const { at, ts } = alignment(n, rate, epochSec, 48000);
     const b = Buffer.alloc(channels * spp * 3);
+    if (signal === 'avsync') {
+      // whole UTC seconds: the 48 kHz sample index since the epoch counts whole TAI seconds too
+      for (let s = 0; s < spp; s++) {
+        const u = utcSecond(epochSec, at + s / 48000), k = Math.round(u.phase * 48000) % 48000, val = u.sec % 65536;
+        if (bits.v !== val) bits = { v: val, b: avCodeBits(val) };
+        const v = Math.round(amp * avTone(val, k, 48000, bits.b));
+        for (let c = 0; c < channels; c++) b.writeIntBE(v, (s * channels + c) * 3, 3);
+      }
+      return [{ at, marker: false, ts, payload: b }];
+    }
     // sample index since the epoch modulo one cycle keeps the phase continuous
     const first = (BigInt(n) * BigInt(spp)) % cycle;
     for (let s = 0; s < spp; s++) {
@@ -187,7 +235,7 @@ export function audioFlow({ channels = 2, freq = 1000, levelDb = -18, signal = '
   flow.periodLength = spp / 48000;
   return flow;
 }
-export const AUDIO_SIGNALS = ['tone', 'glits', 'blits'];
+export const AUDIO_SIGNALS = ['tone', 'glits', 'blits', 'avsync'];
 
 const parity10 = (v8) => { let p = 0; for (let i = 0; i < 8; i++) p ^= (v8 >> i) & 1; return (v8 & 0xff) | (p << 8) | ((p ^ 1) << 9); };
 

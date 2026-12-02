@@ -1,8 +1,9 @@
 import './vendor/dockview.css';
 import {
   $, button, checkbox, chip, field, filePicker, groupedSelect, h, hint, iconButton, download, modal, numberInput, openModal, popover, row,
-  link, select, settingControl, tabs, settingsForm, slider, statusDot, table, textInput, applySetting, describeSettings, kicker, type Kid, type Option, type PopoverEl, type Setting,
+  link, select, settingControl, picker, type PickItem, tabs, settingsForm, slider, statusDot, table, textInput, applySetting, describeSettings, kicker, type Kid, type Option, type PopoverEl, type Setting,
 } from './ui';
+import { groupSources, shortFormat, sourceGroup, type SourceGroup } from './sourceList';
 import './style.css';
 import { DEFAULT_SCHEME, DEFAULT_THEME, SCHEMES, THEMES, applyScheme, applyTheme, currentSignet, isScheme, isTheme, type SchemePref, type UiTheme } from './theme';
 import { DISPLAY_LABELS, FALSE_COLOR_PRESETS, falseColorName, GAMUTS, HDR_PREVIEW_LABELS, HLG_PEAKS, HLG_SURROUND_REF, LUMA, detectDisplay, setHlgSurround, transferLabel, type DisplaySpace, type GamutId, type HdrPreview } from './color';
@@ -29,22 +30,27 @@ import { DEFAULT_SURFACE, SURFACE_RES, TOP_VIEW, type SurfaceAxis, type SurfaceS
 import { DEFAULT_CRT, PERSIST_CHOICES, PHOSPHORS, type CrtSettings, type Phosphor } from './crt';
 import type { Command } from '../server/control.mjs';
 import type { GenConfig } from './audio/dsp/signals';
-import { audioPanelSettings, audioRow, audioSourceControls, mountGenerator } from './audio/ui';
+import { burstName } from './audio/dsp/s337';
+import { audioPanelSettings, audioRow, audioSourceControls, mountGenerator, setDolbyEDecoder } from './audio/ui';
+import { dolbyEUrl, linkDolbyE } from './audio/dolbyeLink';
+import { setAvPathProvider } from './audio/panels';
 import { setClockHooks } from './clock/panel';
 import { genlockPanelSettings, setGenlockBridge } from './genlock';
 import { simulcastPanelSettings } from './simulcastPanel';
 import { encoderPanelSettings } from './encoderPanel';
 import { lensPanelSettings } from './lensPanel';
 import { sdiPanelSettings } from './sdiPanel';
+import { CAPTION_PICKS, isCaptionPick, type CaptionPick } from './ancStream';
 import { clockPanelSettings } from './clock/ui';
 import { generator } from './audio/io';
 import { PATTERNS, RESOLUTIONS, patternById } from './patterns';
 import { addUserImages, favouritePatterns, isFavourite, loadUserPatterns, onUserPatternsChange, setFavourite } from './userPatterns';
 import { openAvClip } from './avClip';
 import { openTestImages, openTestVideos, type TestMediaHost } from './testMedia';
+import { attachHeadSwipe } from './headSwipe';
 import { PRESETS, createDock, panelId, panelIdx, presetIcon } from './dock';
 import { attachLongPress } from './longPress';
-import { WIDGET_SCOPES, decodeWorkspace, encodeWorkspace, freeName, iframeSnippet, nextName, shareFromHash, shareUrl, widgetUrl } from './workspace';
+import { WIDGET_SCOPES, decodeWorkspace, encodeWorkspace, freeName, iframeSnippet, linkSources, nextName, readLinkSources, shareFromHash, shareUrl, widgetUrl, type LinkSources } from './workspace';
 import { applySysProfile, sysProfileAvailable, sysProfileSection } from './sysprofile';
 import { openPerfTest } from './perfTest';
 import { openEventLog, openValueCards } from './opsUi';
@@ -57,6 +63,8 @@ import { lightControlState } from './opple/target';
 import { isLight, LIGHT_SCOPES, lightPanelSettings } from './opple/panelSettings';
 import { ledSettings, pictureSize } from './led/wall';
 import { Renderer, type PictureMode, type SkinRange } from './renderer';
+import { gsSettingsRows, zoneSettingsRows } from './greenscreen/ui';
+import { isZoneMode } from './greenscreen/zones';
 import { GREEN_DEFAULT } from './match/core';
 import { greenSettings, matchPanelSettings, targetEditor, type MatchUi } from './match/ui';
 import { openChartCorners } from './match/chartUi';
@@ -64,7 +72,7 @@ import { bindBridgeField, normaliseBridge } from './bridgeField';
 import { streamRoute } from './streamRoute';
 import { openSt2110Dialog, st2110Row } from './st2110';
 import { openSt2110GenDialog } from './st2110Gen';
-import { addAja, ajaRow, addCaptureDevice, addDeckLink, addNdi, NDI_NOTICE, deckLinkRow, decodeRow, deviceRow as bridgeDeviceRow, ndiRow, folderButton, interlaceRow, STILL_WORKFLOW, type BridgeUi } from './bridgeInputs';
+import { addAja, ajaRow, addCaptureDevice, addDeckLink, addNdi, addWincap, wincapRow, NDI_NOTICE, deckLinkRow, decodeRow, deviceRow as bridgeDeviceRow, ndiRow, folderButton, interlaceRow, STILL_WORKFLOW, type BridgeUi } from './bridgeInputs';
 import { LatencyMeter } from './latency';
 import { debugFlags } from './frameLink';
 import { DEFAULT_LOW_LATENCY, LL_STATS, LL_WIDTHS, describeLowLatency, effectiveWidth, type LowLatencyConfig } from './lowLatency';
@@ -84,6 +92,7 @@ import { ShadingControl, SIM_URL } from './shading/ui';
 import { T as SHADING_T } from './shading/text';
 import { guideMeasure, type GuideState } from './shading/guidePanel';
 import { GUIDE_STEPS, type GuideStep } from './shading/guide';
+import { liveTrigger } from './shading/live';
 import { installFeedbackLog } from './feedback/log';
 import { checkGpu, openFeedback } from './feedback/dialog';
 import { hasHelp, helpCard, helpOn, setHelpOn } from './help/scopeHelp';
@@ -169,6 +178,13 @@ applyTheme(state.theme);
 applyScheme(state.scheme);
 const detected = detectDisplay();
 const sources: Source[] = [];
+/** Sidebar: cards unfolded, groups folded in, search text. A card starts folded (one row); a new source starts unfolded. */
+const srcOpen = new Set<string>();
+const GROUPS_KEY = 'lzs.srcGroupsClosed';
+const srcGroupClosed = new Set<SourceGroup>((() => { try { return JSON.parse(localStorage.getItem(GROUPS_KEY) ?? '[]'); } catch { return []; } })());
+let srcFilter = '';
+/** The search field appears from this many sources on. */
+const SRC_SEARCH_FROM = 8;
 let frozen = false;
 let fpsFrames = 0, displayFps = 0, fpsT = performance.now();
 
@@ -238,6 +254,7 @@ const side = h('aside', { class: 'side', id: 'side' },
   // scrolled out of sight below two expanded cards)
   h('div', { class: 'add-group found', id: 'found', hidden: true }),
   h('div', { class: 'add', id: 'add' }),
+  h('input', { type: 'search', class: 'src-search', id: 'source-search', hidden: true, placeholder: t('main.src.search'), 'aria-label': t('main.src.search'), autocomplete: 'off', oninput: (e: Event) => { srcFilter = (e.target as HTMLInputElement).value; renderSources(); } }),
   h('div', { id: 'source-list' }),
   h('div', { class: 'resolve-live', id: 'resolve-live', hidden: true }),
   h('details', { class: 'gen', id: 'gen-wrap' }, h('summary', {}, t('main.toneGen')), h('div', { id: 'gen' })),
@@ -552,6 +569,7 @@ function addSource(kind: SourceKind, name?: string, url = '', settings?: Partial
     renderSources();
   };
   sources.push(s);
+  srcOpen.add(s.id); // a new source is there to be set up: its card starts unfolded
   renderSources(); renderPanels(); save(); refreshMenu();
   return s;
 }
@@ -559,18 +577,29 @@ function addSource(kind: SourceKind, name?: string, url = '', settings?: Partial
 // platform shells open stream sources through this hook (src/streamRoute.ts; iOS auto streams)
 streamRoute.bindAdder((url, name) => { const s = addSource('stream', name, url); s.connectStream(url, bridgeUrl()); });
 
+// several paths of a service on one time axis (#236): every source with sound
+setAvPathProvider(() => sources.filter((s) => s.audio).map((s) => ({ name: s.name, a: s.audio! })));
+
+// Dolby E (#234): the pair goes up to the bridge, the decoded programs come back as a source
+setDolbyEDecoder((origin, pair, bits, programs) => {
+  const url = dolbyEUrl(pair, bits);
+  const s = addSource('stream', `Dolby E ${pair * 2 + 1}/${pair * 2 + 2}${programs ? ` (${programs})` : ''} · ${origin.name}`, url);
+  s.connectStream(url, bridgeUrl());
+  linkDolbyE(origin, s, pair, bits, () => sources.includes(s) && sources.includes(origin));
+});
+
 /**
  * A capture device (DeckLink, AJA, NDI, capture card) just went live: the unpinned panels switch to it,
  * and the test pattern closes – unless it is being output to a display right now (then it stays,
  * only the panels switch). Once per connection; a later manual switch back is left alone.
  */
 function deviceLive(s: Source) {
-  if (s.kind !== 'stream' || !/^(decklink|aja|ndi|device):/.test(s.url)) return;
+  if (s.kind !== 'stream' || !/^(decklink|aja|ndi|wincap|device):/.test(s.url)) return;
   // only panels without a real signal take it over (test pattern, nothing, a source that is gone);
   // a panel that already measures another camera stays on it (#252)
   for (const q of state.panels) {
     const cur = sources.find((x) => x.id === q.sourceId);
-    if (!q.pin && (!cur || cur.kind === 'pattern' || cur === s)) q.sourceId = s.id;
+    if (!q.pin && !inGroup(q) && (!cur || cur.kind === 'pattern' || cur === s)) q.sourceId = s.id;
   }
   if (!liveOutputs().size) for (const p of sources.filter((x) => x.kind === 'pattern')) removeSource(p);
   save(); renderPanels();
@@ -708,15 +737,43 @@ function followPanel(p: PanelState, idx: number | undefined) {
   save(); renderPanels();
 }
 
+/**
+ * One row per source: unfold arrow, status, number in its identity colour, name, short format and
+ * a ⋯ menu for the rare actions. Everything else sits in the body of the card (foldCard).
+ */
+function srcHead(s: Source, i: number, name: HTMLElement, actions: Kid[]): HTMLElement {
+  const fmt = s.status === 'error' ? t('main.src.error') : shortFormat(s);
+  const menu = popover({ label: '⋯', title: t('main.src.more'), cls: 'src-menu', align: 'end', content: () => actions });
+  menu.panel.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('button')) menu.close(); });
+  const toggle = iconButton('▸', t('main.src.fold'), () => {}, { attrs: { class: 'icon src-toggle', 'aria-expanded': String(srcOpen.has(s.id)) } });
+  const head = h('div', { class: 'src-head' }, toggle, statusDot(s.status),
+    h('span', { class: 'idx', style: `--src-col:${sourceColour(s)}` }, String(i + 1)), name,
+    h('span', { class: 'src-fmt', 'data-fmt': s.id, title: s.status === 'error' ? s.message : '' }, fmt), menu);
+  // a click on the row (not on a field or button) folds the card too
+  head.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('input, button, select, .pop')) toggle.click(); });
+  return head;
+}
+
+/** Wrap everything below the head in the body of the card and apply the unfolded state. */
+function foldCard(card: HTMLElement, s: Source): HTMLElement {
+  card.dataset.idx = String(sources.indexOf(s)); // position in the list: the groups reorder the cards
+  const head = card.firstElementChild as HTMLElement;
+  const body = h('div', { class: 'src-body' }, ...[...card.children].slice(1));
+  card.append(body);
+  const toggle = head.querySelector<HTMLButtonElement>('.src-toggle')!;
+  const apply = (open: boolean) => { card.classList.toggle('open', open); body.hidden = !open; toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open ? '▾' : '▸'; };
+  apply(srcOpen.has(s.id));
+  toggle.onclick = () => { if (srcOpen.has(s.id)) srcOpen.delete(s.id); else srcOpen.add(s.id); apply(srcOpen.has(s.id)); };
+  return card;
+}
+
 /** Card of a camera or a split: what it is made of; colour and chain belong to the input. */
 function derivedCard(s: CameraSource | SplitSource, i: number): HTMLElement {
-  const head = h('div', { class: 'src-head' },
-    statusDot(s.status),
-    h('span', { class: 'idx', style: `--src-col:${sourceColour(s)}` }, String(i + 1)),
+  const head = srcHead(s, i,
     s instanceof CameraSource
       ? h('input', { class: 'name', value: s.name, 'aria-label': t('main.sources'), onchange: (e: Event) => { s.name = (e.target as HTMLInputElement).value; save(); renderPanels(); } })
       : h('span', { class: 'name' }, s.name),
-    iconButton('✕', s instanceof CameraSource ? t('main.src.remove') : t('panel.splitOff'), () => (s instanceof CameraSource ? removeSource(s) : setSplit(s.panel, false))));
+    [button(s instanceof CameraSource ? t('main.src.remove') : t('panel.splitOff'), () => (s instanceof CameraSource ? removeSource(s) : setSplit(s.panel, false)), { variant: 'danger' })]);
   const card = h('div', { class: `src derived ${s.status}`, 'data-derived': s.kind }, head);
   if (s instanceof CameraSource) {
     const size = s.cropSize;
@@ -731,15 +788,14 @@ function derivedCard(s: CameraSource | SplitSource, i: number): HTMLElement {
       hint(t('cam.colour', { input: s.parent.name })));
   } else card.append(hint(t('split.card', { n: s.panel + 1 })));
   card.append(h('div', { class: 'msg', 'data-msg': s.id, role: s.status === 'error' ? 'alert' : null }, s.message));
-  return card;
+  return foldCard(card, s);
 }
 
 /** A control row with a layout class: 'opts' = grid of short selects, 'stack' = one long select per line. */
 function classRow(cls: 'opts' | 'stack', ...kids: Parameters<typeof row>) { const r = row(...kids); r.classList.add(cls); return r; }
 
 function renderSources() {
-  const pb = playbackBar();
-  $('#source-list').replaceChildren(...(pb ? [pb] : []), ...sources.map((s, i) => {
+  const cards = sources.map((s, i) => {
     if (isDerived(s)) return derivedCard(s, i);
     const set = s.settings;
     const upd = (patch: Partial<SourceSettings>, reconnect = false) => {
@@ -749,19 +805,17 @@ function renderSources() {
     };
     const running = s.status === 'live' || s.status === 'connecting';
     const card = h('div', { class: `src ${s.status}` },
-      h('div', { class: 'src-head' },
-        statusDot(s.status),
-        h('span', { class: 'idx', style: `--src-col:${sourceColour(s)}` }, String(i + 1)),
+      srcHead(s, i,
         h('input', { class: 'name', value: s.name, 'aria-label': t('main.sources'), onchange: (e: Event) => { s.name = (e.target as HTMLInputElement).value; save(); renderPanels(); } }),
-        s.kind !== 'audio' && button(t('cam.split'), () => openSplitDialog(s), { small: true, title: t('cam.splitTitle'), attrs: { class: 'btn mini camsplit-open' } }),
-        iconButton('✕', t('main.src.remove'), () => removeSource(s))),
+        [s.kind !== 'audio' && button(t('cam.split'), () => openSplitDialog(s), { title: t('cam.splitTitle'), attrs: { class: 'btn camsplit-open' } }),
+          button(t('main.src.remove'), () => removeSource(s), { variant: 'danger' })]),
     );
     if (s.kind === 'stream') {
       const urlIn = textInput(s.url, () => {}, { placeholder: 'rtsp://user:pass@host:554/stream', mono: true, onEnter: () => connect(), attrs: { class: 'url' } });
       const connect = () => { s.url = streamRoute.normalise(urlIn.value.trim()); urlIn.value = s.url; save(); s.connectStream(s.url, bridgeUrl()); };
       const bridgeUi: BridgeUi = {
         http: () => bridgeUrl().replace(/^ws/, 'http'), hud: alertHud, upd,
-        connect: (url, name) => { urlIn.value = url; if (name) s.name = name; if (url !== s.url) { s.settings.device = {}; if (/^(decklink|aja|ndi|folder|file):/.test(url)) s.settings.depth = 16; if (url.startsWith('decklink:')) s.settings.deckLinkBits ??= 10; if (url.startsWith('aja:')) s.settings.ajaBits ??= 10; } connect(); renderSources(); },
+        connect: (url, name) => { urlIn.value = url; if (name) s.name = name; if (url !== s.url) { s.settings.device = {}; if (/^(decklink|aja|ndi|wincap|folder|file):/.test(url)) s.settings.depth = 16; if (url.startsWith('decklink:')) s.settings.deckLinkBits ??= 10; if (url.startsWith('aja:')) s.settings.ajaBits ??= 10; } connect(); renderSources(); },
       };
       card.append(
         row(urlIn),
@@ -792,7 +846,7 @@ function renderSources() {
             button(p, () => { urlIn.value = `test:${p}`; connect(); }, { small: true, title: t('main.src.testN', { name: p }) })),
             // devices (DeckLink, AJA, NDI®, ST 2110, capture devices) are added from "+ Quelle" and "Gefunden" (#221)
             folderButton(bridgeUi, (window as unknown as { lzsDesktop?: DesktopApi }).lzsDesktop?.watchFolder))),
-        ...[bridgeDeviceRow(s, bridgeUi, renderSources), blackmagicCameraHint(s.url.startsWith('device:') ? s.url.replace(/#.*$/, '') : '', s), deckLinkRow(s, bridgeUi), ajaRow(s, bridgeUi), ndiRow(s), st2110Row(s, bridgeUi), decodeRow(s, bridgeUi), interlaceRow(s, bridgeUi)].filter((x): x is Node => !!x),
+        ...[bridgeDeviceRow(s, bridgeUi, renderSources), blackmagicCameraHint(s.url.startsWith('device:') ? s.url.replace(/#.*$/, '') : '', s), deckLinkRow(s, bridgeUi), ajaRow(s, bridgeUi), ndiRow(s), wincapRow(s), st2110Row(s, bridgeUi), decodeRow(s, bridgeUi), interlaceRow(s, bridgeUi)].filter((x): x is Node => !!x),
         ...(sourceFfmpegText(s.url, bridgeHealth) ? [h('p', { class: 'hint', 'data-ffmpeg-source': '' }, sourceFfmpegText(s.url, bridgeHealth))] : []),
       );
     } else if (s.url === SIM_URL) {
@@ -841,8 +895,27 @@ function renderSources() {
     card.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); card.classList.add('drop'); } });
     card.addEventListener('dragleave', () => card.classList.remove('drop'));
     card.addEventListener('drop', (e) => { card.classList.remove('drop'); const f = [...(e.dataTransfer?.files ?? [])]; if (f.length && isLutFile(f[0])) { e.preventDefault(); loadLutInto(s, f[0], e.shiftKey ? 'lut2' : 'lut1'); } });
-    return card;
-  }));
+    return foldCard(card, s);
+  });
+  const q = srcFilter.trim().toLowerCase();
+  const search = $<HTMLInputElement>('#source-search');
+  search.hidden = sources.length < SRC_SEARCH_FROM;
+  if (search.hidden && srcFilter) { srcFilter = ''; search.value = ''; }
+  const match = (s: Source) => !q || `${s.name} ${s.url} ${shortFormat(s)}`.toLowerCase().includes(q);
+  const pb = playbackBar();
+  const groups = groupSources(sources, (s) => ({ kind: s.kind, url: s.url, derived: isDerived(s) }));
+  const grouped = groups.length > 1;
+  const parts = groups.map((g) => {
+    const rows = g.items.filter((x) => match(x.item)).map((x) => cards[x.index]);
+    if (!rows.length) return null;
+    const closed = grouped && !q && srcGroupClosed.has(g.group);
+    const name = t(`main.srcg.${g.group}` as 'main.srcg.devices');
+    return h('section', { class: `src-group${closed ? ' closed' : ''}`, 'data-group': g.group },
+      grouped && h('button', { type: 'button', class: 'src-ghead', 'aria-expanded': String(!closed), title: t('main.srcg.toggle', { name }), onclick: () => { if (srcGroupClosed.has(g.group)) srcGroupClosed.delete(g.group); else srcGroupClosed.add(g.group); try { localStorage.setItem(GROUPS_KEY, JSON.stringify([...srcGroupClosed])); } catch { /* ignore */ } renderSources(); } },
+        h('span', { class: 'src-gcaret', 'aria-hidden': 'true' }, closed ? '▸' : '▾'), h('span', { class: 'src-gname' }, name), h('span', { class: 'src-gcount' }, String(rows.length))),
+      h('div', { class: 'src-gbody', hidden: closed }, ...rows));
+  }).filter((x): x is HTMLElement => !!x);
+  $('#source-list').replaceChildren(...(pb ? [pb] : []), ...(parts.length ? parts : [h('p', { class: 'hint' }, t('main.src.noMatch'))]));
 }
 
 /** Source cards whose "Colour" block is open (kept across rebuilds of the list). */
@@ -1197,6 +1270,7 @@ function addSourceOfKind(kind: string) {
     case 'aja': return addAjaSource();
     case 'device': return addBridgeSource(addCaptureDevice, {});
     case 'ndi': return addBridgeSource(addNdi, { depth: 16 });
+    case 'wincap': return addBridgeSource(addWincap, { depth: 16 });
     // ST 2110-30/-31/-40 from the network (#226): the dialog builds the st2110: URL
     case 'st2110': return openSt2110Dialog({
       http: () => bridgeUrl().replace(/^ws/, 'http'), hud: alertHud, upd: () => {},
@@ -1215,14 +1289,19 @@ function addSourceOfKind(kind: string) {
  * The "+ Quelle" bar, in groups (UX analysis 11/2026, #221): devices, network, files & this
  * computer, test & sound. Built after start-up, because it asks the desktop app.
  */
+const ADD_KEY = 'lzs.addClosed';
+const addClosed = () => { try { return !!localStorage.getItem(ADD_KEY); } catch { return false; } };
 function renderAddMenu() {
+  $('#add').classList.toggle('closed', addClosed());
   const b = (kind: string, label: string, title = '') => button(label, () => addSourceOfKind(kind), { title, small: true });
   const group = (label: string, ...kids: HTMLElement[]) => h('div', { class: 'add-group' }, h('span', { class: 'add-label' }, label), h('div', { class: 'add-btns' }, ...kids));
   $('#add').replaceChildren(
-    h('span', { class: 'add-title' }, t('main.add.source')),
+    // the buttons fold away once the sources are set up (kept per user)
+    h('button', { type: 'button', class: 'add-title', 'aria-expanded': String(!addClosed()), title: t('main.add.fold'), onclick: () => { try { localStorage.setItem(ADD_KEY, addClosed() ? '' : '1'); } catch { /* ignore */ } renderAddMenu(); } }, `${addClosed() ? '▸' : '▾'} ${t('main.add.source')}`),
     group(t('main.add.gDevices'), b('decklink', 'Blackmagic DeckLink', t('main.add.decklinkTitle')), b('aja', 'AJA', t('main.add.ajaTitle')),
       b('device', t('main.add.device'), t('main.add.deviceTitle')), b('webcam', t('main.add.webcam'), t('main.add.webcamTitle'))),
     group(t('main.add.gNetwork'), b('stream', t('main.add.stream'), t('menu.src.streamTitle')), b('ndi', 'NDI®', `${t('bridgeui.ndiTitle')} ${NDI_NOTICE}`),
+      b('wincap', t('main.add.wincap'), t('bridgeui.wincapTitle')),
       b('st2110', 'ST 2110…', t('st2110.buttonTitle')), b('st2110gen', t('gen2110.button'), t('gen2110.buttonTitle')),
       b('resolve', 'DaVinci Resolve', t('main.add.resolveTitle'))),
     group(t('main.add.gFiles'),
@@ -1323,6 +1402,8 @@ function panelElement(idx: number): HTMLElement {
     const head = h('div', { class: 'phead', 'data-panel': String(idx), ondblclick: () => toggleSolo(idx),
       oncontextmenu: (e: Event) => { e.preventDefault(); views.get(idx)?.pop?.open(); } });
     const el = h('div', { class: 'panel', 'data-panel': String(idx) }, head, body);
+    // swipe up / down on the head = full screen and back (#185)
+    attachHeadSwipe(head, () => dock.isMaximized(idx), () => toggleSolo(idx));
     // double click: reset a zoomed view, otherwise solo
     body.addEventListener('dblclick', (e) => { if ((e.target as HTMLElement).closest('.zoomchip')) return; resetView(idx); });
     shading.attach(body, idx, p);
@@ -1372,15 +1453,26 @@ function fillHead(v: PanelView) {
       const m = parseScopeMenu(val);
       p.scope = m.scope; if (m.picture) p.picture = m.picture; p.view = undefined; if (m.scope === 'vector' || m.scope === 'hls' || m.scope === 'cie') p.colorize = true; save(); fillHead(v); dock.setTitle(idx);
     }, '', { 'aria-label': t('ui.scope') }),
-    multi && groupedSelect(p.follow !== undefined && followable.includes(p.follow) ? `follow:${p.follow}` : panelSource(p)?.id ?? '', [
-      ['', sources.map((s, i) => [s.id, `${i + 1} ${s.name}`] as [string, string])],
-      ...(followable.length ? [[t('panel.followGroup'), followable.map((j) => [`follow:${j}`, t('panel.followPanel', { n: j + 1 })] as [string, string])] as [string, [string, string][]]] : []),
-      [t('panel.allPanels'), sources.map((s, i) => [`all:${s.id}`, t('panel.allPanelsTo', { n: i + 1, name: s.name })] as [string, string])],
-    ], (val) => (val.startsWith('all:') ? switchAll(val.slice(4)) : val.startsWith('follow:') ? followPanel(p, Number(val.slice(7))) : switchSource(p, val)), t('panel.sourceTitle'), { class: 'srcsel', style: `--src-col:${sourceColour(panelSource(p))}` }),
+    multi && picker({
+      value: p.follow !== undefined && followable.includes(p.follow) ? `follow:${p.follow}` : panelSource(p)?.id ?? '',
+      title: t('panel.sourceTitle'), cls: 'srcsel', style: `--src-col:${sourceColour(panelSource(p))}`, recentKey: 'lzs.recentSources',
+      searchLabel: t('panel.srcSearch'), recentLabel: t('panel.srcRecent'), emptyLabel: t('panel.srcNone'),
+      items: [
+        ...groupSources(sources, (s) => ({ kind: s.kind, url: s.url, derived: isDerived(s) })).flatMap((g) => g.items).map(({ item: s, index: i }): PickItem => ({ value: s.id, label: `${i + 1} ${s.name}`, group: t(`main.srcg.${sourceGroup({ kind: s.kind, url: s.url, derived: isDerived(s) })}` as 'main.srcg.devices'), colour: sourceColour(s), status: s.status, meta: shortFormat(s) })),
+        ...followable.map((j): PickItem => ({ value: `follow:${j}`, label: t('panel.followPanel', { n: j + 1 }), group: t('panel.followGroup') })),
+        ...sources.map((s, i): PickItem => ({ value: `all:${s.id}`, label: t('panel.allPanelsTo', { n: i + 1, name: s.name }), group: t('panel.allPanels') })),
+      ],
+      onChange: (val) => (val.startsWith('all:') ? switchAll(val.slice(4)) : val.startsWith('follow:') ? followPanel(p, Number(val.slice(7))) : switchSource(p, val)),
+    }),
     // A/B split in one click (#177); ⚙ holds B, the line and "other panels follow"
     p.scope === 'picture' && iconButton('◧', splitOn(p) ? t('panel.splitOff') : t('panel.splitOn'), () => setSplit(idx, !splitOn(p)), { pressed: splitOn(p), attrs: { class: `icon splitbtn${splitOn(p) ? ' on' : ''}` } }),
     stageChip(p),
     multi && iconButton('📌', p.pin ? t('panel.pinned') : t('panel.pin'), () => { p.pin = !p.pin; save(); fillHead(v); }, { pressed: !!p.pin, attrs: { class: `icon pin${p.pin ? ' on' : ''}` } }),
+    // source group (#238): one click goes A → B → C → D → none; the members of a group share their source
+    multi && iconButton(inGroup(p) ? p.group! : '◫', inGroup(p) ? t('panel.groupOf', { group: p.group! }) : t('panel.group'), () => {
+      const next = inGroup(p) ? PANEL_GROUPS[PANEL_GROUPS.indexOf(p.group as typeof PANEL_GROUPS[number]) + 1] ?? '' : PANEL_GROUPS[0];
+      setGroup(p, next);
+    }, { pressed: inGroup(p), attrs: { class: `icon srcgroup${inGroup(p) ? ' on' : ''}`, 'data-group': p.group ?? '' } }),
   ].filter((x): x is HTMLElement => !!x));
   (opts.firstChild as HTMLElement).replaceChildren(...[latencyChip(p), cameraChip(p), roiChip(p)].filter((x): x is HTMLElement => !!x));
   if (!v.pop || v.popScope !== p.scope) {
@@ -1715,6 +1807,9 @@ function panelSettings(p: PanelState): Node[] {
     global(SET.skinHue);
     rows.push(hint(t('skinall.hint')));
   }
+  if (p.scope === 'greenscreen') {
+    rows.push(...gsSettingsRows(p.gs, { set: (patch, rebuild) => { p.gs = { ...p.gs, ...patch }; save(); if (rebuild) refreshPanelSettings(p); }, sources, http: () => bridgeUrl().replace(/^ws/, 'http') }));
+  }
   if (p.scope === 'drift') {
     const dr = p.drift ?? {};
     const chosen = new Set(dr.sources ?? []);
@@ -1755,17 +1850,26 @@ function panelSettings(p: PanelState): Node[] {
     rows.push(hint(t('wshading.hint')));
   }
   if (p.scope === 'shguide') {
-    const g = p.shguide ?? {}, step = g.step ?? 'black', done = g.done ?? [];
+    const g = p.shguide ?? {}, step = g.step ?? GUIDE_STEPS[0], done = g.done ?? [];
     const setG = (patch: Partial<GuideState>) => { p.shguide = { ...p.shguide, ...patch }; save(); refreshPanelSettings(p); };
     const idx = GUIDE_STEPS.indexOf(step);
     row(t('shguide.stepLabel'), select(step, GUIDE_STEPS.map((s, i) => [s, `${i + 1} ${t(`shguide.step.${s}` as Key)}`] as [string, string]), (v) => setG({ step: v as GuideStep })));
     row('', button(t('shguide.back'), () => setG({ step: GUIDE_STEPS[Math.max(0, idx - 1)] }), { small: true, disabled: idx === 0 }),
       button(t('shguide.next'), () => setG({ done: [...new Set([...done, step])], step: GUIDE_STEPS[Math.min(GUIDE_STEPS.length - 1, idx + 1)] }), { attrs: { 'data-shguide-next': '' } }));
+    // auto setup at the CCU (#211): ABB / AWB at the Touch Shading target, the next steps check it
+    if (step === 'autoSetup') {
+      const fire = (cmd: 'autoBlackBalance' | 'autoWhiteBalance', key: 'abb' | 'awb') => {
+        const ok = liveTrigger(cmd);
+        setG({ auto: { ...g.auto, ...(ok ? { [key]: Date.now(), failed: false } : { failed: true }) } });
+      };
+      row(t('shguide.autoLabel'), button(t('shguide.autoBlack'), () => fire('autoBlackBalance', 'abb'), { small: true, title: t('shguide.autoBlackTitle'), attrs: { 'data-shguide-abb': '' } }),
+        button(t('shguide.autoWhite'), () => fire('autoWhiteBalance', 'awb'), { small: true, title: t('shguide.autoWhiteTitle'), attrs: { 'data-shguide-awb': '' } }));
+    }
     if (step === 'black' || step === 'blackBal' || step === 'flare') row(t('shguide.closedLabel'), button(t('shguide.remember'), () => {
       const s = panelSource(p), m = s ? guideMeasure(s) : null;
       if (m?.area) setG({ closed: { r: m.area.r, g: m.area.g, b: m.area.b, y: m.area.y } });
     }, { small: true, title: t('shguide.rememberTitle') }), h('span', { class: 'hint' }, g.closed ? t('shguide.closedSet', { y: (g.closed.y * 100).toFixed(1) }) : t('shguide.closedNone')));
-    row('', button(t('shguide.restart'), () => setG({ step: 'black', done: [], closed: undefined }), { small: true }));
+    row('', button(t('shguide.restart'), () => setG({ step: GUIDE_STEPS[0], done: [], closed: undefined, auto: undefined }), { small: true }));
     rows.push(hint(t('shguide.hint')));
   }
   if (p.scope === 'noise') {
@@ -1776,7 +1880,9 @@ function panelSettings(p: PanelState): Node[] {
     row(t('panel.hdr10'), button(t('panel.hdr10Reset'), () => { panelSource(p)?.resetLightLevel(); }, { small: true, title: t('panel.hdr10Title') }));
   }
   if (p.scope === 'picture') {
-    row('Overlay', select(p.picture, [['normal', t('panel.ov.normal')], ['false', t('settings.scopes.falseColour')], ['zebra', 'Zebra'], ['clip', 'Clipping'], ['skin', t('panel.ov.skin')], ['green', t('panel.ov.green')], ['luma', 'Luma'], ['gamut', t('panel.ov.gamut')], ['r103', 'EBU R 103'], ['neutral', t('panel.ov.neutral')], ['peaking', t('focus.overlay')]], (v) => { p.picture = v as PictureMode; save(); refreshHeads(); }));
+    row('Overlay', select(p.picture, [['normal', t('panel.ov.normal')], ['false', t('settings.scopes.falseColour')], ['zebra', 'Zebra'], ['clip', 'Clipping'], ['skin', t('panel.ov.skin')], ['green', t('panel.ov.green')], ['luma', 'Luma'], ['gamut', t('panel.ov.gamut')], ['r103', 'EBU R 103'], ['neutral', t('panel.ov.neutral')], ['peaking', t('focus.overlay')],
+      ['zone916', t('scope.ov.zone916')], ['zone45', t('scope.ov.zone45')], ['zone11', t('scope.ov.zone11')], ['thirds', t('scope.ov.thirds')], ['letterbox', t('scope.ov.letterbox')]], (v) => { p.picture = v as PictureMode; save(); refreshHeads(); refreshPanelSettings(p); }));
+    if (isZoneMode(p.picture)) rows.push(...zoneSettingsRows(p.picture, p.zone?.ratio, (r) => { p.zone = { ...p.zone, ratio: r }; save(); }, { http: () => bridgeUrl().replace(/^ws/, 'http') }));
     const ab = p.ab ?? { mode: 'off' as const, b: 'stage:cst', pos: 0.5, gain: 4 };
     const setAb = (patch: Partial<NonNullable<PanelState['ab']>>, rebuild = false) => {
       const wasOn = splitOn(p);
@@ -1824,6 +1930,7 @@ function panelSettings(p: PanelState): Node[] {
     }
     row(t('panel.clock'), checkbox(!!p.clockOverlay, t('panel.clockText'), (v) => { p.clockOverlay = v; save(); }, t('panel.clockTitle')));
     row(t('panel.fps'), checkbox(!!p.fpsOverlay, t('panel.fpsText'), (v) => { p.fpsOverlay = v; save(); }, t('panel.fpsTitle')));
+    row(t('captions.row'), select(p.captions ?? 'off', captionOptions(panelSource(p), p.captions), (v) => { p.captions = isCaptionPick(v) ? v : 'off'; save(); }, t('captions.title')));
     global(SET.display);
     global(SET.hdrPreview);
     row(t('main.src.audio'), checkbox(p.audioBar !== false, t('panel.audioBar'), (v) => { p.audioBar = v; save(); refreshHeads(); }, t('panel.audioBarTitle')));
@@ -1836,6 +1943,16 @@ function panelSettings(p: PanelState): Node[] {
   if (scatter) global(SET.precision);
   if (WIDGET_SCOPES.includes(p.scope)) row(t('main.wg.row'), button(t('main.wg.button'), () => widgetDialog(p), { small: true, title: t('main.wg.buttonTitle') }));
   return rows;
+}
+
+/** Caption choices of a picture panel (#235): 608 channels, 708 services, teletext (newest subtitle page and the pages seen). */
+function captionOptions(src: Source | null, cur: CaptionPick | undefined): [string, string][] {
+  const name = (k: CaptionPick) => (k === 'off' ? t('captions.off') : k.startsWith('cc') ? `608 ${k.toUpperCase()}` : k.startsWith('s') ? t('captions.service', { n: k.slice(1) }) : t('captions.teletext'));
+  const opts: [string, string][] = CAPTION_PICKS.map((k) => [k, name(k)]);
+  const pages = new Set([...(src?.anc?.teletext.seen.keys() ?? [])]);
+  if (cur?.startsWith('tt:')) pages.add(cur.slice(3));
+  for (const pg of [...pages].sort()) opts.push([`tt:${pg}`, t('captions.page', { page: pg })]);
+  return opts;
 }
 
 function refreshHeads() { views.forEach(fillHead); }
@@ -1881,15 +1998,29 @@ function toggleSolo(idx: number) {
   dock.toggleMaximize(idx);
 }
 
-/** Switching the source in one panel switches every panel that is not pinned. */
+/** Source groups of panels (#238): letters A to D. */
+const PANEL_GROUPS = ['A', 'B', 'C', 'D'] as const;
+const inGroup = (p: PanelState) => !!p.group && (PANEL_GROUPS as readonly string[]).includes(p.group);
+/** Switching the source in one panel changes only this panel – and the panels of its group, which are bound together. */
 function switchSource(from: PanelState, id: string) {
   // only this panel (#252): several signals side by side are the point of a multi-panel layout
   from.sourceId = id; delete from.follow;
+  if (inGroup(from)) for (const q of state.panels) if (q.group === from.group) { q.sourceId = id; delete q.follow; }
   save(); renderPanels();
 }
-/** Every panel that is not pinned shows this source (the old behaviour, now an explicit command). */
+/** Put a panel into a group (or out of it with ''); it takes the source its group already shows. */
+function setGroup(p: PanelState, group: string) {
+  if (!group || !(PANEL_GROUPS as readonly string[]).includes(group)) delete p.group;
+  else {
+    p.group = group;
+    const mate = state.panels.find((q) => q !== p && q.group === group && q.sourceId);
+    if (mate) { p.sourceId = mate.sourceId; delete p.follow; }
+  }
+  save(); renderPanels();
+}
+/** Every panel that is not pinned (and not bound in a group) shows this source (the old behaviour, now an explicit command). */
 function switchAll(id: string) {
-  for (const q of state.panels) if (!q.pin) { q.sourceId = id; delete q.follow; }
+  for (const q of state.panels) if (!q.pin && !inGroup(q)) { q.sourceId = id; delete q.follow; }
   save(); renderPanels();
 }
 
@@ -2132,6 +2263,8 @@ function updateSourceText() {
   for (const s of sources) {
     const el = document.querySelector<HTMLElement>(`[data-msg="${s.id}"]`);
     if (el && el.textContent !== s.message) el.textContent = s.message;
+    const fm = document.querySelector<HTMLElement>(`[data-fmt="${s.id}"]`), ft = s.status === 'error' ? t('main.src.error') : shortFormat(s);
+    if (fm && fm.textContent !== ft) fm.textContent = ft;
   }
 }
 
@@ -2263,7 +2396,7 @@ function drawAll(now: number) {
     strips.set(s, { step: Math.min(had?.step ?? Infinity, so.step), span: Math.max(had?.span ?? 0, so.count * so.step) });
     if (so.wave === 'luma' || (so.wave === 'auto' && !s.audio)) s.sampleHistory(now);
   }
-  strips.forEach(({ step, span }, s) => s.sampleStills(now, Math.ceil(span / step), step));
+  strips.forEach(({ step, span }, s) => s.sampleStills(now, Math.ceil(span / step) + 1, step));
 
   // CRT persistence still fading: redraw those panels although nothing else changed
   for (const k of renderer.settling) panelSigs.delete(Number(k.slice(1)));
@@ -2443,6 +2576,8 @@ interface LayoutConfig {
   settings: Pick<Persisted, 'unit' | 'tint' | 'skin' | 'green' | 'falsePreset' | 'zebra' | 'zebraLow' | 'display' | 'hdrPreview' | 'maxSamples' | 'targets' | 'stage'> & { theme?: UiTheme };
   /** CST/LUT chain per source, by source name (LUT files themselves stay in the browser's LUT store) */
   chains?: Record<string, ChainSettings>;
+  /** only in a share link (#238): the names of the sources the panels show, never their addresses */
+  link?: LinkSources;
   saved: string;
 }
 function loadLayouts(): Record<string, LayoutConfig> {
@@ -2577,9 +2712,49 @@ function linkDialog(title: string, items: [label: string, text: string][], note:
   ] });
 }
 
+/**
+ * The configuration as it goes into a link: the panels without this computer's source ids, and the
+ * sources that the bridge names (network inputs, DeckLink, NDI, files …) by name (#238). A stream
+ * address (rtsp://user:pw@…) never goes along.
+ */
+function shareConfig(cfg: LayoutConfig): LayoutConfig {
+  const link = linkSources(cfg.panels.map((p) => {
+    const s = sources.find((x) => x.id === p.sourceId);
+    return s ? { name: s.name, url: s.kind === 'pattern' ? `pattern:${s.pattern.id}` : s.url } : null;
+  }));
+  return { ...cfg, panels: cfg.panels.map((p) => ({ ...p, sourceId: '' })), ...(link.sources.length ? { link } : {}) };
+}
+
 async function shareWorkspace(name: string, cfg: LayoutConfig) {
-  const url = shareUrl(appBase(), await encodeWorkspace(name, cfg));
-  linkDialog(t('main.ws.shareTitle', { name }), [[t('main.ws.link'), url]], t('main.ws.linkHint'));
+  const shared = shareConfig(cfg);
+  const url = shareUrl(appBase(), await encodeWorkspace(name, shared));
+  linkDialog(t('main.ws.shareTitle', { name }), [[t('main.ws.link'), url]], shared.link ? t('main.ws.linkHintNames', { n: shared.link.sources.length }) : t('main.ws.linkHint'));
+}
+
+/**
+ * Sources a link names: those this bridge knows are added (or reused) and given to the panels;
+ * the others stay empty. Returns how many names were not known here.
+ */
+async function bindLinkSources(link: LinkSources | null): Promise<number> {
+  if (!link?.sources.length) return 0;
+  let known: Record<string, boolean> = {};
+  try {
+    const q = link.sources.map((x) => `url=${encodeURIComponent(x.url)}`).join('&');
+    const r = await fetch(`${bridgeUrl().replace(/^ws/, 'http')}/api/known-sources?${q}`);
+    if (r.ok) known = ((await r.json()) as { known: Record<string, boolean> }).known;
+  } catch { /* no bridge: nothing to name */ }
+  const ids = link.sources.map((x) => {
+    if (!known[x.url]) return '';
+    const have = sources.find((s) => (s.kind === 'pattern' ? `pattern:${s.pattern.id}` : s.url) === x.url);
+    if (have) return have.id;
+    if (x.url.startsWith('pattern:')) { const s = addSource('pattern', x.name); s.pattern.id = x.url.slice(8); void startLocal(s); return s.id; }
+    const s = addSource('stream', x.name, x.url);
+    s.connectStream(x.url, bridgeUrl());
+    return s.id;
+  });
+  link.panels.forEach((k, i) => { if (k >= 0 && ids[k] && state.panels[i]) { state.panels[i].sourceId = ids[k]; delete state.panels[i].follow; } });
+  save(); renderPanels();
+  return ids.filter((x) => !x).length;
 }
 
 /** Same arrangement and scopes (the save date does not count). */
@@ -2594,12 +2769,16 @@ async function openSharedWorkspace() {
   if (!got) { alertHud(t('main.ws.badLink')); return; }
   const cfg = got.config as unknown as LayoutConfig;
   cfg.saved ||= new Date().toISOString();
+  // names of sources (not addresses) – read defensively, kept out of the stored workspace
+  const link = readLinkSources(cfg.link);
+  delete cfg.link;
   const all = loadLayouts();
   keepActiveWorkspace(all);
   const n = all[got.name] && sameLayout(all[got.name], cfg) ? got.name : freeName(got.name, Object.keys(all));
   all[n] = cfg; storeLayouts(all);
   applyLayout(cfg); state.layoutName = n; save(); renderHeader();
-  alertHud(t('main.ws.opened', { name: n }));
+  const missing = await bindLinkSources(link);
+  alertHud(missing ? t('main.ws.openedMissing', { name: n, n: missing }) : t('main.ws.opened', { name: n }));
 }
 
 /** Link and iframe code that shows this panel's scope alone (src/widget.ts). */
@@ -2766,7 +2945,7 @@ function execute(c: Command): unknown {
     case 'state': return controlState();
     case 'source.select': {
       const s = need(findSource(c.source), `Source ${c.source} not found`);
-      if (c.panel !== undefined) { const q = state.panels[panelIndex(c.panel)]; q.sourceId = s.id; delete q.follow; }
+      if (c.panel !== undefined) { const q = state.panels[panelIndex(c.panel)]; q.sourceId = s.id; delete q.follow; if (inGroup(q)) for (const m of state.panels) if (m.group === q.group) { m.sourceId = s.id; delete m.follow; } }
       else state.panels.forEach((p) => { p.sourceId = s.id; delete p.follow; });
       save(); renderPanels();
       return { source: s.name };
@@ -2787,6 +2966,14 @@ function execute(c: Command): unknown {
       setSplit(i, mode(splitOn(p)), b);
       return { panel: i + 1, split: splitOn(p), b: p.ab?.b };
     }
+    case 'panel.captions': {
+      const i = panelIndex(c.panel), p = state.panels[i];
+      if (p.scope !== 'picture') throw new Error(`Panel ${i + 1} is not a picture panel`);
+      const raw = String(c.captions), v = /^tt:/i.test(raw) ? `tt:${raw.slice(3).toUpperCase()}` : raw.toLowerCase();
+      if (!isCaptionPick(v)) throw new Error(`Captions ${c.captions} unknown`);
+      p.captions = v; save();
+      return { panel: i + 1, captions: v };
+    }
     case 'panel.follow': {
       const i = panelIndex(c.panel);
       if (c.follow === 0) { followPanel(state.panels[i], undefined); return { panel: i + 1, follow: null }; }
@@ -2794,6 +2981,11 @@ function execute(c: Command): unknown {
       if (state.panels[j].scope !== 'picture') throw new Error(`Panel ${j + 1} is not a picture panel`);
       followPanel(state.panels[i], j);
       return { panel: i + 1, follow: j + 1 };
+    }
+    case 'panel.group': {
+      const i = panelIndex(c.panel);
+      setGroup(state.panels[i], c.group === 'none' ? '' : String(c.group));
+      return { panel: i + 1, group: state.panels[i].group ?? null };
     }
     case 'layout.preset': {
       const keys = Object.keys(PRESETS), r = c.preset;
@@ -2998,7 +3190,15 @@ function audioState() {
       return { avMeanMs: r1(h.meanMs), avMinMs: r1(h.minMs), avMaxMs: r1(h.maxMs), avDriftMsPerHour: r1(h.driftMsPerHour), avPairs: h.pairs, avBeyondDetect: h.beyondDetect, avBeyondAccept: h.beyondAccept, avSince: h.from };
     })(),
     /** ST 337 data in channel pairs (#234): pair 1 = channels 1/2 */
-    nonPcm: a.s337.result(a.fs).map((b) => ({ pair: b.pair + 1, type: b.name, dataType: b.dataType, bits: b.bits, stream: b.stream, codec: b.bsi?.codec ?? null, mode: b.bsi?.mode ?? null, dialnorm: b.bsi?.dialnorm ?? null })),
+    nonPcm: a.s337.result(a.fs).map((b) => ({
+      pair: b.pair + 1, type: b.name, dataType: b.dataType, bits: b.bits, stream: b.stream, codec: b.bsi ? burstName(b) : null, mode: b.bsi?.mode ?? null, dialnorm: b.bsi?.dialnorm ?? null,
+      // E-AC-3 + JOC (Dolby Atmos): object count; Dolby E: program configuration (#234)
+      objects: b.bsi?.objects ?? null,
+      dolbyE: b.dolbyE ? { programs: b.dolbyE.programs, config: b.dolbyE.config, channels: b.dolbyE.channels, fps: b.dolbyE.fps } : null,
+      sadm: b.sadm ?? null,
+    })),
+    /** S-ADM from 2110-41 of the same service (#234) */
+    sadm: a.sadm,
     identProblems: id.findings.filter((f) => f.level === 'bad').map((f) => f.text),
   };
 }
@@ -3031,7 +3231,7 @@ function controlState() {
     preset: state.layout,
     layouts: Object.keys(loadLayouts()).sort((a, b) => a.localeCompare(b)),
     presets: Object.entries(PRESETS).map(([key, l], i) => ({ index: i + 1, key, label: l.label })),
-    panels: dock.openIdx().map((i) => ({ panel: i + 1, scope: state.panels[i].scope, source: panelSource(state.panels[i])?.name ?? '' })),
+    panels: dock.openIdx().map((i) => ({ panel: i + 1, scope: state.panels[i].scope, source: panelSource(state.panels[i])?.name ?? '', ...(inGroup(state.panels[i]) ? { group: state.panels[i].group } : {}) })),
     maximized: maximizedPanel(),
     scene: sc ? { id: sc.id, name: sc.name } : null,
     scenes: state.scenes.map((s) => ({ id: s.id, name: s.name, elements: s.elements.length })),
@@ -3114,6 +3314,7 @@ for (const saved of state.sources) {
   }
   [saved.settings.chain?.lut1, saved.settings.chain?.lut2].forEach((n) => { if (n) ensureLut(n); });
   const s = addSource(saved.kind, saved.name, saved.url, saved.settings);
+  srcOpen.delete(s.id); // restored cards start folded: one row each
   restored.push(s);
   if (saved.pattern) Object.assign(s.pattern, saved.pattern);
   if (saved.audioIn) Object.assign(s.audioIn, saved.audioIn);

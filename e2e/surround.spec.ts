@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp, singlePanel, until } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, openCard } from './app';
 
 // Surround luminance in the HLG system gamma (#201). The maths is in test/hlgsurround.test.ts;
 // here it is the wiring: the setting arrives through the control API, and the nits scale says
@@ -43,7 +43,7 @@ test('Umfeldleuchtdichte: die nits-Skala sagt, welchen Raum sie annimmt', async 
   // read the pattern as HLG, then the system gamma applies
   // the card can be rebuilt while the pattern starts (slow CI): choose HLG until it sticks
   await until(async () => {
-    const card = page.locator('#source-list .src').first();
+    const card = await openCard(page.locator('#source-list .src').first());
     const d = card.locator('details.src-colour');
     if (!(await d.evaluate((e) => (e as HTMLDetailsElement).open))) await d.locator('> summary').click();
     const sel = card.locator('select').filter({ has: page.locator('option[value="hlg"]') }).first();

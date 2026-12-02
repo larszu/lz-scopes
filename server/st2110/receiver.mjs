@@ -29,6 +29,8 @@ import { VideoAssembler } from './video.mjs';
 import { SdiAssembler } from './sdi.mjs';
 import { VideoTiming, FlowStats } from './timing.mjs';
 import { createClock } from './clock.mjs';
+import { RingCapture, epochNs, ipv4Udp, pcapRecord } from '../pcap.mjs';
+import { followRingFile } from './inputRing.mjs';
 
 const isMulticast = (a) => /^(22[4-9]|23\d)\./.test(a ?? '');
 
@@ -61,11 +63,12 @@ export function pktRecord({ leg = 0, hardware = true, sec, ns, datagram }) {
 /**
  * Opens a picture flow from an SDP text. Callbacks: onInfo(info), onFrame(buf, meta), onError(msg).
  * `socketFactory` and `clock` exist for tests; `ingest: true` opens no socket (packets come through
- * ingest(), with the receive times of whoever captured them).
+ * ingest(), with the receive times of whoever captured them). onRaw(leg index, datagram, rinfo, leg)
+ * sees every received packet of every leg (pcap tap, #232; rinfo null for packets of the helper).
  */
 export class Receiver {
-  constructor(sdpText, { iface = '', ingest = false, onInfo = () => {}, onFrame = () => {}, onError = () => {}, clock = createClock(), socketFactory = () => dgram.createSocket({ type: 'udp4', reuseAddr: true }), rxHelper = rxHelperPath() } = {}) {
-    Object.assign(this, { iface, ingestOnly: ingest, onInfo, onFrame, onError, clock, socketFactory, rxHelper });
+  constructor(sdpText, { iface = '', ingest = false, onInfo = () => {}, onFrame = () => {}, onError = () => {}, onRaw = null, clock = createClock(), socketFactory = () => dgram.createSocket({ type: 'udp4', reuseAddr: true }), rxHelper = rxHelperPath() } = {}) {
+    Object.assign(this, { iface, ingestOnly: ingest, onInfo, onFrame, onError, onRaw, clock, socketFactory, rxHelper });
     this.rx = null; this.rxFallback = null;
     // ST 2110-22 (JPEG XS) when the SDP has no uncompressed picture
     const { primary, secondary } = pictureFlows(sdpText);
@@ -125,7 +128,7 @@ export class Receiver {
     return new Promise((ok) => {
       const s = this.socketFactory();
       s.on('error', (e) => this.onError(`UDP ${leg.port}: ${e.message}`));
-      s.on('message', (buf) => this.receive(index, buf, this.clock.now()));
+      s.on('message', (buf, rinfo) => { this.onRaw?.(index, buf, rinfo, leg); this.receive(index, buf, this.clock.now()); });
       const mc = isMulticast(leg.group);
       // binding to the group filters other groups on the same port (Linux, macOS); Windows needs 0.0.0.0
       s.bind({ port: leg.port, address: mc && process.platform !== 'win32' ? leg.group : '0.0.0.0', exclusive: false }, () => {
@@ -146,7 +149,7 @@ export class Receiver {
     if (!this.rxHelper) return false;
     const rx = new RxHelper(this.rxHelper, {
       legs, iface: this.iface, epochSec: this.clock.epochSec,
-      onPacket: (leg, buf, t, pkt) => this.ingest(leg, buf, t, pkt.kind === 'hardware' ? 'hardware' : 'software'),
+      onPacket: (leg, buf, t, pkt) => { this.onRaw?.(leg, buf, null, legs[leg]); this.ingest(leg, buf, t, pkt.kind === 'hardware' ? 'hardware' : 'software'); },
       onError: (m) => this.onError(m),
     });
     try { await rx.start(); this.rx = rx; return true; } catch (e) {
@@ -232,6 +235,13 @@ async function main(argv) {
   const file = arg('--sdp-file');
   const iface = arg('--iface') ?? '';
   const ingest = arg('--ingest') === 'stdin';
+  // pcap ring (#232): switched on and off by a control file of the bridge (inputRing.mjs)
+  const ringDir = arg('--ring-dir'), ringFile = arg('--ring-file');
+  const ringCtl = ringDir && ringFile ? followRingFile(ringFile, (w) => new RingCapture({ dir: ringDir, seconds: w.seconds, maxBytes: w.mb * 1024 * 1024 })) : null;
+  const tap = ringCtl ? (_i, buf, rinfo, leg) => {
+    const ring = ringCtl.ring;
+    if (ring) ring.add(pcapRecord(epochNs(), ipv4Udp({ src: rinfo?.address ?? '0.0.0.0', srcPort: rinfo?.port ?? 0, dst: leg.group, dstPort: leg.port, payload: buf })));
+  } : null;
   if (!file) { record('ERR ', { message: 'ST 2110 receiver: --sdp-file missing' }); process.exit(2); }
   let rx = null, last = '';
   const open = async () => {
@@ -243,7 +253,7 @@ async function main(argv) {
     if (!text.trim()) { record('STAT', { message: 'Network input not connected – no SDP active', code: 'st2110.noSdp' }); return; }
     try {
       rx = new Receiver(text, {
-        iface, ingest,
+        iface, ingest, onRaw: tap,
         onInfo: (info) => record('INFO', info),
         onFrame: (b) => record('FRAM', b),
         onError: (m) => record('STAT', { message: m, code: 'st2110.socket', params: { reason: m } }),
@@ -264,13 +274,14 @@ async function main(argv) {
     }));
   }
   watchFile(file, { interval: 250 }, () => { open(); });
+  if (ringCtl) { ringCtl.sync(); watchFile(ringFile, { interval: 250 }, () => ringCtl.sync()); }
   const timer = setInterval(() => {
     if (!rx) return;
     const st = rx.status();
     record('STAT', { message: 'ST 2110 counters', code: 'st2110.stats', params: st });
     if (rx.clock.now() - Math.max(rx.lastPacketAt, rx.started) > 2) record('STAT', { message: `No packets on ${st.group}:${st.port}`, code: 'st2110.noPackets', params: { group: String(st.group), port: st.port } });
   }, 1000);
-  const end = () => { clearInterval(timer); unwatchFile(file); rx?.stop(); process.exit(0); };
+  const end = () => { clearInterval(timer); unwatchFile(file); if (ringFile) unwatchFile(ringFile); ringCtl?.stop(); rx?.stop(); process.exit(0); };
   process.on('SIGTERM', end); process.on('SIGINT', end);
 }
 

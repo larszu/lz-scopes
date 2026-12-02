@@ -39,6 +39,7 @@ import lens from './en/lens';
 import sdi from './en/sdi';
 import net from './en/net';
 import ops from './en/ops';
+import greenscreen from './en/greenscreen';
 
 
 import tools from './en/tools';
@@ -91,6 +92,7 @@ export const en = {
   ...sdi,
   ...net,
   ...ops,
+  ...greenscreen,
 };
 
 export type Key = keyof typeof en;

@@ -1,4 +1,4 @@
-// Native capture helpers (DeckLink, AJA, NDI) → bridge. A helper is a separate executable
+// Native capture helpers (DeckLink, AJA, NDI, Windows HDR screen capture) → bridge. A helper is a separate executable
 // that writes records to stdout (helper protocol, docs/frame-protocol.md):
 //
 //   4 × ASCII tag | uint32 LE payload length | payload
@@ -10,6 +10,11 @@
 //   FPTS  int64 LE               (optional, before FRAM: stream time of the picture in 1/48000 s)
 //   AUDI  int64 LE + s32le       (optional: time of the first sample in 1/48000 s, then interleaved
 //                                 samples; channels/rate from INFO.audio {sampleRate, channels, format:"s32le"})
+//   VANC  JSON {packets}         (optional: every ancillary packet, on change or at most 4/s, #160)
+//   ANCF  JSON {pts, packets}    (optional, every frame: caption/time code/signalling packets with the
+//                                 frame's stream time in 1/48000 s, #235)
+//   VBIL  int64 LE + lines       (optional, SD: raw VBI lines – per line uint16 LE line number,
+//                                 uint16 LE sample count, 8-bit luma samples; #235)
 //   ERR   UTF-8 text, or JSON {message, code?, params?}   (fatal; the helper exits afterwards)
 //
 // The bridge feeds the frames into ffmpeg (rawvideo/v210 demuxer on stdin) and uses the
@@ -45,6 +50,27 @@ export const HELPER_PIXELS = {
   // compressed, so the size varies (bytes: only the scale for the write-queue limit)
   jpegxs: { args: ['-f', 'jpegxs_pipe'], bytes: (w, h) => w * h, variable: true },
 };
+
+/**
+ * VBIL record (#235) → {type:'vbi', pts (s), lines: [{line, data: base64 luma}]}. Lines without
+ * swing (black, flat) are left out: only lines that can carry teletext/captions go to the page.
+ * null when the record is malformed.
+ */
+export function vbiMessage(payload, minSwing = 40) {
+  if (payload.length < 8) return null;
+  const pts = Number(payload.readBigInt64LE(0)) / 48000;
+  const lines = [];
+  for (let o = 8; o + 4 <= payload.length;) {
+    const line = payload.readUInt16LE(o), n = payload.readUInt16LE(o + 2);
+    if (o + 4 + n > payload.length) return null;
+    const y = payload.subarray(o + 4, o + 4 + n);
+    let lo = 255, hi = 0;
+    for (const v of y) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (hi - lo >= minSwing && lines.length < 40) lines.push({ line, data: Buffer.from(y).toString('base64') });
+    o += 4 + n;
+  }
+  return { type: 'vbi', pts, lines };
+}
 
 /**
  * ffmpeg options before the helper input. Without them the v210 decoder runs frame threads, and
@@ -248,7 +274,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
   /** INFO.audio → packetizer (new one when the format changes), or null. */
   const audioFormat = (info) => {
     const a = info?.audio;
-    const ok = wantSound && a && a.format === 's32le' && [2, 8, 16, 32].includes(Number(a.channels)) && Number(a.sampleRate) === 48000;
+    const ok = wantSound && a && a.format === 's32le' && [2, 8, 16, 32, 64].includes(Number(a.channels)) && Number(a.sampleRate) === 48000;
     if (!ok) { aud = null; return null; }
     if (!aud || aud.channels !== Number(a.channels)) {
       const channels = Number(a.channels);
@@ -376,6 +402,14 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       let v;
       try { v = JSON.parse(payload.toString('utf8')); } catch { return; }
       if (Array.isArray(v.packets) && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'vanc', packets: v.packets.slice(0, 64) }));
+    } else if (tag === 'ANCF') {
+      // per-frame caption/time code/SCTE 104 packets (#235): decoded in the browser (src/ancStream.ts)
+      let v;
+      try { v = JSON.parse(payload.toString('utf8')); } catch { return; }
+      if (Array.isArray(v.packets) && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'anc', pts: Number.isFinite(v.pts) ? v.pts / 48000 : null, packets: v.packets.slice(0, 32) }));
+    } else if (tag === 'VBIL') {
+      const m = vbiMessage(payload);
+      if (m && m.lines.length && ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
     } else if (tag === 'FRAM') {
       if (phase && ctx.now) { const n = ctx.now(); phase.add(n.seconds, n.ref); }
       // pictures again: a "no input signal" from the lock-up phase no longer applies
@@ -419,6 +453,11 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
           return;
         }
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, ...toMsg(status), helper: helperStats, ...net }));
+        return;
+      } else if (m.code === 'wincap.stats') {
+        // Windows capture counters once a second (helpers/wincap): passed on as `helper`, no text
+        helperStats = m.params ?? {};
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, helper: helperStats }));
         return;
       } else if (m.code === 'ndi.stats') {
         // NDI counters once a second: losses go into `dropped`; text only while pictures get lost

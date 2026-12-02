@@ -2,7 +2,8 @@
 //   GET    /api/st2110                        inputs, generators, NMOS state
 //   PUT    /api/st2110/inputs/<id>            SDP as body (application/sdp or JSON {sdp}) → connect
 //   DELETE /api/st2110/inputs/<id>            disconnect
-//   POST   /api/st2110/generators             JSON {kind, format?, sampling?, depth?, packing?, channels?, signal?, freq?, levelDb?, fps?, host, port, host2?, port2?, ttl?, iface?}
+//   POST   /api/st2110/generators             JSON {kind, format?, sampling?, depth?, packing?, channels?, signal? (tone|glits|blits|avsync; video bars|avsync), freq?, levelDb?, fps?, host, port, host2?, port2?, ttl?, iface?}
+//                                             signal 'avsync' (video, audio): A/V marker with second counter (#236)
 //   PATCH  /api/st2110/generators/<id>        JSON {running?}
 //   DELETE /api/st2110/generators/<id>
 //   GET    /api/st2110/generators/<id>.sdp    SDP of a generator
@@ -10,6 +11,7 @@
 // the control token).
 
 import { NetInputs, INPUT_ID } from './inputs.mjs';
+import { InputRings } from './inputRing.mjs';
 import { NmosNode } from './nmos.mjs';
 import { Sender, videoFlow, audioFlow, ancFlow, sdiFlow, VIDEO_FORMATS } from './generator.mjs';
 
@@ -25,9 +27,9 @@ export function flowOf(spec) {
     if (spec.format && !(spec.format in VIDEO_FORMATS)) throw new Error(`format: one of ${Object.keys(VIDEO_FORMATS).join(', ')}`);
     if (spec.sampling !== undefined && !SAMPLINGS.includes(spec.sampling)) throw new Error(`sampling: ${SAMPLINGS.join(', ')}`);
     const depth = [8, 10, 12].includes(Number(spec.depth)) ? Number(spec.depth) : 10;
-    return videoFlow({ format: spec.format ?? '1080p25', depth, sampling: spec.sampling ?? 'YCbCr-4:2:2', packing: spec.packing === 'block' ? 'block' : 'row', matrix: spec.matrix === 'bt2020' ? 'bt2020' : 'bt709' });
+    return videoFlow({ format: spec.format ?? '1080p25', depth, sampling: spec.sampling ?? 'YCbCr-4:2:2', packing: spec.packing === 'block' ? 'block' : 'row', matrix: spec.matrix === 'bt2020' ? 'bt2020' : 'bt709', signal: spec.signal === 'avsync' ? 'avsync' : 'bars' });
   }
-  if (kind === 'audio') return audioFlow({ channels: Number(spec.channels) || 2, freq: Number(spec.freq) || 1000, signal: spec.signal ?? 'tone', levelDb: Number.isFinite(spec.levelDb) ? Math.min(0, spec.levelDb) : -18 });
+  if (kind === 'audio') return audioFlow({ channels: Number(spec.channels) || 2, freq: Number(spec.freq) || 1000, signal: spec.signal === 'sine' ? 'tone' : spec.signal ?? 'tone', levelDb: Number.isFinite(spec.levelDb) ? Math.min(0, spec.levelDb) : -18 });
   if (kind === 'anc') {
     // 29.97 / 59.94 count drop frame (ST 12-1)
     const fps = String(spec.fps ?? '25');
@@ -107,6 +109,7 @@ export class St2110Service {
   constructor({ dir, inputs = 2 } = {}) {
     this.inputs = new NetInputs({ dir, count: inputs, onChange: (inp) => this.nmos?.inputChanged(inp) });
     this.generators = new GeneratorPool({ onChange: () => this.nmos?.changed(), onState: () => this.onGenerators?.() });
+    this.rings = new InputRings({ file: (id) => this.inputs.file(id) });
     this.nmos = null;
   }
   async startNmos({ port, host = '0.0.0.0', registry = '', mdns = true }) {

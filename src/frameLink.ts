@@ -19,7 +19,7 @@ export interface FrameSocket {
   readonly worker: boolean;
 }
 
-export function debugFlags(): { worker?: boolean; stats?: 'cpu' | 'gpu'; drawOnArrive?: boolean; preserveBuffer?: boolean; cpuFrameHz?: number; v210?: 'gpu' | 'worker' } {
+export function debugFlags(): { worker?: boolean; stats?: 'cpu' | 'gpu'; drawOnArrive?: boolean; preserveBuffer?: boolean; cpuFrameHz?: number; cpuReadback?: 'sync' | 'async'; v210?: 'gpu' | 'worker' } {
   try { return JSON.parse(localStorage.getItem('lz-scopes.debug') ?? '{}') ?? {}; } catch { return {}; }
 }
 

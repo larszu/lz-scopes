@@ -4,7 +4,7 @@ import dgram from 'node:dgram';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type App, expectOk, freePort, launchApp, own, SHIPPED_FFMPEG, singlePanel, until, which } from './app';
+import { type App, expectOk, freePort, lastCard, launchApp, own, SHIPPED_FFMPEG, singlePanel, until, which } from './app';
 import { avCodeCells, avTone } from '../server/avcode.mjs';
 
 // Sendeton (#234, #236) end to end, without hardware:
@@ -24,7 +24,7 @@ async function openStream(url: string) {
   // the source of an earlier test may still be live: wait for a new one
   const before = new Set((await a.state()).sources.map((x) => x.id));
   await page.locator('#add button', { hasText: /RTSP|Network|Stream/ }).first().click();
-  const input = page.locator('#source-list .src').last().locator('input.url');
+  const input = (await lastCard(page)).locator('input.url');
   await input.fill(url);
   await input.press('Enter');
   return until(async () => {

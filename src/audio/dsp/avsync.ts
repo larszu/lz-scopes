@@ -241,6 +241,9 @@ export class AvSyncMeter {
 
   reset() { this.flashes = []; this.main.beeps.length = 0; this.pairs.length = 0; this.done.clear(); for (const g of this.groups) { g.pairs.length = 0; g.done.clear(); g.det.beeps.length = 0; } this.version++; }
 
+  /** Flash and beep onsets found so far (PTS in s, newest last): ancillary sync pairs its events with them (#235). */
+  marks(): { flashes: readonly number[]; beeps: readonly number[] } { return { flashes: this.flashes.map((f) => f.t), beeps: this.main.beeps.map((b) => b.t) }; }
+
   /** Measure per channel group as well (#236): 'mix' = all channels together only. */
   setGroups(mode: AvGroupMode, channels: number) {
     if (mode === this.groupMode && (mode === 'mix' || this.groups.reduce((n, g) => n + g.channels.length, 0) === channels)) return;

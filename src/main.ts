@@ -1,8 +1,9 @@
 import './vendor/dockview.css';
 import {
   $, button, checkbox, chip, field, filePicker, groupedSelect, h, hint, iconButton, download, modal, numberInput, openModal, popover, row,
-  link, select, settingControl, tabs, settingsForm, slider, statusDot, table, textInput, applySetting, describeSettings, kicker, type Kid, type Option, type PopoverEl, type Setting,
+  link, select, settingControl, picker, type PickItem, tabs, settingsForm, slider, statusDot, table, textInput, applySetting, describeSettings, kicker, type Kid, type Option, type PopoverEl, type Setting,
 } from './ui';
+import { groupSources, shortFormat, sourceGroup, type SourceGroup } from './sourceList';
 import './style.css';
 import { DEFAULT_SCHEME, DEFAULT_THEME, SCHEMES, THEMES, applyScheme, applyTheme, currentSignet, isScheme, isTheme, type SchemePref, type UiTheme } from './theme';
 import { DISPLAY_LABELS, FALSE_COLOR_PRESETS, falseColorName, GAMUTS, HDR_PREVIEW_LABELS, HLG_PEAKS, HLG_SURROUND_REF, LUMA, detectDisplay, setHlgSurround, transferLabel, type DisplaySpace, type GamutId, type HdrPreview } from './color';
@@ -39,12 +40,14 @@ import { simulcastPanelSettings } from './simulcastPanel';
 import { encoderPanelSettings } from './encoderPanel';
 import { lensPanelSettings } from './lensPanel';
 import { sdiPanelSettings } from './sdiPanel';
+import { CAPTION_PICKS, isCaptionPick, type CaptionPick } from './ancStream';
 import { clockPanelSettings } from './clock/ui';
 import { generator } from './audio/io';
 import { PATTERNS, RESOLUTIONS, patternById } from './patterns';
 import { addUserImages, favouritePatterns, isFavourite, loadUserPatterns, onUserPatternsChange, setFavourite } from './userPatterns';
 import { openAvClip } from './avClip';
 import { openTestImages, openTestVideos, type TestMediaHost } from './testMedia';
+import { attachHeadSwipe } from './headSwipe';
 import { PRESETS, createDock, panelId, panelIdx, presetIcon } from './dock';
 import { attachLongPress } from './longPress';
 import { WIDGET_SCOPES, decodeWorkspace, encodeWorkspace, freeName, iframeSnippet, nextName, shareFromHash, shareUrl, widgetUrl } from './workspace';
@@ -60,13 +63,15 @@ import { lightControlState } from './opple/target';
 import { isLight, LIGHT_SCOPES, lightPanelSettings } from './opple/panelSettings';
 import { ledSettings, pictureSize } from './led/wall';
 import { Renderer, type PictureMode, type SkinRange } from './renderer';
+import { gsSettingsRows, zoneSettingsRows } from './greenscreen/ui';
+import { isZoneMode } from './greenscreen/zones';
 import { GREEN_DEFAULT } from './match/core';
 import { greenSettings, matchPanelSettings, targetEditor, type MatchUi } from './match/ui';
 import { openChartCorners } from './match/chartUi';
 import { bindBridgeField, normaliseBridge } from './bridgeField';
 import { streamRoute } from './streamRoute';
 import { openSt2110Dialog, st2110Row } from './st2110';
-import { addAja, ajaRow, addCaptureDevice, addDeckLink, addNdi, NDI_NOTICE, deckLinkRow, decodeRow, deviceRow as bridgeDeviceRow, ndiRow, folderButton, interlaceRow, STILL_WORKFLOW, type BridgeUi } from './bridgeInputs';
+import { addAja, ajaRow, addCaptureDevice, addDeckLink, addNdi, addWincap, wincapRow, NDI_NOTICE, deckLinkRow, decodeRow, deviceRow as bridgeDeviceRow, ndiRow, folderButton, interlaceRow, STILL_WORKFLOW, type BridgeUi } from './bridgeInputs';
 import { LatencyMeter } from './latency';
 import { debugFlags } from './frameLink';
 import { DEFAULT_LOW_LATENCY, LL_STATS, LL_WIDTHS, describeLowLatency, effectiveWidth, type LowLatencyConfig } from './lowLatency';
@@ -86,6 +91,7 @@ import { ShadingControl, SIM_URL } from './shading/ui';
 import { T as SHADING_T } from './shading/text';
 import { guideMeasure, type GuideState } from './shading/guidePanel';
 import { GUIDE_STEPS, type GuideStep } from './shading/guide';
+import { liveTrigger } from './shading/live';
 import { installFeedbackLog } from './feedback/log';
 import { checkGpu, openFeedback } from './feedback/dialog';
 import { hasHelp, helpCard, helpOn, setHelpOn } from './help/scopeHelp';
@@ -171,6 +177,13 @@ applyTheme(state.theme);
 applyScheme(state.scheme);
 const detected = detectDisplay();
 const sources: Source[] = [];
+/** Sidebar: cards unfolded, groups folded in, search text. A card starts folded (one row); a new source starts unfolded. */
+const srcOpen = new Set<string>();
+const GROUPS_KEY = 'lzs.srcGroupsClosed';
+const srcGroupClosed = new Set<SourceGroup>((() => { try { return JSON.parse(localStorage.getItem(GROUPS_KEY) ?? '[]'); } catch { return []; } })());
+let srcFilter = '';
+/** The search field appears from this many sources on. */
+const SRC_SEARCH_FROM = 8;
 let frozen = false;
 let fpsFrames = 0, displayFps = 0, fpsT = performance.now();
 
@@ -240,6 +253,7 @@ const side = h('aside', { class: 'side', id: 'side' },
   // scrolled out of sight below two expanded cards)
   h('div', { class: 'add-group found', id: 'found', hidden: true }),
   h('div', { class: 'add', id: 'add' }),
+  h('input', { type: 'search', class: 'src-search', id: 'source-search', hidden: true, placeholder: t('main.src.search'), 'aria-label': t('main.src.search'), autocomplete: 'off', oninput: (e: Event) => { srcFilter = (e.target as HTMLInputElement).value; renderSources(); } }),
   h('div', { id: 'source-list' }),
   h('div', { class: 'resolve-live', id: 'resolve-live', hidden: true }),
   h('details', { class: 'gen', id: 'gen-wrap' }, h('summary', {}, t('main.toneGen')), h('div', { id: 'gen' })),
@@ -554,6 +568,7 @@ function addSource(kind: SourceKind, name?: string, url = '', settings?: Partial
     renderSources();
   };
   sources.push(s);
+  srcOpen.add(s.id); // a new source is there to be set up: its card starts unfolded
   renderSources(); renderPanels(); save(); refreshMenu();
   return s;
 }
@@ -578,7 +593,7 @@ setDolbyEDecoder((origin, pair, bits, programs) => {
  * only the panels switch). Once per connection; a later manual switch back is left alone.
  */
 function deviceLive(s: Source) {
-  if (s.kind !== 'stream' || !/^(decklink|aja|ndi|device):/.test(s.url)) return;
+  if (s.kind !== 'stream' || !/^(decklink|aja|ndi|wincap|device):/.test(s.url)) return;
   // only panels without a real signal take it over (test pattern, nothing, a source that is gone);
   // a panel that already measures another camera stays on it (#252)
   for (const q of state.panels) {
@@ -721,15 +736,43 @@ function followPanel(p: PanelState, idx: number | undefined) {
   save(); renderPanels();
 }
 
+/**
+ * One row per source: unfold arrow, status, number in its identity colour, name, short format and
+ * a ⋯ menu for the rare actions. Everything else sits in the body of the card (foldCard).
+ */
+function srcHead(s: Source, i: number, name: HTMLElement, actions: Kid[]): HTMLElement {
+  const fmt = s.status === 'error' ? t('main.src.error') : shortFormat(s);
+  const menu = popover({ label: '⋯', title: t('main.src.more'), cls: 'src-menu', align: 'end', content: () => actions });
+  menu.panel.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('button')) menu.close(); });
+  const toggle = iconButton('▸', t('main.src.fold'), () => {}, { attrs: { class: 'icon src-toggle', 'aria-expanded': String(srcOpen.has(s.id)) } });
+  const head = h('div', { class: 'src-head' }, toggle, statusDot(s.status),
+    h('span', { class: 'idx', style: `--src-col:${sourceColour(s)}` }, String(i + 1)), name,
+    h('span', { class: 'src-fmt', 'data-fmt': s.id, title: s.status === 'error' ? s.message : '' }, fmt), menu);
+  // a click on the row (not on a field or button) folds the card too
+  head.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('input, button, select, .pop')) toggle.click(); });
+  return head;
+}
+
+/** Wrap everything below the head in the body of the card and apply the unfolded state. */
+function foldCard(card: HTMLElement, s: Source): HTMLElement {
+  card.dataset.idx = String(sources.indexOf(s)); // position in the list: the groups reorder the cards
+  const head = card.firstElementChild as HTMLElement;
+  const body = h('div', { class: 'src-body' }, ...[...card.children].slice(1));
+  card.append(body);
+  const toggle = head.querySelector<HTMLButtonElement>('.src-toggle')!;
+  const apply = (open: boolean) => { card.classList.toggle('open', open); body.hidden = !open; toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open ? '▾' : '▸'; };
+  apply(srcOpen.has(s.id));
+  toggle.onclick = () => { if (srcOpen.has(s.id)) srcOpen.delete(s.id); else srcOpen.add(s.id); apply(srcOpen.has(s.id)); };
+  return card;
+}
+
 /** Card of a camera or a split: what it is made of; colour and chain belong to the input. */
 function derivedCard(s: CameraSource | SplitSource, i: number): HTMLElement {
-  const head = h('div', { class: 'src-head' },
-    statusDot(s.status),
-    h('span', { class: 'idx', style: `--src-col:${sourceColour(s)}` }, String(i + 1)),
+  const head = srcHead(s, i,
     s instanceof CameraSource
       ? h('input', { class: 'name', value: s.name, 'aria-label': t('main.sources'), onchange: (e: Event) => { s.name = (e.target as HTMLInputElement).value; save(); renderPanels(); } })
       : h('span', { class: 'name' }, s.name),
-    iconButton('✕', s instanceof CameraSource ? t('main.src.remove') : t('panel.splitOff'), () => (s instanceof CameraSource ? removeSource(s) : setSplit(s.panel, false))));
+    [button(s instanceof CameraSource ? t('main.src.remove') : t('panel.splitOff'), () => (s instanceof CameraSource ? removeSource(s) : setSplit(s.panel, false)), { variant: 'danger' })]);
   const card = h('div', { class: `src derived ${s.status}`, 'data-derived': s.kind }, head);
   if (s instanceof CameraSource) {
     const size = s.cropSize;
@@ -744,15 +787,14 @@ function derivedCard(s: CameraSource | SplitSource, i: number): HTMLElement {
       hint(t('cam.colour', { input: s.parent.name })));
   } else card.append(hint(t('split.card', { n: s.panel + 1 })));
   card.append(h('div', { class: 'msg', 'data-msg': s.id, role: s.status === 'error' ? 'alert' : null }, s.message));
-  return card;
+  return foldCard(card, s);
 }
 
 /** A control row with a layout class: 'opts' = grid of short selects, 'stack' = one long select per line. */
 function classRow(cls: 'opts' | 'stack', ...kids: Parameters<typeof row>) { const r = row(...kids); r.classList.add(cls); return r; }
 
 function renderSources() {
-  const pb = playbackBar();
-  $('#source-list').replaceChildren(...(pb ? [pb] : []), ...sources.map((s, i) => {
+  const cards = sources.map((s, i) => {
     if (isDerived(s)) return derivedCard(s, i);
     const set = s.settings;
     const upd = (patch: Partial<SourceSettings>, reconnect = false) => {
@@ -762,19 +804,17 @@ function renderSources() {
     };
     const running = s.status === 'live' || s.status === 'connecting';
     const card = h('div', { class: `src ${s.status}` },
-      h('div', { class: 'src-head' },
-        statusDot(s.status),
-        h('span', { class: 'idx', style: `--src-col:${sourceColour(s)}` }, String(i + 1)),
+      srcHead(s, i,
         h('input', { class: 'name', value: s.name, 'aria-label': t('main.sources'), onchange: (e: Event) => { s.name = (e.target as HTMLInputElement).value; save(); renderPanels(); } }),
-        s.kind !== 'audio' && button(t('cam.split'), () => openSplitDialog(s), { small: true, title: t('cam.splitTitle'), attrs: { class: 'btn mini camsplit-open' } }),
-        iconButton('✕', t('main.src.remove'), () => removeSource(s))),
+        [s.kind !== 'audio' && button(t('cam.split'), () => openSplitDialog(s), { title: t('cam.splitTitle'), attrs: { class: 'btn camsplit-open' } }),
+          button(t('main.src.remove'), () => removeSource(s), { variant: 'danger' })]),
     );
     if (s.kind === 'stream') {
       const urlIn = textInput(s.url, () => {}, { placeholder: 'rtsp://user:pass@host:554/stream', mono: true, onEnter: () => connect(), attrs: { class: 'url' } });
       const connect = () => { s.url = streamRoute.normalise(urlIn.value.trim()); urlIn.value = s.url; save(); s.connectStream(s.url, bridgeUrl()); };
       const bridgeUi: BridgeUi = {
         http: () => bridgeUrl().replace(/^ws/, 'http'), hud: alertHud, upd,
-        connect: (url, name) => { urlIn.value = url; if (name) s.name = name; if (url !== s.url) { s.settings.device = {}; if (/^(decklink|aja|ndi|folder|file):/.test(url)) s.settings.depth = 16; if (url.startsWith('decklink:')) s.settings.deckLinkBits ??= 10; if (url.startsWith('aja:')) s.settings.ajaBits ??= 10; } connect(); renderSources(); },
+        connect: (url, name) => { urlIn.value = url; if (name) s.name = name; if (url !== s.url) { s.settings.device = {}; if (/^(decklink|aja|ndi|wincap|folder|file):/.test(url)) s.settings.depth = 16; if (url.startsWith('decklink:')) s.settings.deckLinkBits ??= 10; if (url.startsWith('aja:')) s.settings.ajaBits ??= 10; } connect(); renderSources(); },
       };
       card.append(
         row(urlIn),
@@ -805,7 +845,7 @@ function renderSources() {
             button(p, () => { urlIn.value = `test:${p}`; connect(); }, { small: true, title: t('main.src.testN', { name: p }) })),
             // devices (DeckLink, AJA, NDI®, ST 2110, capture devices) are added from "+ Quelle" and "Gefunden" (#221)
             folderButton(bridgeUi, (window as unknown as { lzsDesktop?: DesktopApi }).lzsDesktop?.watchFolder))),
-        ...[bridgeDeviceRow(s, bridgeUi, renderSources), blackmagicCameraHint(s.url.startsWith('device:') ? s.url.replace(/#.*$/, '') : '', s), deckLinkRow(s, bridgeUi), ajaRow(s, bridgeUi), ndiRow(s), st2110Row(s, bridgeUi), decodeRow(s, bridgeUi), interlaceRow(s, bridgeUi)].filter((x): x is Node => !!x),
+        ...[bridgeDeviceRow(s, bridgeUi, renderSources), blackmagicCameraHint(s.url.startsWith('device:') ? s.url.replace(/#.*$/, '') : '', s), deckLinkRow(s, bridgeUi), ajaRow(s, bridgeUi), ndiRow(s), wincapRow(s), st2110Row(s, bridgeUi), decodeRow(s, bridgeUi), interlaceRow(s, bridgeUi)].filter((x): x is Node => !!x),
         ...(sourceFfmpegText(s.url, bridgeHealth) ? [h('p', { class: 'hint', 'data-ffmpeg-source': '' }, sourceFfmpegText(s.url, bridgeHealth))] : []),
       );
     } else if (s.url === SIM_URL) {
@@ -854,8 +894,27 @@ function renderSources() {
     card.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); card.classList.add('drop'); } });
     card.addEventListener('dragleave', () => card.classList.remove('drop'));
     card.addEventListener('drop', (e) => { card.classList.remove('drop'); const f = [...(e.dataTransfer?.files ?? [])]; if (f.length && isLutFile(f[0])) { e.preventDefault(); loadLutInto(s, f[0], e.shiftKey ? 'lut2' : 'lut1'); } });
-    return card;
-  }));
+    return foldCard(card, s);
+  });
+  const q = srcFilter.trim().toLowerCase();
+  const search = $<HTMLInputElement>('#source-search');
+  search.hidden = sources.length < SRC_SEARCH_FROM;
+  if (search.hidden && srcFilter) { srcFilter = ''; search.value = ''; }
+  const match = (s: Source) => !q || `${s.name} ${s.url} ${shortFormat(s)}`.toLowerCase().includes(q);
+  const pb = playbackBar();
+  const groups = groupSources(sources, (s) => ({ kind: s.kind, url: s.url, derived: isDerived(s) }));
+  const grouped = groups.length > 1;
+  const parts = groups.map((g) => {
+    const rows = g.items.filter((x) => match(x.item)).map((x) => cards[x.index]);
+    if (!rows.length) return null;
+    const closed = grouped && !q && srcGroupClosed.has(g.group);
+    const name = t(`main.srcg.${g.group}` as 'main.srcg.devices');
+    return h('section', { class: `src-group${closed ? ' closed' : ''}`, 'data-group': g.group },
+      grouped && h('button', { type: 'button', class: 'src-ghead', 'aria-expanded': String(!closed), title: t('main.srcg.toggle', { name }), onclick: () => { if (srcGroupClosed.has(g.group)) srcGroupClosed.delete(g.group); else srcGroupClosed.add(g.group); try { localStorage.setItem(GROUPS_KEY, JSON.stringify([...srcGroupClosed])); } catch { /* ignore */ } renderSources(); } },
+        h('span', { class: 'src-gcaret', 'aria-hidden': 'true' }, closed ? '▸' : '▾'), h('span', { class: 'src-gname' }, name), h('span', { class: 'src-gcount' }, String(rows.length))),
+      h('div', { class: 'src-gbody', hidden: closed }, ...rows));
+  }).filter((x): x is HTMLElement => !!x);
+  $('#source-list').replaceChildren(...(pb ? [pb] : []), ...(parts.length ? parts : [h('p', { class: 'hint' }, t('main.src.noMatch'))]));
 }
 
 /** Source cards whose "Colour" block is open (kept across rebuilds of the list). */
@@ -1210,6 +1269,7 @@ function addSourceOfKind(kind: string) {
     case 'aja': return addAjaSource();
     case 'device': return addBridgeSource(addCaptureDevice, {});
     case 'ndi': return addBridgeSource(addNdi, { depth: 16 });
+    case 'wincap': return addBridgeSource(addWincap, { depth: 16 });
     // ST 2110-30/-31/-40 from the network (#226): the dialog builds the st2110: URL
     case 'st2110': return openSt2110Dialog({
       http: () => bridgeUrl().replace(/^ws/, 'http'), hud: alertHud, upd: () => {},
@@ -1226,14 +1286,19 @@ function addSourceOfKind(kind: string) {
  * The "+ Quelle" bar, in groups (UX analysis 11/2026, #221): devices, network, files & this
  * computer, test & sound. Built after start-up, because it asks the desktop app.
  */
+const ADD_KEY = 'lzs.addClosed';
+const addClosed = () => { try { return !!localStorage.getItem(ADD_KEY); } catch { return false; } };
 function renderAddMenu() {
+  $('#add').classList.toggle('closed', addClosed());
   const b = (kind: string, label: string, title = '') => button(label, () => addSourceOfKind(kind), { title, small: true });
   const group = (label: string, ...kids: HTMLElement[]) => h('div', { class: 'add-group' }, h('span', { class: 'add-label' }, label), h('div', { class: 'add-btns' }, ...kids));
   $('#add').replaceChildren(
-    h('span', { class: 'add-title' }, t('main.add.source')),
+    // the buttons fold away once the sources are set up (kept per user)
+    h('button', { type: 'button', class: 'add-title', 'aria-expanded': String(!addClosed()), title: t('main.add.fold'), onclick: () => { try { localStorage.setItem(ADD_KEY, addClosed() ? '' : '1'); } catch { /* ignore */ } renderAddMenu(); } }, `${addClosed() ? '▸' : '▾'} ${t('main.add.source')}`),
     group(t('main.add.gDevices'), b('decklink', 'Blackmagic DeckLink', t('main.add.decklinkTitle')), b('aja', 'AJA', t('main.add.ajaTitle')),
       b('device', t('main.add.device'), t('main.add.deviceTitle')), b('webcam', t('main.add.webcam'), t('main.add.webcamTitle'))),
     group(t('main.add.gNetwork'), b('stream', t('main.add.stream'), t('menu.src.streamTitle')), b('ndi', 'NDI®', `${t('bridgeui.ndiTitle')} ${NDI_NOTICE}`),
+      b('wincap', t('main.add.wincap'), t('bridgeui.wincapTitle')),
       b('st2110', 'ST 2110…', t('st2110.buttonTitle')),
       b('resolve', 'DaVinci Resolve', t('main.add.resolveTitle'))),
     group(t('main.add.gFiles'),
@@ -1334,6 +1399,8 @@ function panelElement(idx: number): HTMLElement {
     const head = h('div', { class: 'phead', 'data-panel': String(idx), ondblclick: () => toggleSolo(idx),
       oncontextmenu: (e: Event) => { e.preventDefault(); views.get(idx)?.pop?.open(); } });
     const el = h('div', { class: 'panel', 'data-panel': String(idx) }, head, body);
+    // swipe up / down on the head = full screen and back (#185)
+    attachHeadSwipe(head, () => dock.isMaximized(idx), () => toggleSolo(idx));
     // double click: reset a zoomed view, otherwise solo
     body.addEventListener('dblclick', (e) => { if ((e.target as HTMLElement).closest('.zoomchip')) return; resetView(idx); });
     shading.attach(body, idx, p);
@@ -1383,11 +1450,17 @@ function fillHead(v: PanelView) {
       const m = parseScopeMenu(val);
       p.scope = m.scope; if (m.picture) p.picture = m.picture; p.view = undefined; if (m.scope === 'vector' || m.scope === 'hls' || m.scope === 'cie') p.colorize = true; save(); fillHead(v); dock.setTitle(idx);
     }, '', { 'aria-label': t('ui.scope') }),
-    multi && groupedSelect(p.follow !== undefined && followable.includes(p.follow) ? `follow:${p.follow}` : panelSource(p)?.id ?? '', [
-      ['', sources.map((s, i) => [s.id, `${i + 1} ${s.name}`] as [string, string])],
-      ...(followable.length ? [[t('panel.followGroup'), followable.map((j) => [`follow:${j}`, t('panel.followPanel', { n: j + 1 })] as [string, string])] as [string, [string, string][]]] : []),
-      [t('panel.allPanels'), sources.map((s, i) => [`all:${s.id}`, t('panel.allPanelsTo', { n: i + 1, name: s.name })] as [string, string])],
-    ], (val) => (val.startsWith('all:') ? switchAll(val.slice(4)) : val.startsWith('follow:') ? followPanel(p, Number(val.slice(7))) : switchSource(p, val)), t('panel.sourceTitle'), { class: 'srcsel', style: `--src-col:${sourceColour(panelSource(p))}` }),
+    multi && picker({
+      value: p.follow !== undefined && followable.includes(p.follow) ? `follow:${p.follow}` : panelSource(p)?.id ?? '',
+      title: t('panel.sourceTitle'), cls: 'srcsel', style: `--src-col:${sourceColour(panelSource(p))}`, recentKey: 'lzs.recentSources',
+      searchLabel: t('panel.srcSearch'), recentLabel: t('panel.srcRecent'), emptyLabel: t('panel.srcNone'),
+      items: [
+        ...groupSources(sources, (s) => ({ kind: s.kind, url: s.url, derived: isDerived(s) })).flatMap((g) => g.items).map(({ item: s, index: i }): PickItem => ({ value: s.id, label: `${i + 1} ${s.name}`, group: t(`main.srcg.${sourceGroup({ kind: s.kind, url: s.url, derived: isDerived(s) })}` as 'main.srcg.devices'), colour: sourceColour(s), status: s.status, meta: shortFormat(s) })),
+        ...followable.map((j): PickItem => ({ value: `follow:${j}`, label: t('panel.followPanel', { n: j + 1 }), group: t('panel.followGroup') })),
+        ...sources.map((s, i): PickItem => ({ value: `all:${s.id}`, label: t('panel.allPanelsTo', { n: i + 1, name: s.name }), group: t('panel.allPanels') })),
+      ],
+      onChange: (val) => (val.startsWith('all:') ? switchAll(val.slice(4)) : val.startsWith('follow:') ? followPanel(p, Number(val.slice(7))) : switchSource(p, val)),
+    }),
     // A/B split in one click (#177); ⚙ holds B, the line and "other panels follow"
     p.scope === 'picture' && iconButton('◧', splitOn(p) ? t('panel.splitOff') : t('panel.splitOn'), () => setSplit(idx, !splitOn(p)), { pressed: splitOn(p), attrs: { class: `icon splitbtn${splitOn(p) ? ' on' : ''}` } }),
     stageChip(p),
@@ -1726,6 +1799,9 @@ function panelSettings(p: PanelState): Node[] {
     global(SET.skinHue);
     rows.push(hint(t('skinall.hint')));
   }
+  if (p.scope === 'greenscreen') {
+    rows.push(...gsSettingsRows(p.gs, { set: (patch, rebuild) => { p.gs = { ...p.gs, ...patch }; save(); if (rebuild) refreshPanelSettings(p); }, sources, http: () => bridgeUrl().replace(/^ws/, 'http') }));
+  }
   if (p.scope === 'drift') {
     const dr = p.drift ?? {};
     const chosen = new Set(dr.sources ?? []);
@@ -1766,17 +1842,26 @@ function panelSettings(p: PanelState): Node[] {
     rows.push(hint(t('wshading.hint')));
   }
   if (p.scope === 'shguide') {
-    const g = p.shguide ?? {}, step = g.step ?? 'black', done = g.done ?? [];
+    const g = p.shguide ?? {}, step = g.step ?? GUIDE_STEPS[0], done = g.done ?? [];
     const setG = (patch: Partial<GuideState>) => { p.shguide = { ...p.shguide, ...patch }; save(); refreshPanelSettings(p); };
     const idx = GUIDE_STEPS.indexOf(step);
     row(t('shguide.stepLabel'), select(step, GUIDE_STEPS.map((s, i) => [s, `${i + 1} ${t(`shguide.step.${s}` as Key)}`] as [string, string]), (v) => setG({ step: v as GuideStep })));
     row('', button(t('shguide.back'), () => setG({ step: GUIDE_STEPS[Math.max(0, idx - 1)] }), { small: true, disabled: idx === 0 }),
       button(t('shguide.next'), () => setG({ done: [...new Set([...done, step])], step: GUIDE_STEPS[Math.min(GUIDE_STEPS.length - 1, idx + 1)] }), { attrs: { 'data-shguide-next': '' } }));
+    // auto setup at the CCU (#211): ABB / AWB at the Touch Shading target, the next steps check it
+    if (step === 'autoSetup') {
+      const fire = (cmd: 'autoBlackBalance' | 'autoWhiteBalance', key: 'abb' | 'awb') => {
+        const ok = liveTrigger(cmd);
+        setG({ auto: { ...g.auto, ...(ok ? { [key]: Date.now(), failed: false } : { failed: true }) } });
+      };
+      row(t('shguide.autoLabel'), button(t('shguide.autoBlack'), () => fire('autoBlackBalance', 'abb'), { small: true, title: t('shguide.autoBlackTitle'), attrs: { 'data-shguide-abb': '' } }),
+        button(t('shguide.autoWhite'), () => fire('autoWhiteBalance', 'awb'), { small: true, title: t('shguide.autoWhiteTitle'), attrs: { 'data-shguide-awb': '' } }));
+    }
     if (step === 'black' || step === 'blackBal' || step === 'flare') row(t('shguide.closedLabel'), button(t('shguide.remember'), () => {
       const s = panelSource(p), m = s ? guideMeasure(s) : null;
       if (m?.area) setG({ closed: { r: m.area.r, g: m.area.g, b: m.area.b, y: m.area.y } });
     }, { small: true, title: t('shguide.rememberTitle') }), h('span', { class: 'hint' }, g.closed ? t('shguide.closedSet', { y: (g.closed.y * 100).toFixed(1) }) : t('shguide.closedNone')));
-    row('', button(t('shguide.restart'), () => setG({ step: 'black', done: [], closed: undefined }), { small: true }));
+    row('', button(t('shguide.restart'), () => setG({ step: GUIDE_STEPS[0], done: [], closed: undefined, auto: undefined }), { small: true }));
     rows.push(hint(t('shguide.hint')));
   }
   if (p.scope === 'noise') {
@@ -1787,7 +1872,9 @@ function panelSettings(p: PanelState): Node[] {
     row(t('panel.hdr10'), button(t('panel.hdr10Reset'), () => { panelSource(p)?.resetLightLevel(); }, { small: true, title: t('panel.hdr10Title') }));
   }
   if (p.scope === 'picture') {
-    row('Overlay', select(p.picture, [['normal', t('panel.ov.normal')], ['false', t('settings.scopes.falseColour')], ['zebra', 'Zebra'], ['clip', 'Clipping'], ['skin', t('panel.ov.skin')], ['green', t('panel.ov.green')], ['luma', 'Luma'], ['gamut', t('panel.ov.gamut')], ['r103', 'EBU R 103'], ['neutral', t('panel.ov.neutral')], ['peaking', t('focus.overlay')]], (v) => { p.picture = v as PictureMode; save(); refreshHeads(); }));
+    row('Overlay', select(p.picture, [['normal', t('panel.ov.normal')], ['false', t('settings.scopes.falseColour')], ['zebra', 'Zebra'], ['clip', 'Clipping'], ['skin', t('panel.ov.skin')], ['green', t('panel.ov.green')], ['luma', 'Luma'], ['gamut', t('panel.ov.gamut')], ['r103', 'EBU R 103'], ['neutral', t('panel.ov.neutral')], ['peaking', t('focus.overlay')],
+      ['zone916', t('scope.ov.zone916')], ['zone45', t('scope.ov.zone45')], ['zone11', t('scope.ov.zone11')], ['thirds', t('scope.ov.thirds')], ['letterbox', t('scope.ov.letterbox')]], (v) => { p.picture = v as PictureMode; save(); refreshHeads(); refreshPanelSettings(p); }));
+    if (isZoneMode(p.picture)) rows.push(...zoneSettingsRows(p.picture, p.zone?.ratio, (r) => { p.zone = { ...p.zone, ratio: r }; save(); }, { http: () => bridgeUrl().replace(/^ws/, 'http') }));
     const ab = p.ab ?? { mode: 'off' as const, b: 'stage:cst', pos: 0.5, gain: 4 };
     const setAb = (patch: Partial<NonNullable<PanelState['ab']>>, rebuild = false) => {
       const wasOn = splitOn(p);
@@ -1835,6 +1922,7 @@ function panelSettings(p: PanelState): Node[] {
     }
     row(t('panel.clock'), checkbox(!!p.clockOverlay, t('panel.clockText'), (v) => { p.clockOverlay = v; save(); }, t('panel.clockTitle')));
     row(t('panel.fps'), checkbox(!!p.fpsOverlay, t('panel.fpsText'), (v) => { p.fpsOverlay = v; save(); }, t('panel.fpsTitle')));
+    row(t('captions.row'), select(p.captions ?? 'off', captionOptions(panelSource(p), p.captions), (v) => { p.captions = isCaptionPick(v) ? v : 'off'; save(); }, t('captions.title')));
     global(SET.display);
     global(SET.hdrPreview);
     row(t('main.src.audio'), checkbox(p.audioBar !== false, t('panel.audioBar'), (v) => { p.audioBar = v; save(); refreshHeads(); }, t('panel.audioBarTitle')));
@@ -1847,6 +1935,16 @@ function panelSettings(p: PanelState): Node[] {
   if (scatter) global(SET.precision);
   if (WIDGET_SCOPES.includes(p.scope)) row(t('main.wg.row'), button(t('main.wg.button'), () => widgetDialog(p), { small: true, title: t('main.wg.buttonTitle') }));
   return rows;
+}
+
+/** Caption choices of a picture panel (#235): 608 channels, 708 services, teletext (newest subtitle page and the pages seen). */
+function captionOptions(src: Source | null, cur: CaptionPick | undefined): [string, string][] {
+  const name = (k: CaptionPick) => (k === 'off' ? t('captions.off') : k.startsWith('cc') ? `608 ${k.toUpperCase()}` : k.startsWith('s') ? t('captions.service', { n: k.slice(1) }) : t('captions.teletext'));
+  const opts: [string, string][] = CAPTION_PICKS.map((k) => [k, name(k)]);
+  const pages = new Set([...(src?.anc?.teletext.seen.keys() ?? [])]);
+  if (cur?.startsWith('tt:')) pages.add(cur.slice(3));
+  for (const pg of [...pages].sort()) opts.push([`tt:${pg}`, t('captions.page', { page: pg })]);
+  return opts;
 }
 
 function refreshHeads() { views.forEach(fillHead); }
@@ -2143,6 +2241,8 @@ function updateSourceText() {
   for (const s of sources) {
     const el = document.querySelector<HTMLElement>(`[data-msg="${s.id}"]`);
     if (el && el.textContent !== s.message) el.textContent = s.message;
+    const fm = document.querySelector<HTMLElement>(`[data-fmt="${s.id}"]`), ft = s.status === 'error' ? t('main.src.error') : shortFormat(s);
+    if (fm && fm.textContent !== ft) fm.textContent = ft;
   }
 }
 
@@ -2274,7 +2374,7 @@ function drawAll(now: number) {
     strips.set(s, { step: Math.min(had?.step ?? Infinity, so.step), span: Math.max(had?.span ?? 0, so.count * so.step) });
     if (so.wave === 'luma' || (so.wave === 'auto' && !s.audio)) s.sampleHistory(now);
   }
-  strips.forEach(({ step, span }, s) => s.sampleStills(now, Math.ceil(span / step), step));
+  strips.forEach(({ step, span }, s) => s.sampleStills(now, Math.ceil(span / step) + 1, step));
 
   // CRT persistence still fading: redraw those panels although nothing else changed
   for (const k of renderer.settling) panelSigs.delete(Number(k.slice(1)));
@@ -2798,6 +2898,14 @@ function execute(c: Command): unknown {
       setSplit(i, mode(splitOn(p)), b);
       return { panel: i + 1, split: splitOn(p), b: p.ab?.b };
     }
+    case 'panel.captions': {
+      const i = panelIndex(c.panel), p = state.panels[i];
+      if (p.scope !== 'picture') throw new Error(`Panel ${i + 1} is not a picture panel`);
+      const raw = String(c.captions), v = /^tt:/i.test(raw) ? `tt:${raw.slice(3).toUpperCase()}` : raw.toLowerCase();
+      if (!isCaptionPick(v)) throw new Error(`Captions ${c.captions} unknown`);
+      p.captions = v; save();
+      return { panel: i + 1, captions: v };
+    }
     case 'panel.follow': {
       const i = panelIndex(c.panel);
       if (c.follow === 0) { followPanel(state.panels[i], undefined); return { panel: i + 1, follow: null }; }
@@ -3133,6 +3241,7 @@ for (const saved of state.sources) {
   }
   [saved.settings.chain?.lut1, saved.settings.chain?.lut2].forEach((n) => { if (n) ensureLut(n); });
   const s = addSource(saved.kind, saved.name, saved.url, saved.settings);
+  srcOpen.delete(s.id); // restored cards start folded: one row each
   restored.push(s);
   if (saved.pattern) Object.assign(s.pattern, saved.pattern);
   if (saved.audioIn) Object.assign(s.audioIn, saved.audioIn);

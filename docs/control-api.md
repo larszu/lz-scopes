@@ -29,10 +29,11 @@ Every command is a JSON object with `cmd`. Panels, sources, presets and scenes c
 | `source.select` | `source`; `panel` optional (without = all panels) |
 | `source.split` | `source`, `layout` (`2x2`, `3x3`, `4x4`, `2+8`, `1+5`; `none` removes its tile cameras), `inset` optional (border per side as share of the tile height, 0 … 0.25, default 0.1). Makes one camera per multiviewer tile (#217); answer lists the cameras |
 | `panel.split` | `panel` (picture panel), `mode` `toggle`/`on`/`off`, `source` optional (B), `spread` optional (`true` = the other unpinned panels follow). The split is then the source `Split panel N` (#177) |
+| `panel.captions` | `panel` (picture panel), `captions`: `off`, `cc1`–`cc4` (CEA-608), `s1`–`s6` (CEA-708 service), `tt` (newest teletext subtitle page), `tt:801` (that page). Captions of the per-frame ancillary stream on the picture (#235) |
 | `panel.follow` | `panel`, `follow` (picture panel whose source – and split – this panel shows; `0` = its own source again) |
 | `layout.preset` | `preset`: 1–6, id (`lc`) or label (`2x2`, `Colorist`) |
 | `layout.load` | `name` of a saved layout configuration |
-| `panel.scope` | `panel`, `scope` (`picture`, `wf-luma`, `wf-color`, `wf-skin`, `wf-rgb`, `parade`, `yrgb`, `ycbcr`, `vector`, `hls`, `cie`, `diamond`, `cube`, `surface`, `satlum`, `chplot`, `minmax`, `timeline`, `strip`, `qclog`, `hist`, `stats`, `tiles`, `noise`, `wshading`, `skinall`, `chart`, `drift`, `audio-meter`, `audio-loudness`, `audio-spectrum`, `audio-phase`, `audio-check`, `audio-surround`, `audio-field`, `audio-spl`, `audio-rta`, `audio-room`, `clock`, `genlock`) |
+| `panel.scope` | `panel`, `scope` (`picture`, `wf-luma`, `wf-color`, `wf-skin`, `wf-rgb`, `parade`, `yrgb`, `ycbcr`, `vector`, `hls`, `cie`, `diamond`, `cube`, `surface`, `satlum`, `chplot`, `minmax`, `timeline`, `strip`, `qclog`, `hist`, `stats`, `tiles`, `noise`, `wshading`, `skinall`, `chart`, `drift`, `greenscreen`, `audio-meter`, `audio-loudness`, `audio-spectrum`, `audio-phase`, `audio-check`, `audio-surround`, `audio-field`, `audio-spl`, `audio-rta`, `audio-room`, `clock`, `genlock`) |
 | `panel.maximize` | `panel`, `mode` `toggle`\|`on`\|`off`; `off` without `panel` = restore |
 | `freeze` | `mode` `toggle`\|`on`\|`off`; all sources at the same moment of the scene (measured latency taken out) |
 | `qc.clear` | – (clear the QC log; state `qc`: `active`, `total`, `last`) |
@@ -171,6 +172,22 @@ curl -s -X PATCH -H "$J" -d '{"running":false}' $S/generators/gen1
 ```
 
 `kind`: `video` (ST 2110-20; `format`, `depth` 8/10, `matrix` bt709/bt2020), `audio` (ST 2110-30; `channels` 1–64, `freq`, `levelDb`), `anc` (ST 2110-40 time code; `fps`), `sdi` (ST 2022-6; `format` 720p/1080p, `fps`). `host2`/`port2` send the same packets a second time (ST 2022-7). The bridge started with `--nmos-port <n>` also offers the inputs as NMOS receivers (IS-04/IS-05) and the generators as senders; `--nmos-registry <url>` sets the registry, otherwise it is searched via DNS-SD.
+
+## Companion modules for Touch Shading
+
+The other direction: LZ Scopes runs Bitfocus Companion modules (`@companion-module/base` 1.x) the user installed himself and shades cameras through their actions (#274, [docs/research/companion-module-host.md](research/companion-module-host.md)). Same access rule as above; POST only with `Content-Type: application/json`.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /api/companion` | – | `{ ok, modulesDir, connections: [...] }` – per connection state, module status, config (no secret fields), actions, feedbacks, variables with values, log, mapping |
+| `POST /api/companion/load` | `{ path }` or `{ npm }`, `label?`, `config?` | `{ ok, connection }` |
+| `POST /api/companion/config` | `{ id, config, secrets?, label? }` | `{ ok, connection }` |
+| `POST /api/companion/action` | `{ id, actionId, options }` | `{ ok }` or the module's error |
+| `POST /api/companion/feedback` | `{ id, feedbackId, options }` | `{ ok, instance }` – value in `feedbackValues` |
+| `POST /api/companion/mapping` | `{ id, mapping }` | `{ ok, connection }` (stored, nothing sent) |
+| `POST /api/companion/restart` / `unload` | `{ id }` | `{ ok }` |
+
+An npm name is only looked up in `modulesDir/node_modules`; LZ Scopes installs nothing.
 
 ## Companion module
 

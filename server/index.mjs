@@ -38,6 +38,7 @@ import { taiMinusUtc } from './leap.mjs';
 import { CONSENT_HEADERS, OriginStore, clockAccess, consentLang, consentPage, defaultOriginsFile, newNonce, normalizeOrigin, takeNonce } from './origins.mjs';
 import { ffmpegCandidates, ffmpegFor, ffmpegInfo, noFfmpegMessage } from './ffmpeg.mjs';
 import { BridgeError, bmsg, field, toMsg } from './messages.mjs';
+import { phoneInfo, phonePage } from './phone.mjs';
 
 export { ffmpegCandidates, ffmpegInfo };
 import { FlvH264Demuxer } from './flv.mjs';
@@ -46,6 +47,7 @@ import { readStamp, stampAge } from './stamp.mjs';
 import { startOwnRtp } from './rtsp.mjs';
 import { announce } from './bonjour.mjs';
 import { cameraBridges } from './cameraBridges.mjs';
+import { CompanionRegistry, companionHttp } from './companionApi.mjs';
 import { recordRoots, freeBytes } from './record.mjs';
 import { StreamRecorder, handleUploadSocket } from './recorder.mjs';
 import { REC_URL, listRecordings, startPlayback } from './playback.mjs';
@@ -64,6 +66,8 @@ const arg = (name, fallback) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
 let DEV = args.includes('--dev');
+/** Address the bridge listens on (phone page: reachable from the LAN only when not loopback). */
+let LISTEN_HOST = '127.0.0.1';
 /** Web origins allowed to use /clock (server/origins.mjs); set up in startBridge. */
 let ORIGINS = new OriginStore(null);
 /** Control API token (optional); with a token, clients outside 127.0.0.1 are allowed. */
@@ -101,6 +105,7 @@ export function validateInput(url) {
   if (/^decklink:\d{1,2}$/.test(url)) return null;
   if (/^aja:\d{1,2}$/.test(url)) return null;
   if (/^ndi:[^\n\r\0]{1,200}$/.test(url) && !url.slice(4).startsWith('-')) return null;
+  if (/^wincap:\d{1,2}$/.test(url)) return null;
   if (/^folder:[\w .-]{1,80}$/.test(url)) return null;
   if (/^st2110:[a-z0-9][a-z0-9-]{0,31}$/.test(url)) return null;
   if (url.startsWith('dolbye:')) return parseDolbyEUrl(url) ? null : bmsg('dolbye.badUrl', 'Invalid dolbye: source (dolbye:<pair>:<16|20|24>)');
@@ -566,6 +571,7 @@ async function startStream(ws, params) {
   if (url.startsWith('decklink:')) return startDeckLink(ws, params, url);
   if (url.startsWith('aja:')) return startAja(ws, params, url);
   if (url.startsWith('ndi:')) return startNdi(ws, params, url);
+  if (url.startsWith('wincap:')) return startWincap(ws, params, url);
   if (url.startsWith('folder:')) return startFolder(ws, params, url);
   // ST 2110-20 / 2022-6 network input by name (#228, server/st2110/): `st2110:<input>`
   if (/^st2110:[a-z0-9][a-z0-9-]{0,31}$/.test(url)) return startSt2110Input(ws, params, url);
@@ -1194,6 +1200,30 @@ export async function ndiStatus() {
   return { available: !!r.ok, helper: true, runtime: !!r.runtime, version: r.version, sources: r.sources ?? [], ...(r.ok ? {} : field('error', { message: r.error ?? '', code: r.code })) };
 }
 
+/**
+ * Windows screen capture in HDR (#204): DXGI Desktop Duplication through the native helper (helpers/wincap).
+ * The helper delivers what Windows composes for the display – scRGB FP16 converted to PQ 16 bit – or 8 bit SDR.
+ */
+export async function wincapStatus() {
+  const bin = helperPath('lz-wincap');
+  if (!bin) return { available: false, helper: false, outputs: [], ...field('error', bmsg('wincap.noHelper', 'Screen capture helper not built (Windows only: npm run build:helpers)')) };
+  const r = await helperList(bin);
+  return { available: !!r.ok, helper: true, platform: process.platform, outputs: r.outputs ?? [], ...(r.ok ? {} : field('error', { message: r.error ?? '', code: r.code })) };
+}
+
+function startWincap(ws, params, url) {
+  const bin = helperPath('lz-wincap');
+  if (!bin) return fail(ws, bmsg('wincap.unavailable', 'HDR screen capture not available – helper not built (Windows only, npm run build:helpers)'));
+  const ffmpeg = ffmpegCandidates()[0];
+  if (!ffmpeg) return fail(ws, bmsg('ffmpeg.missing', 'ffmpeg not found'));
+  // --width: the helper averages whole factors in linear light; the frame rate follows the page's cap (default 30)
+  const fps = Math.min(120, Math.max(1, Math.round(Number(params.get('fps')) || 30)));
+  startHelperStream(ws, {
+    bin, args: ['--capture', url.slice('wincap:'.length), '--width', String(Math.max(0, Number(params.get('width') ?? 960) || 0)), '--fps', String(fps)], label: 'Windows HDR', params,
+    ctx: { ffmpeg, fail, outputSize, decodeParams, applyDecodeOverride, deviceOptions, now: clockNow, recorder: helperRecorder(ws, url, ffmpeg) },
+  });
+}
+
 /** Recording folders released with --record-dir / LZS_RECORD_DIRS or by the desktop app (server/record.mjs). */
 let RECORD_ROOTS = recordRoots();
 /** Release a media file to the bridge (desktop app: chosen in a native dialog); → { name, url, file }. */
@@ -1237,6 +1267,11 @@ function startNdi(ws, params, url) {
 // ---- ST 2110-20 / ST 2022-6 network inputs (server/st2110/, #228, #240)
 /** Created on first use; startBridge puts the SDP files into the config folder. */
 let ST2110 = null;
+// Companion modules for live shading (#274): <configDir>/companion-modules.json once startBridge knows the profile
+let COMPANION = null;
+const companion = () => (COMPANION ??= new CompanionRegistry({}));
+// module processes never outlive LZ Scopes
+process.once('exit', () => { for (const it of COMPANION?.items.values() ?? []) it.conn.child?.kill(); });
 const st2110 = () => (ST2110 ??= new St2110Service({}));
 
 /**
@@ -1339,6 +1374,7 @@ const server = createServer((req, res) => {
   }
   const mj = /^\/out\/([\w-]+)\.mjpeg$/.exec(path);
   if (mj) return serveMjpeg(mj[1], res);
+  if (path === '/api/companion' || path.startsWith('/api/companion/')) return companionHttp(companion(), accessProblem)(req, res, path);
   if (path === '/api/camera-bridges') {
     // LZ Camera Bridges found via DNS-SD (server/cameraBridges.mjs) – names and addresses only
     return cameraBridges().then((list) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(list)); });
@@ -1369,6 +1405,10 @@ const server = createServer((req, res) => {
     // names and free space only – the paths stay on the bridge machine
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
     return res.end(JSON.stringify(RECORD_ROOTS.map((r) => ({ name: r.name, free: freeBytes(r.dir) }))));
+  }
+  if (path === '/api/wincap') {
+    wincapStatus().then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });
+    return;
   }
   if (path === '/api/ndi') {
     ndiStatus().then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });
@@ -1406,6 +1446,26 @@ const server = createServer((req, res) => {
   if (path === '/api/outputs') {
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
     return res.end(JSON.stringify([...outputs.entries()].map(([name, o]) => ({ name, url: `/out/${name}.mjpeg`, viewers: o.clients.size, target: o.target || null }))));
+  }
+  if (path === '/phone') {
+    // slim page for a phone in the LAN: output picture + social safe zones (server/phone.mjs, #284)
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    return res.end(phonePage(consentLang(req.headers['accept-language'])));
+  }
+  if (path === '/safe-zones.json') {
+    // the masks shared with lz-resolve-tools (public/safe-zones.json, docs/safe-zones.md)
+    const file = [join(DIST, 'safe-zones.json'), fileURLToPath(new URL('../public/safe-zones.json', import.meta.url))].find((f) => existsSync(f));
+    if (!file) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
+    return createReadStream(file).pipe(res);
+  }
+  if (path === '/api/phone') {
+    // URLs of the phone page for the QR code of the panel; the UI of this machine only
+    const problem = accessProblem(req);
+    if (problem) { res.writeHead(problem.status, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: problem.error })); }
+    const q = new URL(req.url ?? '/', 'http://x').searchParams;
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(JSON.stringify(phoneInfo({ port: server.address()?.port ?? 0, host: LISTEN_HOST, outputs: [...outputs.keys()], fmt: q.get('fmt') ?? '9:16', out: (q.get('out') ?? '').replace(/[^\w-]/g, '') })));
   }
   if (DEV) { res.writeHead(404); return res.end('bridge only (dev mode) – UI via vite'); }
   let file = normalize(join(DIST, decodeURIComponent(path)));
@@ -1776,7 +1836,9 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
   if (mediaFiles) for (const f of mediaFiles) { try { addMediaFile(f); } catch (e) { console.warn(`media file not released: ${e.message}`); } }
   if (controlToken !== undefined) CONTROL_TOKEN = controlToken;
   if (configDir && !ST2110) ST2110 = new St2110Service({ dir: join(configDir, 'st2110') });
+  if (configDir && !COMPANION) COMPANION = new CompanionRegistry({ configDir, modulesDir: process.env.LZS_COMPANION_MODULES || undefined });
   DEV = dev;
+  LISTEN_HOST = host;
   return new Promise((ok, fail) => {
     server.once('error', fail);
     server.listen(port, host, async () => {
@@ -1789,7 +1851,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
         try { nmos = await st2110().startNmos({ port: nmosPort, registry: nmosRegistry }); } catch (e) { console.warn(`NMOS node not started: ${e.message}`); }
       }
       ok({ port: p, bonjour: mdns?.name ?? null, nmos: nmos ? nmos.port : null, close: () => {
-        mdns?.stop(); server.close(); ST2110?.stop();
+        mdns?.stop(); server.close(); ST2110?.stop(); void COMPANION?.stopAll();
         // open sockets end too, and with them their ffmpeg processes (stream, playback, recording)
         for (const w of [wss, outWss, clockWss, meterWss, uploadWss, ctlWss]) for (const c of w.clients) c.terminate();
       } });

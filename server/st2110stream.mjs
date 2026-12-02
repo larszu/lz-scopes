@@ -20,6 +20,9 @@ import { PCAP_DIR, RingCapture, Snapshot, epochNs, ipv4Udp, pcapRecord, writeSav
 import { rtpCheck } from './ptp.mjs';
 import { bmsg, toMsg } from './messages.mjs';
 
+/** DID/SDID of the packets the browser decodes frame by frame: CDP, 608, ATC, SCTE 104, OP-47, ST 2031 (#235). */
+const PER_FRAME = new Set(['97/1', '97/2', '96/96', '65/7', '67/2', '65/8']);
+
 /** Running services by id (for the HTTP API). */
 export const services = new Map();
 let nextId = 1;
@@ -101,6 +104,11 @@ export class St2110Service {
   }
   anc(flow, { packets, ts, field }) {
     const list = packets.slice(0, 64).map((x) => ({ did: x.did, sdid: x.sdid, line: x.line, stream: x.s ? x.stream : 0, data: udwHex(x.udw), ...(x.checksumOk ? {} : { checksum: false }) }));
+    // every RTP frame's caption/time code/SCTE 104/teletext packets for the decoders that need each
+    // frame (#235, src/ancStream.ts), like ANCF of the DeckLink/AJA helpers; no stream time (the
+    // sound of a 2110 service has none on this socket), the RTP time goes along
+    const perFrame = list.filter((x) => PER_FRAME.has(`${x.did}/${x.sdid}`));
+    if (perFrame.length) this.send({ type: 'anc', pts: null, packets: perFrame, rtp: { ts, field } });
     const key = list.map((x) => `${x.did}/${x.sdid}/${x.line}`).join(',');
     const now = Date.now();
     // like the DeckLink helper: when the set changes, else at most 4 times a second

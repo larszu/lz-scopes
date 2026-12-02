@@ -1,0 +1,16 @@
+{
+  "id": "lzs-mini-cam",
+  "name": "lzs-mini-cam",
+  "shortname": "Mini Cam",
+  "description": "Test module of LZ Scopes (#274): a pretend camera with shading actions and variables",
+  "version": "0.1.0",
+  "license": "UNLICENSED",
+  "repository": "",
+  "bugs": "",
+  "maintainers": [],
+  "legacyIds": [],
+  "runtime": { "type": "node22", "api": "nodejs-ipc", "apiVersion": "0.0.0", "entrypoint": "../main.cjs" },
+  "manufacturer": "LZ Scopes Test",
+  "products": ["Mini Cam"],
+  "keywords": []
+}

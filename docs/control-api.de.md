@@ -29,6 +29,7 @@ Jeder Befehl ist ein JSON-Objekt mit `cmd`. Panels, Quellen, Vorlagen und Szenen
 | `source.select` | `source`; `panel` optional (ohne = alle Panels) |
 | `source.split` | `source`, `layout` (`2x2`, `3x3`, `4x4`, `2+8`, `1+5`; `none` entfernt die Kachel-Kameras), `inset` optional (Rand je Seite als Anteil der Kachelhöhe, 0 … 0,25, Vorgabe 0,1). Legt je Multiviewer-Kachel eine Kamera an (#217), die Antwort nennt die Kameras |
 | `panel.split` | `panel` (Bild-Panel), `mode` `toggle`/`on`/`off`, `source` optional (B), `spread` optional (`true` = die anderen nicht angepinnten Panels folgen). Der Split ist dann die Quelle `Split Panel N` (#177) |
+| `panel.captions` | `panel` (Bild-Panel), `captions`: `off`, `cc1`–`cc4` (CEA-608), `s1`–`s6` (CEA-708-Dienst), `tt` (neueste Videotext-Untertitelseite), `tt:801` (diese Seite). Untertitel aus dem Ancillary-Strom je Bild im Bild (#235) |
 | `panel.follow` | `panel`, `follow` (Bild-Panel, dessen Quelle samt Split dieses Panel zeigt; `0` = wieder die eigene Quelle) |
 | `layout.preset` | `preset`: 1–6, Kennung (`lc`) oder Beschriftung (`2x2`, `Colorist`) |
 | `layout.load` | `name` einer gespeicherten Layout-Konfiguration |

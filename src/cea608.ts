@@ -23,10 +23,8 @@ const BASIC: Record<number, string> = { 0x2a: 'á', 0x5c: 'é', 0x5e: 'í', 0x5f
 /** 11h 30h–3Fh. 39h is the transparent space. */
 const SPECIAL = '®°½¿™¢£♪à èâêîôû';
 /** 12h 20h–3Fh (Spanish, misc., French) and 13h 20h–3Fh (Portuguese, German, Danish). */
-// lang-ok: CEA-608 character table, not UI text
-const EXT12 = 'ÁÉÓÚÜü‘¡*’—©℠•“”ÀÂÇÈÊËëÎÏïÔÙùÛ«»';
-// lang-ok: CEA-608 character table, not UI text
-const EXT13 = 'ÃãÍÌìÒòÕõ{}\\^_|~ÄäÖöß¥¤¦ÅåØø┌┐└┘';
+const EXT12 = 'ÁÉÓÚÜü‘¡*’—©℠•“”ÀÂÇÈÊËëÎÏïÔÙùÛ«»'; // lang-ok: CEA-608 character table, not UI text
+const EXT13 = 'ÃãÍÌìÒòÕõ{}\\^_|~ÄäÖöß¥¤¦ÅåØø┌┐└┘'; // lang-ok: CEA-608 character table, not UI text
 const MISC = ['RCL', 'BS', 'AOF', 'AON', 'DER', 'RU2', 'RU3', 'RU4', 'FON', 'RDC', 'TR', 'RTD', 'EDM', 'CR', 'ENM', 'EOC'];
 /** PAC row by first byte (channel bit cleared) and b5 of the second byte. */
 const PAC_ROW: Record<number, [number, number]> = { 0x11: [1, 2], 0x12: [3, 4], 0x15: [5, 6], 0x16: [7, 8], 0x17: [9, 10], 0x10: [11, 11], 0x13: [12, 13], 0x14: [14, 15] };
@@ -80,7 +78,7 @@ export class Cea608Channel {
       }
       case 'TR': case 'RTD': this.mode = 'text'; break;
       case 'BS': this.backspace(at); break;
-      case 'DER': { const g = this.target(); for (let c = this.col; c < COLS; c++) g[this.row][c] = ' '; this.touched(at); break; }
+      case 'DER': { const g = this.target(); for (let c = this.col; c < COLS; c++) g[this.row][c] = ' '; this.touched(at); break; } // lang-ok: CEA-608 command name (delete to end of row)
       case 'EDM': this.displayed = blank(); this.version++; this.changedAt = at; break;
       case 'ENM': this.hidden = blank(); break;
       case 'EOC': { const d = this.displayed; this.displayed = this.hidden; this.hidden = d; this.mode = 'popon'; this.version++; this.changedAt = at; break; }

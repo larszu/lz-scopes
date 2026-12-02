@@ -94,7 +94,7 @@ export default {
   // ST 2110 network receive (src/st2110.ts)
   'st2110.buttonTitle': 'ST 2110-30/-31 sound and 2110-40 ancillary data straight from the network (multicast), optionally with a ST 2022-7 second path. Paste the SDP or enter address and format.',
   'st2110.title': 'ST 2110 from the network',
-  'st2110.intro': 'The bridge joins the multicast groups on its own computer. Sound goes into the audio meters, ancillary data into the VANC display. Video (2110-20) is not received here yet.',
+  'st2110.intro': 'The bridge joins the multicast groups on its own computer. Sound goes into the audio meters, ancillary data into the VANC display. Video (2110-20, 2022-6) arrives through the network inputs (st2110:net1 …, by SDP or NMOS).',
   'st2110.sdp': 'SDP',
   'st2110.or': 'or by hand:',
   'st2110.kind': 'Content',
@@ -135,4 +135,6 @@ export default {
   'st2110.lines.buffer': 'PD max {pd} ms · buffer needed {buf} ms / {n} packets · class {cls}',
   'st2110.lines.paths': 'only A {a} · only B {b} · lost on both {both} · jitter A {ja} / B {jb} ms',
   'st2110.lines.software': 'times: software receive time of the bridge, not hardware time stamps',
+  'st2110.lines.hardware': 'times: hardware receive time stamps of the network card',
+  'st2110.lines.video': 'frames {n} · incomplete {broken} · SRD headers {srd}',
 } as const satisfies Messages;

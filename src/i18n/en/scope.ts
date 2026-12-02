@@ -40,6 +40,7 @@ export default {
   'scope.name.encoder': 'Encoder Confidence',
   'scope.name.lens': 'Lens Fingerprint',
   'scope.name.sdi': 'SDI Signal Info',
+  'scope.name.ipnet': 'Packet Timing (ST 2110)',
   'scope.name.audio-meter': 'Audio Level & Loudness',
   'scope.name.audio-loudness': 'Audio Loudness History',
   'scope.name.audio-spectrum': 'Audio Spectrum',

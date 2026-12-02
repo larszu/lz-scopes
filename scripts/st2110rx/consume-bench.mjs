@@ -23,7 +23,7 @@ for (let f = 0; f < n; f++) {
   }
 }
 const t0 = performance.now();
-for (const [b, at] of pkts) rx.merger.push(0, b, at);
+for (const [b, at] of pkts) rx.receive(0, b, at);
 const ms = performance.now() - t0;
 const pps = Math.round(pkts.length / (ms / 1000));
 const needed = Math.round((flow.npackets * flow.rate.num) / flow.rate.den);

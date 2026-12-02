@@ -337,5 +337,11 @@ export default {
   'help.sdi.try': "Add a DeckLink input (Sources → DeckLink…) with an SDI signal and open this panel.",
   'help.sdi.check': "the ST 352 line shows the format the source outputs (for example 1080p50, 4:2:2, 10 bit) and no yellow line once transfer and matrix agree.",
   'help.sdi.pitfall': "Converters and recorders often rewrite or drop ST 352 – a missing or wrong flag says more about the chain than about the camera. Not yet tested with a card (#116).",
+  'help.ipnet.one': "How the packets of each ST 2110 flow arrive: ST 2110-21 verdict, inter-arrival times, bursts, loss and a waterfall of the last minute.",
+  'help.ipnet.what': "A 2110 sender must spread its packets over the frame (ST 2110-21): CINST counts how far a sender runs ahead of an even drain (limit CMAX), VRX how full a receiver's buffer gets against the read schedule (limit VRXFULL). Next to that: the time between packets (IAT), bursts per millisecond, packet and bit rate, loss and the RP 2110-25 style values RTP offset, first packet margin and path delay. Sound and ancillary flows show the same values without the 2110-21 model.",
+  'help.ipnet.read': "Per flow: green ✓ = within the limit, red ✗ = beyond it. Below the numbers the waterfall, newest second at the top: left column loss (red = packets lost in that second), the middle the share of packets per IAT class (1 µs … 16 ms, logarithmic), right the RTP jitter as a bar.",
+  'help.ipnet.try': "Start a test signal with \"2110 test signal…\" (destination 127.0.0.1 and a port), put the same address into a network input or ST 2110… and open this panel.",
+  'help.ipnet.check': "the flow shows packets per second at the expected rate (small test picture 25 fps: 108 packets per frame, 2700/s) and the loss column stays dark.",
+  'help.ipnet.pitfall': "Without hardware time stamps every time is a software receive time of the bridge: good for missing packets and coarse errors (wrong TP, bursts in the millisecond range), not for accepting a sender. Busy computers make the numbers worse, not the sender.",
   // --- end scope texts ---
 } satisfies Messages;

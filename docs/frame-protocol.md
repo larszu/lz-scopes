@@ -124,7 +124,7 @@ Devices without a free ffmpeg path (DeckLink, AJA, NDI) run through a separate h
 | 8 | n bytes | payload |
 
 - `INFO` (JSON, before the first frame and on every format change): `{"width":1920,"height":1080,"fpsNum":50,"fpsDen":1,"pixel":"v210","matrix":"bt709","range":"tv","transfer":"unknown","primaries":"unknown","name":"1080i50","timecode":"10:00:00:00"}`. Optional `sourceWidth`/`sourceHeight`: size of the signal when the helper has already reduced the picture (NDI `--width`). Optional `interlaced` (both fields woven in one frame) and `fieldOrder` `"tff"`/`"bff"` (DeckLink: `GetFieldDominance`); without `fieldOrder` the bridge assumes lower field first for 480/486 lines, upper field first otherwise.
-- `FRAM`: one frame in the format `pixel`, rows without further padding. `pixel` ∈ `v210` (48 pixels per 128 bytes), `uyvy422`, `p216le`, `rgb48le`, `bgra`, `bgr0`, `rgba`, `rgb0`, `nv12`, `yuv420p`.
+- `FRAM`: one frame in the format `pixel`, rows without further padding. `pixel` ∈ `v210` (48 pixels per 128 bytes), `uyvy422`, `p216le`, `rgb48le`, `yuv444p16le` (planes Y, Cb, Cr; ST 2110-20 4:4:4), `bgra`, `bgr0`, `rgba`, `rgb0`, `nv12`, `yuv420p`.
 - `STAT` (JSON `{"message":"…","code":"…"}`): status, e.g. “no input signal” (`code` optional, see above). `code` `ndi.stats` with `params` `{fps, received, ndiDropped, skipped, queue, connections}` (per second) is read by the bridge as counters.
 - `ERR `: error as JSON `{"message":"…","code":"…","params":{…}}` or as plain text; the helper exits afterwards.
 - `TIME` (JSON `{"tc":"10:00:00:00","df":false}`, optional, per frame before `FRAM`): timecode of the source (DeckLink: RP 188). The bridge forwards it as `{"type":"tc","tc":…,"kind":"decklink","fps":…,"df":…}`.
@@ -136,7 +136,7 @@ For helper sources `stats` additionally contains `phase`: position of frame arri
 
 `--list` instead prints one JSON line `{"ok":true,"devices":[…]}` or `{"ok":false,"error":"…"}`. The bridge pipes the frames through ffmpeg (`-f v210` or `-f rawvideo -pix_fmt …` from stdin) and the same scaling as for streams; towards the browser, protocol 1 applies. For testing without hardware: `test/fixtures/fake-helper.mjs`.
 
-`pixel` `jpegxs` (ST 2110-22, `server/st2110/jpegxs.mjs`): every `FRAM` is one JPEG XS codestream of varying size; the bridge decodes it with `-f jpegxs_pipe` (ffmpeg with libsvtjpegxs, own build from lzs3).
+`pixel` `jpegxs` (ST 2110-22, `server/st2110/jpegxs.mjs`): every `FRAM` is one JPEG XS codestream of varying size; the bridge decodes it with `-f jpegxs_pipe` (ffmpeg with libsvtjpegxs, only in the optional build `LZS_FFMPEG_JPEGXS=1`; without it the bridge reports `st2110.noJpegxsDecoder`).
 
 ### ST 2110 receive helper (`lz-st2110rx` → bridge, Linux)
 
@@ -188,12 +188,36 @@ A file the app released (`file:<name>`, `server/media.mjs`) is played, paused an
 
 Every command starts a new ffmpeg: playing `-ss <pos> -readrate <rate>`, paused `-ss <pos>` with `-frames:v 1`, so exactly one picture goes out and stays on the scopes. Commands arriving while one is starting up coalesce. Reverse play is the page's own job (repeated `step`) – ffmpeg decodes forwards only. At the end of the clip the socket stays open: with `loop` it plays again from the start, otherwise it holds on the last frame.
 
-## ST 2110 sources (`st2110:?…`)
+## ST 2110 sources (`st2110:?…`, `st2110:<input>`)
+
+Named network inputs (#228, #240, `server/st2110/inputs.mjs`): `st2110:net1`, `st2110:net2` (picture: ST 2110-20 Y′CbCr 4:2:2 → `v210`, 4:4:4 → `yuv444p16le`, RGB → `rgb48le` full range; ST 2022-6 → `v210`), `st2110:aud1` (sound) and `st2110:anc1` (ancillary data). Each takes its SDP from the HTTP API or an NMOS IS-05 activation; a new SDP switches the running source without a reconnect. Picture inputs run through the helper protocol above and carry `stats.st2110 = { flows: [flow] }` once a second, the same flow shape as the sound/ANC flows below (`essence` `video20`/`sdi226`, `timing`, `dup` for ST 2022-7, `video: {frames, broken, srd, trsErrors, crcErrors}`).
 
 Sound only (`width` 0, protocol 2): `info.audio` as usual plus `channelOrder` (groups after ST 2110-30 `channel-order`), `info.st2110` lists the flows. ANC arrives as `{"type":"vanc","packets":[…],"rtp":{ts,field,lagMs?,gridTicks?,ref?}}`, counters and the ST 2022-7 evaluation in `stats.st2110`. A packet lost on every path is a jump in the sample index.
 
 - Client → server: `{"type":"pcap","cmd":"snapshot","seconds":5,"mb":50}`, `{"type":"pcap","cmd":"ring","mode":"on"|"off","seconds":60,"mb":200}`, `{"type":"pcap","cmd":"save"}`.
 - Server → client: `{"type":"pcap","state":"capturing"|"saved"|"ring"|"error","file"?,"packets"?,"bytes"?,"ring"?}`; the file is fetched with `GET /api/st2110/file?name=` (docs/control-api.md).
+
+Every flow carries `timing` (#229, `server/st2110/timing.mjs`): `timestamps` (`"software"` or `"hardware"`), `packets`, `lost`, `reordered`, `duplicates`, `iatUs`, `packetRate`, `bitRate`, `burstiness` (each `{mean,min,max,n}`), `jitterMs` (RFC 3550) and `history` (last 60 s, one entry per second: `packets`, `bits`, `lost`, `iatMaxUs`, `burst`, `jitterMs`, `iat` = 16 inter-arrival classes: < 1 µs, then 2^(k−1) … 2^k µs, the last from 16 ms). Picture flows add the ST 2110-21 values (`npackets`, `model {cmax, vrxFull, troffsetUs, trsNs}`, `cinst`, `vrx`, `latePackets`, `rtpOffsetUs`, `firstPacketMarginUs`, `pathDelayUs`, `verdict {cinst, vrx}`). The panel *Packet timing* (`ipnet`) shows them.
+
+### ST 2110 packets with receive time stamps (for a capture helper)
+
+Node cannot ask the kernel for NIC time stamps (`SO_TIMESTAMPING`), so all times above are software receive times unless a separate capture helper (Linux, kernel bypass or `SO_TIMESTAMPING`) hands them in. Two ways:
+
+1. **The helper receives and assembles itself** and speaks the helper protocol above (`INFO`, `FRAM`, `STAT`). Its `STAT` records with `code` `st2110.stats` carry `params` in the shape of `server/st2110/receiver.mjs` `Receiver.status()` (`frames`, `broken`, `packets`, `timing`, `flow`); with `timing.timestamps: "hardware"` the bridge and the UI show the values as hardware time stamps.
+2. **The helper only captures** and pipes the datagrams into `node server/st2110/receiver.mjs --sdp-file <f> --ingest stdin`, which then opens no socket. Records on stdin use the same 8-byte header (tag, uint32 LE length) with the tag `PKT ` and the body:
+
+| Offset | Type | Content |
+|---|---|---|
+| 0 | uint8 | leg: 0 = primary, 1 = ST 2022-7 second leg |
+| 1 | uint8 | flags: bit 0 = hardware (NIC) time stamp |
+| 2 | 2 bytes | reserved, 0 |
+| 4 | uint32 LE | receive time, TAI seconds since the SMPTE/PTP epoch (1970-01-01 TAI) |
+| 8 | uint32 LE | nanoseconds |
+| 12 | n bytes | the UDP payload (RTP header and payload) |
+
+In process the same entry point is `Receiver.ingest(leg, datagram, tSec, 'hardware')` (`tSec` relative to `clock.epochSec`). Reference implementation and test: `pktRecord()` / `parsePktRecord()` in `server/st2110/receiver.mjs`, `test/st2110-kern.test.ts`.
+
+The built-in Linux helper `lz-st2110rx` (section *ST 2110 receive helper* above) is a third way: `receiver.mjs` starts it itself, reads its batched `PKTS` records (with DSCP/TTL and the kind of stamp per packet) and feeds them through the same `Receiver.ingest()`.
 
 ## iOS app: RTSP direct (loopback)
 

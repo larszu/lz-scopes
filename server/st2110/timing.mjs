@@ -22,7 +22,7 @@
 //
 // Time stamps: the caller passes arrival times in seconds relative to `epochSec`, an integer TAI
 // second. With software time stamps (Node, see receiver.mjs) all values are coarse estimates and
-// are reported with `timestamps: 'software'`.
+// are reported with `timestamps: 'software'` (or what an external capture hands in: receiver.mjs ingest()).
 
 export const BETA = 1.1;
 
@@ -65,12 +65,25 @@ class Agg {
 }
 
 /**
+ * Inter-arrival time classes of the per-second histogram (waterfall): bin 0 < 1 µs, bin k covers
+ * 2^(k−1) … 2^k µs, the last bin everything from 2^(IAT_BINS−2) µs (16 ms) up.
+ */
+export const IAT_BINS = 16;
+export const iatBin = (us) => (us < 1 ? 0 : Math.min(IAT_BINS - 1, Math.floor(Math.log2(us)) + 1));
+
+/**
  * Per-flow statistics for any RTP flow (video, audio, anc): IAT, packet and bit rate, burstiness,
  * sequence errors. Video flows add the ST 2110-21 models (VideoTiming below).
  */
 export class FlowStats {
-  constructor({ epochSec = 0, historySeconds = 60 } = {}) {
-    this.epochSec = epochSec; this.historySeconds = historySeconds;
+  /**
+   * `clock` RTP clock rate (Hz) for the RFC 3550 interarrival jitter; `timestamps` where the
+   * arrival times come from ('software' = event loop of this process, 'hardware' = NIC time stamps
+   * handed in from outside, receiver.mjs ingest()).
+   */
+  constructor({ epochSec = 0, historySeconds = 60, clock = 90000, timestamps = 'software' } = {}) {
+    this.epochSec = epochSec; this.historySeconds = historySeconds; this.clock = clock; this.timestamps = timestamps;
+    this.jitter = 0; this.lastTs = null; this.iatBins = new Array(IAT_BINS).fill(0);
     this.packets = 0; this.bytes = 0; this.lost = 0; this.reordered = 0; this.duplicates = 0;
     this.lastSeq = null; this.lastAt = null; this.iat = new Agg(); this.iatSec = new Agg();
     this.sec = null; this.secPackets = 0; this.secBytes = 0; this.secLost = 0; this.bins = new Map();
@@ -87,8 +100,14 @@ export class FlowStats {
     // 1 ms bins for burstiness (packets per ms, mean against maximum)
     const bin = Math.floor(t * 1000);
     this.bins.set(bin, (this.bins.get(bin) ?? 0) + 1);
-    if (this.lastAt !== null) { const d = (t - this.lastAt) * 1e6; this.iat.add(d); this.iatSec.add(d); }
-    this.lastAt = t;
+    if (this.lastAt !== null) {
+      const d = (t - this.lastAt) * 1e6;
+      this.iat.add(d); this.iatSec.add(d); this.iatBins[iatBin(d)]++;
+      // RFC 3550 §6.4.1 / A.8: J += (|D| − J)/16, D in RTP clock units
+      const D = (t - this.lastAt) * this.clock - ((rtp.ts - this.lastTs) | 0);
+      this.jitter += (Math.abs(D) - this.jitter) / 16;
+    }
+    this.lastAt = t; this.lastTs = rtp.ts;
     if (this.lastSeq !== null) {
       const d = ((rtp.seq - this.lastSeq + 0x18000) % 0x10000) - 0x8000;
       if (d === 0 || (d < 0 && this.seen.has(rtp.seq))) this.duplicates++;
@@ -101,7 +120,14 @@ export class FlowStats {
   closeSecond(next) {
     const counts = [...this.bins.values()];
     const mean = this.secPackets / 1000, peak = counts.length ? Math.max(...counts) : 0;
-    const entry = { t: this.sec, packets: this.secPackets, bits: this.secBytes * 8, lost: this.secLost, iatMaxUs: this.iatSec.n ? Math.round(this.iatSec.max * 10) / 10 : null, burst: mean > 0 ? Math.round((peak / mean) * 100) / 100 : null, ...this.secondExtra() };
+    const entry = {
+      t: this.sec, packets: this.secPackets, bits: this.secBytes * 8, lost: this.secLost, iatMaxUs: this.iatSec.n ? Math.round(this.iatSec.max * 10) / 10 : null,
+      burst: mean > 0 ? Math.round((peak / mean) * 100) / 100 : null,
+      // for the waterfall (src/st2110Timing.ts): jitter at the end of the second, IAT distribution
+      jitterMs: Math.round((this.jitter / this.clock) * 1e6) / 1e3, iat: this.iatBins,
+      ...this.secondExtra(),
+    };
+    this.iatBins = new Array(IAT_BINS).fill(0);
     this.history.push(entry); while (this.history.length > this.historySeconds) this.history.shift();
     this.rateAgg.add(this.secPackets); this.bitAgg.add(this.secBytes * 8);
     if (mean > 0) this.burst.add(peak / mean);
@@ -110,7 +136,7 @@ export class FlowStats {
   secondExtra() { return {}; }
   status() {
     return {
-      timestamps: 'software', packets: this.packets, bytes: this.bytes, lost: this.lost, reordered: this.reordered, duplicates: this.duplicates,
+      timestamps: this.timestamps, jitterMs: (this.jitter / this.clock) * 1000, packets: this.packets, bytes: this.bytes, lost: this.lost, reordered: this.reordered, duplicates: this.duplicates,
       iatUs: this.iat.out(), packetRate: this.rateAgg.out(1, 0), bitRate: this.bitAgg.out(1, 0), burstiness: this.burst.out(),
       // DSCP and TTL sit in the IP header; Node's UDP sockets do not hand them out (no IP_RECVTOS/IP_RECVTTL)
       dscp: null, ttl: null, history: this.history,

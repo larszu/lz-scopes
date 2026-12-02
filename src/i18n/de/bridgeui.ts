@@ -94,7 +94,7 @@ export default {
   'ajasetup.freeBody': 'Von einer AJA-Karte kann immer nur ein Programm aufnehmen: AJA ControlRoom, Premiere, Resolve oder andere Software, die die Karte nutzt, beenden und erneut prüfen.',
   'st2110.buttonTitle': 'Ton nach ST 2110-30/-31 und Zusatzdaten nach 2110-40 direkt aus dem Netz (Multicast), auf Wunsch mit zweitem Weg nach ST 2022-7. SDP einfügen oder Adresse und Format eingeben.',
   'st2110.title': 'ST 2110 aus dem Netz',
-  'st2110.intro': 'Die Bridge tritt auf ihrem Rechner den Multicast-Gruppen bei. Ton läuft in die Tonmessung, Zusatzdaten in die VANC-Anzeige. Bild (2110-20) wird hier noch nicht empfangen.',
+  'st2110.intro': 'Die Bridge tritt auf ihrem Rechner den Multicast-Gruppen bei. Ton läuft in die Tonmessung, Zusatzdaten in die VANC-Anzeige. Bild (2110-20, 2022-6) kommt über die Netz-Eingänge (st2110:net1 …, per SDP oder NMOS).',
   'st2110.sdp': 'SDP',
   'st2110.or': 'oder von Hand:',
   'st2110.kind': 'Inhalt',
@@ -135,4 +135,6 @@ export default {
   'st2110.lines.buffer': 'PD max {pd} ms · nötiger Puffer {buf} ms / {n} Pakete · Klasse {cls}',
   'st2110.lines.paths': 'nur A {a} · nur B {b} · auf beiden verloren {both} · Jitter A {ja} / B {jb} ms',
   'st2110.lines.software': 'Zeiten: Software-Empfangszeit der Bridge, keine Hardware-Zeitstempel',
+  'st2110.lines.hardware': 'Zeiten: Hardware-Empfangszeitstempel der Netzwerkkarte',
+  'st2110.lines.video': 'Bilder {n} · unvollständig {broken} · SRD-Köpfe {srd}',
 } satisfies Translation<typeof en>;

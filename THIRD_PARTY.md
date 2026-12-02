@@ -52,7 +52,7 @@ The desktop installers ship **ffmpeg and ffprobe** in `<resources>/ffmpeg/` and 
 | libsrt | 1.5.7 | MPL-2.0 |
 | mbedTLS | 3.6.7 | Apache-2.0 |
 | zlib | 1.3.2 | Zlib |
-| SVT-JPEG-XS (JPEG XS decoder, from build lzs3; on x86 with Google cpuinfo) | 0.10.0 | BSD-2-Clause-Patent; cpuinfo BSD-2-Clause |
+| SVT-JPEG-XS (JPEG XS decoder; **only in the optional build** `LZS_FFMPEG_JPEGXS=1`, not shipped; on x86 with Google cpuinfo) | 0.10.0 | BSD-2-Clause-Patent; cpuinfo BSD-2-Clause |
 | Windows only: mingw-w64 winpthreads, GCC runtime (static) | Ubuntu 24.04 toolchain | MIT; GCC Runtime Library Exception |
 | Linux: glibc, libstdc++, libgcc_s (system libraries, dynamically linked, not shipped) | x64: glibc 2.38+, GCC 13 runtime; arm64: glibc 2.35+, GCC 12 runtime | LGPL-2.1-or-later; GCC Runtime Library Exception |
 | Linux: alsa-lib `libasound.so.2` (system library, dynamically linked, not shipped) | as installed | LGPL-2.1-or-later |

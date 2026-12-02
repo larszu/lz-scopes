@@ -1,7 +1,8 @@
 name: ffmpeg build
 
 # LZ Scopes' own minimal ffmpeg (scripts/ffmpeg-build/): FFmpeg + x264 + x265 10 bit + libsrt
-# + mbedTLS + zlib + SVT-JPEG-XS, static, GPLv3, no nonfree. Every target is built and tested on its own OS
+# + mbedTLS + zlib, static, GPLv3, no nonfree. Input jpegxs=true adds SVT-JPEG-XS (LZS_FFMPEG_JPEGXS=1,
+# revision suffix "jxs"): a test build only, never published (JPEG XS patent question, #233). Every target is built and tested on its own OS
 # (licence, SRT, v210/HEVC 10 over TCP and SRT: test/ffmpeg.test.ts, test/out10.test.ts);
 # Linux additionally: ALSA input device, linux-arm64 on an emulated Raspberry Pi CPU (QEMU).
 #
@@ -18,6 +19,10 @@ on:
     inputs:
       publish:
         description: 'Release ffmpeg-<version>-<rev> anlegen (Binaries + Quelltext)'
+        type: boolean
+        default: false
+      jpegxs:
+        description: 'Testbau mit SVT-JPEG-XS (wird nie veröffentlicht)'
         type: boolean
         default: false
 
@@ -40,6 +45,8 @@ jobs:
     timeout-minutes: 90
     env:
       LZS_FFMPEG_REQUIRED: '1'
+      LZS_FFMPEG_JPEGXS: ${{ inputs.jpegxs && '1' || '0' }}
+      LZS_JPEGXS_REQUIRED: ${{ inputs.jpegxs && '1' || '0' }}
     steps:
       - uses: actions/checkout@v5
       - name: Build tools (not shipped)
@@ -110,6 +117,7 @@ jobs:
     runs-on: windows-latest
     env:
       LZS_FFMPEG_REQUIRED: '1'
+      LZS_JPEGXS_REQUIRED: ${{ inputs.jpegxs && '1' || '0' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -130,7 +138,7 @@ jobs:
 
   publish:
     needs: [build, test-windows]
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.jpegxs
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -153,7 +161,7 @@ jobs:
           (cd ffdist && sha256sum *.zip; cd ../ffsrc && sha256sum *) > SHA256SUMS
           cat SHA256SUMS
           {
-            echo "Own ffmpeg build of LZ Scopes: FFmpeg + x264 + x265 (10 bit) + libsrt + mbedTLS + zlib + SVT-JPEG-XS, static, GPL-3.0-or-later, no nonfree."
+            echo "Own ffmpeg build of LZ Scopes: FFmpeg + x264 + x265 (10 bit) + libsrt + mbedTLS + zlib, static, GPL-3.0-or-later, no nonfree."
             echo
             echo "Built by .github/workflows/ffmpeg-build.yml from scripts/ffmpeg-build/ at ${GITHUB_SHA}. The source archives below are the exact, SHA-256-checked inputs (GPLv3 section 6d)."
             echo "Not an app release; the desktop app pins these files in scripts/ffmpeg-builds.json."

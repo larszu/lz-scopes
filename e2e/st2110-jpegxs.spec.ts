@@ -3,7 +3,7 @@ import { type App, launchApp } from './app';
 
 // ST 2110-22 / JPEG XS (#233) in the running app: a network input takes a `jxsv` SDP (RFC 9134)
 // over the bridge's HTTP API and lists it as JPEG XS. Decoding needs ffmpeg with libsvtjpegxs (own
-// build lzs3) and is covered in test/jpegxs.test.ts; no real -22 sender here.
+// build LZS_FFMPEG_JPEGXS=1 only) and is covered in test/jpegxs.test.ts; no real -22 sender here.
 
 let a: App;
 test.beforeAll(async () => { a = await launchApp(); });

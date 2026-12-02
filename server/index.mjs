@@ -22,7 +22,7 @@ import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { FrameAssembler } from './frames.mjs';
-import { COMMANDS, controlAccess, isLoopback as isLoopbackAddr, validateCommand } from './control.mjs';
+import { BRIDGE_COMMANDS, COMMANDS, controlAccess, isLoopback as isLoopbackAddr, validateCommand } from './control.mjs';
 import { applyDecodeOverride, deviceInputArgs, deviceOptions, formatListArgs, parseDeviceUrl, parseFormatList, pickPixfmt } from './devices.mjs';
 import { helperList, helperPath, startHelperStream } from './helper-input.mjs';
 import { interlaceInfo, interlaceOptions, interlacePlan, probeFieldOrder } from './interlace.mjs';
@@ -1232,7 +1232,9 @@ function startNdi(ws, params, url) {
 // ---- ST 2110-20 / ST 2022-6 network inputs (server/st2110/, #228, #240)
 /** Created on first use; startBridge puts the SDP files into the config folder. */
 let ST2110 = null;
-const st2110 = () => (ST2110 ??= new St2110Service({}));
+/** generator start/stop goes to the control clients as state (Companion feedbacks, #237) */
+const hookSt2110 = (svc) => { svc.onGenerators = () => broadcast({ type: 'state', state: controlState() }); return svc; };
+const st2110 = () => (ST2110 ??= hookSt2110(new St2110Service({})));
 
 /**
  * `st2110:<input>` (startSt2110Input): the software receiver (server/st2110/receiver.mjs) as a helper process in
@@ -1243,14 +1245,36 @@ function startSt2110Input(ws, params, url) {
   const id = url.slice('st2110:'.length);
   const inp = st2110().inputs.get(id);
   if (!inp) return fail(ws, bmsg('st2110.noInput', `No network input ${id}`, { id }));
+  if (inp.kind === 'audio' || inp.kind === 'anc') return startSt2110Named(ws, id);
   const ffmpeg = ffmpegCandidates()[0];
   if (!ffmpeg) return fail(ws, bmsg('ffmpeg.missing', 'ffmpeg not found'));
   const receiver = fileURLToPath(new URL('./st2110/receiver.mjs', import.meta.url));
+  // ST 2110-22: JPEG XS needs libsvtjpegxs, which the standard ffmpeg build leaves out (docs/research/ip-formate.md)
+  let jpegxs = null;
+  ffmpegInfo(ffmpeg).then((i) => { jpegxs = i?.formats?.jpegxs ?? null; }, () => {});
   startHelperStream(ws, {
     bin: process.execPath, args: [receiver, '--sdp-file', st2110().inputs.file(id), ...(inp.iface ? ['--iface', inp.iface] : [])],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, label: 'ST 2110', params,
-    ctx: { ffmpeg, fail, outputSize, decodeParams, applyDecodeOverride, deviceOptions, now: clockNow, recorder: helperRecorder(ws, url, ffmpeg), onStats: (st) => st2110().inputs.setStats(id, st) },
+    ctx: { ffmpeg, fail, outputSize, decodeParams, applyDecodeOverride, deviceOptions, now: clockNow, recorder: helperRecorder(ws, url, ffmpeg), onStats: (st) => st2110().inputs.setStats(id, st), canDecode: (pixel) => pixel !== 'jpegxs' || jpegxs !== false },
   });
+}
+
+/**
+ * `st2110:aud1`, `st2110:anc1` (#240): the audio/ANC receive path (server/st2110stream.mjs) with the
+ * input's SDP; an NMOS or API activation replaces the running service on the same socket.
+ */
+function startSt2110Named(ws, id) {
+  const inputs = st2110().inputs;
+  let svc = null;
+  const open = () => {
+    svc?.detach(); svc = null;
+    const sdp = inputs.get(id)?.sdp;
+    if (!sdp) { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent: 0, dropped: 0, ...bmsg('st2110.noSdp', 'Network input not connected – no SDP active') })); return; }
+    svc = startSt2110(ws, `st2110:?sdp=${encodeURIComponent(sdp)}`, { ptpNow: clockNow, allowCapture: ws.recordAllowed === true, fail });
+  };
+  const off = inputs.subscribe(id, () => { if (ws.readyState === ws.OPEN) open(); });
+  ws.on('close', () => { off(); svc?.detach(); });
+  open();
 }
 
 /** Recorder factory for the helper inputs (DeckLink, AJA, NDI): encoded recording, no sound. */
@@ -1615,6 +1639,8 @@ const controlClients = new Set();
 /** @type {Map<string, (reply: { ok: boolean, error?: string, result?: unknown }) => void>} */
 const pending = new Map();
 let appState = null, seq = 0;
+/** State of the main window plus what only the bridge knows: its ST 2110 generators (`st2110gen`). */
+const controlState = () => (appState ? { ...appState, st2110gen: ST2110?.generators.brief() ?? [] } : null);
 const meterWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 4 * 1024 * 1024 });
 /** MediaRecorder chunks of browser sources (server/recorder.mjs) */
 const uploadWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
@@ -1644,8 +1670,12 @@ export function sendToApp(command, timeoutMs = 4000) {
 async function runControl(raw) {
   const v = validateCommand(raw);
   if (!v.ok) return { status: 400, body: { ok: false, error: v.error } };
+  // ST 2110 generators live in the bridge (server/st2110/service.mjs): no main window needed
+  if (BRIDGE_COMMANDS.includes(v.command.cmd)) {
+    try { return { status: 200, body: { ok: true, result: await st2110().generators.control(v.command), state: controlState() } }; } catch (e) { return { status: 422, body: { ok: false, error: e.message, state: controlState() } }; }
+  }
   const reply = await sendToApp(v.command);
-  return { status: reply.ok ? 200 : reply.status ?? 422, body: { ok: reply.ok, ...(reply.error ? { error: reply.error } : {}), ...(reply.result !== undefined ? { result: reply.result } : {}), state: appState } };
+  return { status: reply.ok ? 200 : reply.status ?? 422, body: { ok: reply.ok, ...(reply.error ? { error: reply.error } : {}), ...(reply.result !== undefined ? { result: reply.result } : {}), state: controlState() } };
 }
 
 function handleControlHttp(req, res, path) {
@@ -1653,7 +1683,7 @@ function handleControlHttp(req, res, path) {
   const problem = accessProblem(req);
   if (problem) return send(problem.status, { ok: false, error: problem.error });
   if (path === '/api/control/commands') return send(200, COMMANDS);
-  if (req.method === 'GET') return send(200, { ok: true, connected: appClients.size > 0, state: appState });
+  if (req.method === 'GET') return send(200, { ok: true, connected: appClients.size > 0, state: controlState() });
   if (req.method !== 'POST') return send(405, { ok: false, error: 'GET or POST' });
   // JSON only: a foreign web page cannot send that without a CORS preflight, which we never allow
   if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return send(415, { ok: false, error: 'Content-Type: application/json' });
@@ -1676,7 +1706,7 @@ ctlWss.on('connection', (ws, req) => {
       if (isBinary) return;
       let m;
       try { m = JSON.parse(String(data)); } catch { return; }
-      if (m.type === 'state') { appState = m.state; broadcast({ type: 'state', state: appState }); }
+      if (m.type === 'state') { appState = m.state; broadcast({ type: 'state', state: controlState() }); }
       else if (m.type === 'result' && pending.has(m.id)) { const done = pending.get(m.id); pending.delete(m.id); done(m); }
     });
     ws.on('close', () => {
@@ -1686,7 +1716,7 @@ ctlWss.on('connection', (ws, req) => {
     return;
   }
   controlClients.add(ws);
-  ws.send(JSON.stringify({ type: 'hello', name: 'lz-scopes', connected: appClients.size > 0, state: appState, commands: Object.keys(COMMANDS) }));
+  ws.send(JSON.stringify({ type: 'hello', name: 'lz-scopes', connected: appClients.size > 0, state: controlState(), commands: Object.keys(COMMANDS) }));
   ws.on('message', async (data, isBinary) => {
     if (isBinary) return;
     let raw;
@@ -1770,7 +1800,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
   // a file that is not there must not keep the bridge from starting (CLI, LZS_MEDIA_FILE)
   if (mediaFiles) for (const f of mediaFiles) { try { addMediaFile(f); } catch (e) { console.warn(`media file not released: ${e.message}`); } }
   if (controlToken !== undefined) CONTROL_TOKEN = controlToken;
-  if (configDir && !ST2110) ST2110 = new St2110Service({ dir: join(configDir, 'st2110') });
+  if (configDir && !ST2110) ST2110 = hookSt2110(new St2110Service({ dir: join(configDir, 'st2110') }));
   DEV = dev;
   return new Promise((ok, fail) => {
     server.once('error', fail);

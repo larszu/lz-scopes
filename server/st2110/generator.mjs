@@ -22,12 +22,13 @@
 
 import dgram from 'node:dgram';
 import { randomBytes } from 'node:crypto';
-import { rtpHeader, packetizeFrame, packRow422, STD_UDP } from './video.mjs';
+import { rtpHeader, packetizeFrame, packRow422, packSamples, pgroupOf, STD_UDP } from './video.mjs';
 import { model } from './timing.mjs';
 import { sdiGeometry, buildSdiFrame, packWords, hbrmtHeader, HBRMT_PAYLOAD } from './sdi.mjs';
 import { writeSdp } from './sdp.mjs';
 import { createClock } from './clock.mjs';
 import { taiMinusUtc } from '../leap.mjs';
+import { blitsValue, glitsGate } from '../idents.mjs';
 
 /** Formats offered (ST 2110-20 fmtp values). `small` is for tests only. */
 export const VIDEO_FORMATS = {
@@ -39,6 +40,7 @@ export const VIDEO_FORMATS = {
   '720p50': { width: 1280, height: 720, rate: { num: 50, den: 1 }, interlace: false },
   '2160p50': { width: 3840, height: 2160, rate: { num: 50, den: 1 }, interlace: false },
   '2160p25': { width: 3840, height: 2160, rate: { num: 25, den: 1 }, interlace: false },
+  '2160p59.94': { width: 3840, height: 2160, rate: { num: 60000, den: 1001 }, interlace: false },
   small: { width: 192, height: 108, rate: { num: 25, den: 1 }, interlace: false },
 };
 
@@ -69,6 +71,33 @@ export function barsPicture(width, height, matrix = 'bt709') {
   return (i) => (i < split ? top : ramp);
 }
 
+/** The bars of barsPicture() as normalised R′G′B′ (same bar edges). */
+const BARS_RGB = [[1, 1, 1], [0.75, 0.75, 0], [0, 0.75, 0.75], [0, 0.75, 0], [0.75, 0, 0.75], [0.75, 0, 0], [0, 0, 0.75], [0, 0, 0]];
+
+/**
+ * Bars and ramp (as barsPicture) for 4:4:4 Y′CbCr (C′B, Y′, C′R per pixel) or RGB (R, G, B), narrow
+ * range codes at `depth` bit (BT.2100-3 Table 9: 64 + 876·E′ at 10 bit, scaled by 2^(depth−10)).
+ * Returns row(i) → Uint16Array of 3 samples per pixel.
+ */
+export function barsPicture444(width, height, { matrix = 'bt709', sampling = 'RGB', depth = 10 } = {}) {
+  const [kr, kb] = KR_KB[matrix] ?? KR_KB.bt709;
+  const kg = 1 - kr - kb, sc = 2 ** (depth - 10);
+  const q = (v) => Math.round(v * sc);
+  const px = (r, g, b) => {
+    if (sampling === 'RGB') return [q(64 + 876 * r), q(64 + 876 * g), q(64 + 876 * b)];
+    const y = kr * r + kg * g + kb * b;
+    return [q(512 + 896 * ((b - y) / (2 * (1 - kb)))), q(64 + 876 * y), q(512 + 896 * ((r - y) / (2 * (1 - kr))))];
+  };
+  const top = new Uint16Array(width * 3), ramp = new Uint16Array(width * 3);
+  for (let x = 0; x < width; x++) {
+    top.set(px(...BARS_RGB[Math.min(7, Math.floor((x * 8) / width))]), x * 3);
+    const v = x / Math.max(1, width - 1);
+    ramp.set(px(v, v, v), x * 3);
+  }
+  const split = Math.floor((height * 3) / 4);
+  return (i) => (i < split ? top : ramp);
+}
+
 /** Alignment point of frame/period n (s relative to epochSec) and the RTP time stamp at it. */
 export function alignment(n, rate, epochSec, clockHz = 90000) {
   const N = BigInt(n), num = BigInt(rate.num), den = BigInt(rate.den);
@@ -80,19 +109,31 @@ export const frameAt = (t, rate, epochSec) => Number(((BigInt(epochSec) * BigInt
 
 // ---- flows: each yields a schedule of { at, buf } per period n
 
-/** ST 2110-20 video flow (static picture: payloads built once, headers per packet). */
-export function videoFlow({ format = 'small', depth = 10, matrix = 'bt709', pt = 96, tp = '2110TPN', maxUdp = STD_UDP } = {}) {
+/**
+ * ST 2110-20 video flow (static picture: payloads built once, headers per packet). `sampling`
+ * YCbCr-4:2:2 (default), YCbCr-4:4:4 or RGB; `depth` 8, 10 or 12; `packing` 'row' (one SRD per
+ * packet) or 'block' (packets filled across row ends, up to 3 SRDs, as UHD senders do).
+ */
+export function videoFlow({ format = 'small', depth = 10, matrix = 'bt709', sampling = 'YCbCr-4:2:2', packing = 'row', pt = 96, tp = '2110TPN', maxUdp = STD_UDP } = {}) {
   const f = VIDEO_FORMATS[format];
   if (!f) throw new Error(`unknown format ${format}`);
-  const pgroup = { 8: { bytes: 4, pixels: 2 }, 10: { bytes: 5, pixels: 2 } }[depth];
-  if (!pgroup) throw new Error('depth 8 or 10');
-  const fmt = { ...f, pgroup, maxUdp };
-  const pic = barsPicture(f.width, f.height, matrix);
+  const pgroup = pgroupOf(sampling, depth);
+  if (!pgroup) throw new Error('sampling YCbCr-4:2:2, YCbCr-4:4:4 or RGB; depth 8, 10 or 12');
+  const fmt = { ...f, pgroup, maxUdp, mode: packing === 'block' ? 'block' : 'row' };
+  const is422 = sampling === 'YCbCr-4:2:2';
+  const pic = is422 ? barsPicture(f.width, f.height, matrix) : barsPicture444(f.width, f.height, { matrix, sampling, depth });
+  // rows padded to whole pgroups (4:4:4/RGB 10 bit: 4 pixels per pgroup)
+  const padded = Math.ceil(f.width / pgroup.pixels) * pgroup.pixels;
   const rows = new Map();
-  const payloads = packetizeFrame(fmt, (r) => { const k = pic(r); if (!rows.has(k)) rows.set(k, packRow422(k, depth)); return rows.get(k); });
+  const rowBytes = (k) => {
+    if (is422) return packRow422(k, depth);
+    const full = new Uint16Array(padded * 3); full.set(k);
+    return packSamples(full, depth);
+  };
+  const payloads = packetizeFrame(fmt, (r) => { const k = pic(r); if (!rows.has(k)) rows.set(k, rowBytes(k)); return rows.get(k); });
   const m = model({ rate: f.rate, height: f.height, interlace: f.interlace, tp, npackets: payloads.length });
   const flow = {
-    kind: 'video', format, width: f.width, height: f.height, rate: f.rate, interlace: f.interlace, sampling: 'YCbCr-4:2:2', depth, pt, tp,
+    kind: 'video', format, width: f.width, height: f.height, rate: f.rate, interlace: f.interlace, sampling, depth, pt, tp, packing: fmt.mode,
     colorimetry: matrix === 'bt2020' ? 'BT2020' : 'BT709', tcs: 'SDR', npackets: payloads.length, model: m,
     picture: pic,
   };
@@ -106,40 +147,74 @@ export function videoFlow({ format = 'small', depth = 10, matrix = 'bt709', pt =
   return flow;
 }
 
-/** ST 2110-30 audio: L24, `channels` × sine `freq` Hz at `levelDb` dBFS, packet time 1 ms or 125 µs. */
-export function audioFlow({ channels = 2, freq = 1000, levelDb = -18, ptimeMs = channels > 8 ? 0.125 : 1, pt = 97 } = {}) {
+/**
+ * ST 2110-30 audio: L24, `channels`, packet time 1 ms or 125 µs. `signal`:
+ * - 'tone': sine `freq` Hz at `levelDb` dBFS on every channel;
+ * - 'glits': GLITS on every channel pair (1 kHz, L/R interruptions, server/idents.mjs);
+ * - 'blits': EBU BLITS in 5.1 order L R C LFE Ls Rs on the first six channels (channel-order 51,
+ *   further channels silent), `levelDb` is the −18 dBFS reference.
+ * The time of every sample counts from the SMPTE epoch, so all generators of a plant are in phase.
+ */
+export function audioFlow({ channels = 2, freq = 1000, levelDb = -18, signal = 'tone', ptimeMs = channels > 8 ? 0.125 : 1, pt = 97 } = {}) {
   if (!(channels >= 1 && channels <= 64)) throw new Error('channels 1–64');
+  if (!AUDIO_SIGNALS.includes(signal)) throw new Error(`signal: ${AUDIO_SIGNALS.join(', ')}`);
   const spp = Math.round(48 * ptimeMs);
   if (channels * spp * 3 > STD_UDP - 12) throw new Error('packet too large for the standard UDP limit: use 125 µs');
   const amp = 10 ** (levelDb / 20) * 8388607;
   const rate = { num: 48000, den: spp };
-  const flow = { kind: 'audio', channels, freq, levelDb, ptimeMs, pt, rate, samplesPerPacket: spp };
+  // one cycle of the signal in samples: the tone repeats every second, GLITS every 4 s, BLITS every 13.4 s
+  const cycle = BigInt(signal === 'blits' ? 643200 : signal === 'glits' ? 192000 : 48000);
+  const flow = { kind: 'audio', channels, freq, levelDb, signal, ptimeMs, pt, rate, samplesPerPacket: spp, channelOrder: signal === 'blits' && channels === 6 ? '51' : null };
   flow.period = (n, epochSec) => {
     const { at, ts } = alignment(n, rate, epochSec, 48000);
     const b = Buffer.alloc(channels * spp * 3);
-    // sample index since the epoch modulo one period of the tone keeps the phase continuous
-    const first = (BigInt(n) * BigInt(spp)) % 48000n;
+    // sample index since the epoch modulo one cycle keeps the phase continuous
+    const first = (BigInt(n) * BigInt(spp)) % cycle;
     for (let s = 0; s < spp; s++) {
-      const v = Math.round(amp * Math.sin((2 * Math.PI * freq * Number((first + BigInt(s)) % 48000n)) / 48000));
-      for (let c = 0; c < channels; c++) b.writeIntBE(v, (s * channels + c) * 3, 3);
+      const i = Number((first + BigInt(s)) % cycle), tc = i / 48000;
+      if (signal === 'tone') {
+        const v = Math.round(amp * Math.sin((2 * Math.PI * freq * (i % 48000)) / 48000));
+        for (let c = 0; c < channels; c++) b.writeIntBE(v, (s * channels + c) * 3, 3);
+      } else if (signal === 'glits') {
+        const v = amp * Math.sin((2 * Math.PI * 1000 * (i % 48000)) / 48000);
+        for (let c = 0; c < channels; c++) b.writeIntBE(Math.round(v * glitsGate(c & 1, tc)), (s * channels + c) * 3, 3);
+      } else {
+        for (let c = 0; c < channels; c++) b.writeIntBE(c < 6 ? Math.round(amp * blitsValue(c, tc)) : 0, (s * channels + c) * 3, 3);
+      }
     }
     return [{ at, marker: false, ts, payload: b }];
   };
   flow.periodLength = spp / 48000;
   return flow;
 }
+export const AUDIO_SIGNALS = ['tone', 'glits', 'blits'];
 
 const parity10 = (v8) => { let p = 0; for (let i = 0; i < 8; i++) p ^= (v8 >> i) & 1; return (v8 & 0xff) | (p << 8) | ((p ^ 1) << 9); };
 
 /**
- * ST 12-1 time address (64 bits, LSB first in nibbles) for a frame count within the day at an
- * integer rate. Above 30 frames/s the address counts frame pairs and flags the second frame of a
- * pair (bit 59 at 50 fps, bit 27 at 60 fps – the LTC polarity position, docs/research/clock-ptp.md).
+ * Drop-frame counting of ST 12-1 for 30000/1001 (and the frame pairs of 60000/1001): frame numbers
+ * 00 and 01 are skipped at the start of every minute except minutes 00, 10, 20, 30, 40, 50.
+ * `count` frames (or pairs) since 00:00:00;00 → the nominal 30-per-second count that the
+ * time address shows. [Wissen] SMPTE ST 12-1 is not free; the rule is the well-known one.
  */
-export function timeAddress(frameOfDay, fps) {
+export function dropFrameCount(count) {
+  const per10 = 17982, perMin = 1798; // frames in 10 minutes / in a dropped minute
+  const d = Math.floor(count / per10), m = count % per10;
+  return count + 18 * d + (m > 1 ? 2 * Math.floor((m - 2) / perMin) : 0);
+}
+
+/**
+ * ST 12-1 time address (64 bits, LSB first in nibbles) for a frame count within the day.
+ * Above 30 frames/s the address counts frame pairs and flags the second frame of a pair
+ * (bit 59 at 50 fps, bit 27 at 60 fps – the LTC polarity position, docs/research/clock-ptp.md).
+ * `df` (29.97/59.94 only): drop-frame counting, flag in bit 10 (frame tens, b2).
+ */
+export function timeAddress(frameOfDay, fps, df = false) {
   const pairs = fps > 30;
-  const f = pairs ? Math.floor(frameOfDay / 2) : frameOfDay, flag = pairs ? frameOfDay & 1 : 0;
+  let f = pairs ? Math.floor(frameOfDay / 2) : frameOfDay;
+  const flag = pairs ? frameOfDay & 1 : 0;
   const per = pairs ? fps / 2 : fps;
+  if (df) f = dropFrameCount(f);
   const ff = f % per, total = Math.floor(f / per);
   const ss = total % 60, mm = Math.floor(total / 60) % 60, hh = Math.floor(total / 3600) % 24;
   const nib = new Array(16).fill(0);
@@ -147,6 +222,7 @@ export function timeAddress(frameOfDay, fps) {
   nib[4] = ss % 10; nib[6] = Math.floor(ss / 10);
   nib[8] = mm % 10; nib[10] = Math.floor(mm / 10);
   nib[12] = hh % 10; nib[14] = Math.floor(hh / 10);
+  if (df) nib[2] |= 4;
   if (flag) { if (fps === 50 || fps === 25) nib[14] |= 8; else nib[6] |= 8; }
   return nib;
 }
@@ -178,20 +254,27 @@ export function rfc8331Payload(packets, extSeq = 0, field = 0) {
   return Buffer.concat([head, body]);
 }
 
-/** ST 2110-40 flow: one ATC (LTC payload type) per frame, time of day from PTP time − leap seconds. */
+/**
+ * ST 2110-40 flow: one ATC (LTC payload type) per frame, time of day from PTP time − leap seconds.
+ * 30000/1001 and 60000/1001 count drop frame (frames since midnight UTC at the true rate, then the
+ * ST 12-1 skip rule; the address restarts at midnight, as a daily jam would set it).
+ */
 export function ancFlow({ rate = { num: 25, den: 1 }, pt = 100 } = {}) {
-  if (rate.den !== 1) throw new Error('ATC generator: integer frame rates only (drop-frame counting not built)');
-  const flow = { kind: 'anc', rate, pt };
+  const df = rate.den === 1001 && (rate.num === 30000 || rate.num === 60000);
+  if (rate.den !== 1 && !df) throw new Error('ATC generator: integer rates or 30000/1001, 60000/1001');
+  const nominal = df ? rate.num / 1000 : rate.num;
+  const flow = { kind: 'anc', rate, pt, dropFrame: df };
   flow.period = (n, epochSec) => {
     const { at, ts } = alignment(n, rate, epochSec);
     const utcMs = (epochSec + at) * 1000 - 37000;
     const utc = epochSec + at - taiMinusUtc(utcMs);
     const day = ((utc % 86400) + 86400) % 86400;
-    const fod = Math.floor(day * rate.num + 1e-6) % (86400 * rate.num);
-    const udw = atcUdw(timeAddress(fod, rate.num), 0x00);
+    const perDay = Math.floor((86400 * rate.num) / rate.den);
+    const fod = Math.floor((day * rate.num) / rate.den + 1e-6) % perDay;
+    const udw = atcUdw(timeAddress(fod, nominal, df), 0x00);
     return [{ at: at + 0.001, marker: true, ts, payload: rfc8331Payload([{ line: 10, did: 0x60, sdid: 0x60, udw }]) }];
   };
-  flow.periodLength = 1 / rate.num;
+  flow.periodLength = rate.den / rate.num;
   return flow;
 }
 
@@ -221,13 +304,21 @@ export function sdiFlow({ frame = 0x21, frate = 0x12, pt = 98 } = {}) {
 /**
  * Sends flows in real time. `legs`: [{ host, port, iface? }] (two legs = ST 2022-7, same packets on
  * both). One Sender per flow; status() counts packets and late sends.
+ *
+ * Pacing (#237): `pacing: 'timer'` (default) sends every packet whose slot has come when the event
+ * loop turns (timer while the next slot is more than 2 ms away, otherwise setImmediate).
+ * `pacing: 'spin'` waits for each slot in a busy loop (at most `spinMs` per turn). Measured on an
+ * M1 Pro (docs/research/st2110-netz.md) the busy loop is worse: libuv hands the datagrams to the
+ * kernel when the loop turns, so they leave in bursts after the spin. It stays for comparison.
  */
 export class Sender {
-  constructor(flow, { legs, ttl = 32, clock = createClock(), socket = null, ssrc = randomBytes(4).readUInt32BE(0) } = {}) {
+  constructor(flow, { legs, ttl = 32, clock = createClock(), socket = null, ssrc = randomBytes(4).readUInt32BE(0), pacing = 'timer', spinMs = 2 } = {}) {
     if (!legs?.length || legs.length > 2) throw new Error('one or two destinations');
-    Object.assign(this, { flow, legs, ttl, clock, ssrc });
+    Object.assign(this, { flow, legs, ttl, clock, ssrc, pacing, spinMs });
     this.socket = socket ?? dgram.createSocket({ type: 'udp4', reuseAddr: true });
-    this.seq = 0; this.sent = 0; this.late = 0; this.errors = 0; this.running = false; this.queue = []; this.n = null;
+    this.seq = 0; this.sent = 0; this.late = 0; this.errors = 0; this.running = false; this.queue = []; this.qi = 0; this.n = null;
+    /** how far behind its slot each packet left: sum and maximum (s) */
+    this.lagSum = 0; this.lagMax = 0;
   }
   async start() {
     this.running = true;
@@ -243,34 +334,51 @@ export class Sender {
   }
   stop() { this.running = false; clearTimeout(this.timer); try { this.socket.close(); } catch { /* */ } }
   fill() {
-    while (this.queue.length < 2 * (this.flow.npackets ?? this.flow.datagrams ?? 1)) {
+    if (this.qi > 4096) { this.queue = this.queue.slice(this.qi); this.qi = 0; }
+    while (this.queue.length - this.qi < 2 * (this.flow.npackets ?? this.flow.datagrams ?? 1)) {
       for (const p of this.flow.period(this.n, this.clock.epochSec)) this.queue.push(p);
       this.n++;
     }
   }
+  send(p, now) {
+    const lag = now - p.at;
+    if (lag > 0.001) this.late++;
+    this.lagSum += lag; if (lag > this.lagMax) this.lagMax = lag;
+    const pkt = Buffer.concat([rtpHeader({ marker: p.marker, pt: this.flow.pt, seq: this.seq, ts: p.ts, ssrc: this.ssrc }), p.payload]);
+    // Extended Sequence Number (2110-20 / RFC 8331): high 16 bits of the 32-bit counter
+    if (this.flow.kind === 'video' || this.flow.kind === 'anc') pkt.writeUInt16BE((this.seq >>> 16) & 0xffff, 12);
+    this.seq = (this.seq + 1) >>> 0;
+    for (const leg of this.legs) this.socket.send(pkt, leg.port, leg.host, (e) => { if (e) this.errors++; });
+    this.sent++;
+  }
   loop() {
     if (!this.running) return;
     this.fill();
-    const now = this.clock.now();
-    let i = 0;
-    for (; i < this.queue.length && this.queue[i].at <= now; i++) {
-      const p = this.queue[i];
-      if (now - p.at > 0.001) this.late++;
-      const pkt = Buffer.concat([rtpHeader({ marker: p.marker, pt: this.flow.pt, seq: this.seq, ts: p.ts, ssrc: this.ssrc }), p.payload]);
-      // Extended Sequence Number (2110-20 / RFC 8331): high 16 bits of the 32-bit counter
-      if (this.flow.kind === 'video' || this.flow.kind === 'anc') pkt.writeUInt16BE((this.seq >>> 16) & 0xffff, 12);
-      this.seq = (this.seq + 1) >>> 0;
-      for (const leg of this.legs) this.socket.send(pkt, leg.port, leg.host, (e) => { if (e) this.errors++; });
-      this.sent++;
+    const t0 = this.clock.now(), budget = this.spinMs / 1000;
+    let now = t0;
+    for (;;) {
+      // everything that is due
+      while (this.qi < this.queue.length && this.queue[this.qi].at <= now) { this.send(this.queue[this.qi++], now); now = this.clock.now(); }
+      if (this.qi >= this.queue.length) this.fill();
+      const next = this.queue[this.qi].at;
+      // fine pacing: wait for the next slot in a busy loop while it is close and the budget lasts
+      if (this.pacing === 'spin' && next - now < budget && now - t0 < budget) {
+        while ((now = this.clock.now()) < next);
+        continue;
+      }
+      break;
     }
-    this.queue.splice(0, i);
-    const next = this.queue[0]?.at ?? now + 0.001;
-    const wait = (next - now) * 1000;
-    if (wait > 2) this.timer = setTimeout(() => this.loop(), wait - 1);
+    const wait = (this.queue[this.qi].at - now) * 1000;
+    if (wait > 2) this.timer = setTimeout(() => this.loop(), wait - 1.5);
     else setImmediate(() => this.loop());
   }
   sdp(origin = '0.0.0.0') {
     return writeSdp({ origin, legs: this.legs.map((l) => ({ group: l.host, port: l.port, source: l.source ?? null })), flow: this.flow });
   }
-  status() { return { kind: this.flow.kind, sent: this.sent, late: this.late, errors: this.errors, legs: this.legs.map((l) => `${l.host}:${l.port}`) }; }
+  status() {
+    return {
+      kind: this.flow.kind, sent: this.sent, late: this.late, errors: this.errors, legs: this.legs.map((l) => `${l.host}:${l.port}`), pacing: this.pacing,
+      lagUs: this.sent ? { mean: Math.round((this.lagSum / this.sent) * 1e7) / 10, max: Math.round(this.lagMax * 1e7) / 10 } : null,
+    };
+  }
 }

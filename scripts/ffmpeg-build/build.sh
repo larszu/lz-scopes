@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# LZ Scopes' own minimal ffmpeg build: FFmpeg + x264 + x265 (10 bit) + libsrt + mbedTLS + zlib
-# + SVT-JPEG-XS (JPEG XS decoder for ST 2110-22 and VSF TR-07, #233), everything static, GPLv3, no nonfree. Sources and checksums: sources.txt (same folder).
+# LZ Scopes' own minimal ffmpeg build: FFmpeg + x264 + x265 (10 bit) + libsrt + mbedTLS + zlib,
+# everything static, GPLv3, no nonfree. Optional with LZS_FFMPEG_JPEGXS=1: SVT-JPEG-XS (JPEG XS
+# decoder for ST 2110-22 and VSF TR-07, #233) – not in the release build until the JPEG XS patent
+# question is settled (docs/research/ffmpeg-lizenz.md). Sources and checksums: sources.txt (same folder).
 #
 #   scripts/ffmpeg-build/build.sh <target> [out-dir]
 #     darwin-arm64   on an Apple Silicon Mac (macos-latest)
@@ -24,7 +26,9 @@ OUT="${2:-$BASE/out}"
 SRC="$BASE/sources"
 WORK="$BASE/$TARGET"
 PREFIX="$WORK/prefix"
-LZS_REV="lzs3" # bump when the build changes without a new FFmpeg version
+LZS_REV="lzs2" # bump when the build changes without a new FFmpeg version
+JPEGXS="${LZS_FFMPEG_JPEGXS:-0}"
+[[ $JPEGXS == 1 ]] && LZS_REV="${LZS_REV}jxs" # never mistaken for the release build
 JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
@@ -142,6 +146,7 @@ grep -h "^Libs" "$PREFIX/lib/pkgconfig/x265.pc" "$PREFIX/lib/pkgconfig/srt.pc"
 # ---- SVT-JPEG-XS (JPEG XS, BSD-2-Clause-Patent; on x86 with Google's cpuinfo, BSD-2-Clause)
 # ffmpeg 9.0 wants SvtJpegxs >= 0.10.0. Library only: no apps, no tests, no LTO (static archive
 # for another linker), no PGO.
+if [[ $JPEGXS == 1 ]]; then
 d=$(unpack SVT-JPEG-XS)
 cmake -S "$WORK/build/$d" -B "$WORK/build/$d/b" "${CMAKE_ARGS[@]}" -DBUILD_APPS=OFF -DBUILD_TESTING=OFF -DJPEGXS_LTO=OFF -DNATIVE=OFF
 cmake --build "$WORK/build/$d/b" -j"$JOBS" && cmake --install "$WORK/build/$d/b"
@@ -156,13 +161,15 @@ if [[ -f "$PREFIX/lib/libcpuinfo.a" ]] && ! nm "$PREFIX/lib/libSvtJpegxs.a" 2>/d
 fi
 [[ $TARGET == win32-x64 ]] && { sed -i.bak "s|-lpthread||" "$pc"; rm -f "$pc.bak"; }
 cat "$pc"
+FF_ARGS+=(--enable-libsvtjpegxs)
+fi
 
 # ---- FFmpeg
 d=$(unpack ffmpeg)
 (cd "$WORK/build/$d" && ./configure --prefix="$PREFIX" --pkg-config=pkg-config --pkg-config-flags=--static \
   --extra-version="$LZS_REV" --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib" \
   --enable-gpl --enable-version3 --disable-autodetect --disable-debug --disable-doc --disable-ffplay \
-  --enable-zlib --enable-mbedtls --enable-libsrt --enable-libx264 --enable-libx265 --enable-libsvtjpegxs "${FF_ARGS[@]}" \
+  --enable-zlib --enable-mbedtls --enable-libsrt --enable-libx264 --enable-libx265 "${FF_ARGS[@]}" \
   || { tail -50 ffbuild/config.log; exit 1; })
 make -C "$WORK/build/$d" -j"$JOBS"
 make -C "$WORK/build/$d" install

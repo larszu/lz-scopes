@@ -1,10 +1,12 @@
 // JPEG XS (#233): RFC 9134 depacketizer for ST 2110-22 with generated packets, the receiver path
-// (SDP → codestreams → helper pixel "jpegxs"), and – with an ffmpeg that has libsvtjpegxs (own build
-// from lzs3) – decoding the reassembled codestream and VSF TR-07 (JPEG XS in MPEG-TS) from a self-made
-// test file. The codestream fixture was encoded by that ffmpeg from its testsrc2 (no foreign material).
+// (SDP → codestreams → helper pixel "jpegxs"), and – with an ffmpeg that has libsvtjpegxs (only the
+// optional build LZS_FFMPEG_JPEGXS=1, ffmpeg-build.yml input jpegxs) – decoding the reassembled
+// codestream and VSF TR-07 (JPEG XS in MPEG-TS) from a self-made test file. A real codestream needs an
+// encoder: it is made here by that ffmpeg from its testsrc2 (no foreign material, nothing committed).
+// The standard build has no JPEG XS encoder or decoder, so those parts are skipped there.
 import { describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 // @ts-expect-error plain JS module
@@ -17,10 +19,13 @@ import { shippedFfmpeg } from './shippedFfmpeg';
 import { tr07Stream } from './tr07';
 
 type Pkt = { seq: number; ts: number; marker: boolean; payload: Buffer };
-// WIP: the real codestream fixture is generated with the lzs3 ffmpeg (not yet committed); until then a stand-in
-const fixtureUrl = new URL('./fixtures/jpegxs/testsrc2-256x144.jxs', import.meta.url);
-const hasFixture = existsSync(fixtureUrl);
-const fixture = hasFixture ? readFileSync(fixtureUrl) : Buffer.concat([Buffer.from([0xff, 0x10]), Buffer.alloc(3000, 4), Buffer.from([0xff, 0x11])]);
+const decoders = shippedFfmpeg ? spawnSync(shippedFfmpeg, ['-hide_banner', '-decoders'], { encoding: 'utf8' }).stdout : '';
+const hasDecoder = /\blibsvtjpegxs\b/.test(decoders);
+if (!hasDecoder && process.env.LZS_JPEGXS_REQUIRED === '1') throw new Error('ffmpeg ohne libsvtjpegxs');
+/** One real JPEG XS codestream (256×144, 4:2:2 10 bit) from ffmpeg's encoder, else a stand-in with SOC/EOC. */
+const fixture = hasDecoder
+  ? execFileSync(shippedFfmpeg!, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=256x144:r=25', '-frames:v', '1', '-pix_fmt', 'yuv422p10le', '-c:v', 'libsvtjpegxs', '-b:v', '20M', '-f', 'rawvideo', 'pipe:1'], { maxBuffer: 16 << 20 })
+  : Buffer.concat([Buffer.from([0xff, 0x10]), Buffer.alloc(3000, 4), Buffer.from([0xff, 0x11])]);
 
 /** RTP-like packets (what server/rtp.mjs parseRtp returns) of one or more codestreams. */
 function rtp(codestreams: Buffer[], opts: { maxPayload?: number; transmode?: number } = {}, seq0 = 100): Pkt[] {
@@ -119,7 +124,7 @@ describe('ST 2110-22 SDP and receiver', () => {
     const rx = new Receiver(sdp, { onFrame: (b: Buffer) => frames.push(b), onInfo: (i: typeof info) => { info = i; }, rxHelper: null });
     rx.onInfo(rx.info);
     const head = (p: Pkt) => { const h = Buffer.alloc(12); h[0] = 0x80; h[1] = (p.marker ? 0x80 : 0) | 112; h.writeUInt16BE(p.seq, 2); h.writeUInt32BE(p.ts, 4); return Buffer.concat([h, p.payload]); };
-    for (const p of rtp([fixture, fixture])) rx.merger.push(0, head(p), 0);
+    for (const p of rtp([fixture, fixture])) rx.receive(0, head(p), 0);
     expect(info).toMatchObject({ pixel: 'jpegxs', width: 256, name: expect.stringContaining('ST 2110-22 JPEG XS') });
     expect(frames).toHaveLength(2);
     expect(frames[1].equals(fixture)).toBe(true);
@@ -130,16 +135,13 @@ describe('ST 2110-22 SDP and receiver', () => {
   });
 });
 
-// ---- decoding with ffmpeg (libsvtjpegxs; own build from lzs3)
-const decoders = shippedFfmpeg ? spawnSync(shippedFfmpeg, ['-hide_banner', '-decoders'], { encoding: 'utf8' }).stdout : '';
-const hasDecoder = hasFixture && /\blibsvtjpegxs\b/.test(decoders);
-if (!hasDecoder && process.env.LZS_JPEGXS_REQUIRED === '1') throw new Error('ffmpeg ohne libsvtjpegxs');
+// ---- decoding with ffmpeg (libsvtjpegxs; optional build only)
 const ffprobe = shippedFfmpeg ? join(dirname(shippedFfmpeg), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe') : null;
 
 /** Decodes JPEG XS from `args` input to yuv422p10le bytes. */
 const decode = (input: string[], stdin?: Buffer) => execFileSync(shippedFfmpeg!, ['-hide_banner', '-loglevel', 'error', ...input, '-f', 'rawvideo', '-pix_fmt', 'yuv422p10le', 'pipe:1'], { input: stdin, maxBuffer: 64 << 20 });
 
-describe.skipIf(!shippedFfmpeg || !hasFixture)('VSF TR-07: JPEG XS in MPEG-TS (mpegts demuxer)', () => {
+describe.skipIf(!hasDecoder)('VSF TR-07: JPEG XS in MPEG-TS (mpegts demuxer)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lzs-jxs-'));
   const ts = join(dir, 'tr07.ts');
   writeFileSync(ts, tr07Stream({ width: 256, height: 144, fps: 25, codestreams: [fixture, fixture, fixture] }));

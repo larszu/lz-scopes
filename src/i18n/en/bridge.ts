@@ -93,6 +93,7 @@ export default {
   'bridge.ndi.recovered': 'NDI: no losses again ({fps} fps)',
   'bridge.ndi.format': 'NDI format {fourcc} not supported',
   'bridge.st2110.noInput': 'No network input {id}',
+  'bridge.st2110.noJpegxsDecoder': 'JPEG XS received, but the decoder is not in this ffmpeg build (libsvtjpegxs, optional)',
   'bridge.st2110.noSdp': 'Network input not connected – no SDP active',
   'bridge.st2110.badSdp': 'SDP not usable: {reason}',
   'bridge.st2110.socket': 'Network: {reason}',

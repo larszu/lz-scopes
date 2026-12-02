@@ -161,17 +161,20 @@ export function startSt2110(ws, url, { ptpNow, allowCapture, fail }) {
   });
   ws.send(JSON.stringify(svc.info()));
   svc.start();
-  ws.on('message', (data, isBinary) => {
+  const onMessage = (data, isBinary) => {
     if (isBinary) return;
     let m;
     try { m = JSON.parse(String(data)); } catch { return; }
     void svc.handle(m);
-  });
+  };
+  ws.on('message', onMessage);
   const stats = setInterval(() => {
     if (!open()) return;
     ws.send(JSON.stringify({ type: 'stats', sent: 0, dropped: 0, audioSent: svc.packetizer?.packets ?? 0, audioDropped: 0, audioGaps: svc.audioGaps, st2110: svc.stats() }));
   }, 1000);
-  ws.on('close', () => { clearInterval(stats); svc.stop(); });
+  /** stop this service and let go of the socket (a named input opens a new one on it, #240) */
+  svc.detach = () => { clearInterval(stats); ws.off('message', onMessage); ws.off('close', svc.detach); svc.stop(); };
+  ws.on('close', svc.detach);
   return svc;
 }
 

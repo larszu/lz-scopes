@@ -8,7 +8,7 @@
 <h1 align="center">LZ Scopes</h1>
 
 <p align="center">
-  <b>Software waveform monitor, vectorscope, histogram and CIE diagram, including RTSP streams.</b><br />
+  <b>Software waveform monitor, vectorscope, histogram and CIE diagram, including RTSP streams and SDI sources.</b><br />
   Measure camera, screen, file, network stream or a built-in test pattern. In the browser or as a desktop app for macOS, Windows and Linux.
 </p>
 

@@ -217,15 +217,43 @@ const ndiLink = () => { const a = link('https://ndi.video/', 'ndi.video'); a.tit
 
 /** "+ Quelle → NDI®": sources the helper on the bridge's machine finds; says plainly when the runtime is missing. */
 export async function addNdi(http: () => string, hud: (m: string) => void, add: (url: string, name: string) => void) {
-  let st: NdiStatus | null = null;
-  try { st = await (await fetch(`${http()}/api/ndi`)).json(); } catch { /* bridge missing */ }
-  if (!st) { hud(t('bridgeui.bridgeUnreachable')); return; }
-  if (!st.available) { hud(t('bridgeui.ndiUnavailable', { why: bridgeText(st, 'error') || t('bridgeui.ndiNeeds') })); return; }
-  if (!st.sources.length) { hud(t('bridgeui.noNdiSources')); return; }
-  const m = openModal({ title: t('bridgeui.chooseNdi'), size: 'sm', body: [
-    ...st.sources.map((x) => button(x.name, () => { m.close(); add(`ndi:${x.name}`, ndiName(x.name)); }, { attrs: { style: 'display:block;width:100%;margin-bottom:6px' } })),
-    h('p', { class: 'hint' }, ndiLink(), ` · ${NDI_NOTICE}`),
-  ] });
+  const endpoint = `${http()}/api/ndi`;
+  const read = async (suffix = ''): Promise<NdiStatus | null> => {
+    try {
+      const response = await fetch(endpoint + suffix, { cache: 'no-store' });
+      return response.ok ? await response.json() : null;
+    } catch { return null; }
+  };
+  const error = (st: NdiStatus | null) => st
+    ? t('bridgeui.ndiUnavailable', { why: bridgeText(st, 'error') || t('bridgeui.ndiNeeds') })
+    : t('bridgeui.bridgeUnreachable');
+  const first = await read();
+  if (!first?.available) { hud(error(first)); return; }
+  const list = h('div');
+  const status = h('p', { class: 'hint', role: 'status' });
+  const refresh = button(t('bridgeui.ndiRescan'), scan);
+  const m = openModal({ title: t('bridgeui.chooseNdi'), size: 'sm',
+    body: [list, status, h('p', { class: 'hint' }, ndiLink(), ` · ${NDI_NOTICE}`)],
+    actions: [refresh],
+  });
+  function render(st: NdiStatus) {
+    list.replaceChildren(...st.sources.map((x) => button(x.name, () => {
+      m.close(); add(`ndi:${x.name}`, ndiName(x.name));
+    }, { attrs: { style: 'display:block;width:100%;margin-bottom:6px' } })));
+  }
+  async function scan() {
+    refresh.disabled = true;
+    status.textContent = t('bridgeui.ndiSearching');
+    const st = await read('?scan=extended');
+    if (!m.dlg.open) return;
+    if (st?.available) {
+      render(st);
+      status.textContent = st.sources.length ? '' : t('bridgeui.noNdiSources');
+    } else status.textContent = error(st);
+    refresh.disabled = false;
+  }
+  render(first);
+  void scan();
 }
 
 interface WincapStatus { available: boolean; outputs: { index: number; name: string; width: number; height: number; hdr: boolean; maxNits: number; primary: boolean }[]; error?: string }

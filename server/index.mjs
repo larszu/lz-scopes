@@ -1267,10 +1267,11 @@ function startAja(ws, params, url) {
  * user and loaded by the helper at run time; lz-scopes ships nothing of NDI.
  * NDI(R) is a registered trademark of Vizrt NDI AB.
  */
-export async function ndiStatus() {
+export async function ndiStatus(extended = false) {
   const bin = helperPath('lz-ndi');
   if (!bin) return { available: false, helper: false, runtime: false, sources: [], ...field('error', bmsg('ndi.noHelper', 'NDI helper not built (npm run build:helpers)')) };
-  const r = await helperList(bin, ['--wait', '1500']);
+  const wait = extended ? 10000 : 1500;
+  const r = await helperList(bin, ['--wait', String(wait)], wait + 6500);
   return { available: !!r.ok, helper: true, runtime: !!r.runtime, version: r.version, sources: r.sources ?? [], ...(r.ok ? {} : field('error', { message: r.error ?? '', code: r.code })) };
 }
 
@@ -1596,7 +1597,8 @@ const server = createServer((req, res) => {
     return;
   }
   if (path === '/api/ndi') {
-    ndiStatus().then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });
+    const extended = new URL(req.url, 'http://x').searchParams.get('scan') === 'extended';
+    ndiStatus(extended).then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });
     return;
   }
   if (path === '/api/decklink/reference') {

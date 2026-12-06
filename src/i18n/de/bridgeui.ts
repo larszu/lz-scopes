@@ -30,6 +30,8 @@ export default {
   'bridgeui.chooseDecklink': 'DeckLink wählen …',
   'bridgeui.decklinkFormatTitle': 'Aufnahmeformat der Karte. 10 bit ist der Standard und stellt die Übertragung auf 16 bit, damit die Scopes die 10-bit-Werte sehen; 8 bit halbiert die Datenmenge. RGB-4:4:4-Signale kommen immer als 10-bit-RGB',
   'bridgeui.noNdiSources': 'Keine NDI-Quellen gefunden. Windows: Netzwerkprofil auf „Privat“ stellen, lz-ndi.exe in der Firewall freigeben; Quellen in einem anderen Subnetz im NDI Access Manager eintragen.',
+  'bridgeui.ndiRescan': 'Erneut suchen',
+  'bridgeui.ndiSearching': 'Suche nach weiteren NDI-Quellen …',
   'bridgeui.chooseNdi': 'NDI-Quelle wählen …',
   'bridgeui.folderTitle': 'Neuestes Standbild eines Ordners auf dem Bridge-Rechner, in voller Tiefe (16-bit-TIFF, 10-bit-DPX, 16-bit-PNG, EXR) – Exporte aus Lightroom, Capture One, Resolve. Freigabe: Desktop-App per Dialog, sonst Bridge mit --watch-dir starten.',
   'bridgeui.noFolders': 'Keine Ordner freigegeben – Bridge mit --watch-dir <Ordner> starten',

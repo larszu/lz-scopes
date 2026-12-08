@@ -20,7 +20,9 @@ function png(w: number, h: number, rgb: [number, number, number]): Buffer {
 let a: App;
 test.afterAll(async () => { await a?.close(); });
 
-const options = async (a: App) => (await openCard(a.page.locator('#source-list .src').first())).locator('select.pattern option').allTextContents();
+// Read only: the select sits in the folded card body too, so no click is needed. After the restart the
+// logo card runs and the list re-renders on every status change; a click there may never land in CI.
+const options = async (a: App) => a.page.locator('#source-list .src').first().locator('select.pattern option').allTextContents();
 
 test('Eigene Bilder und Logo bleiben gespeichert, Logo-Testbilder, Favoriten', async () => {
   a = await launchApp();
@@ -48,7 +50,7 @@ test('Eigene Bilder und Logo bleiben gespeichert, Logo-Testbilder, Favoriten', a
   expect(opts).toContain('Eigenes Logo');
   expect(opts).toContain('Testbild mit Kreis und Uhr + Logo');
   // favourites first
-  const firstGroup = await (await openCard(a.page.locator('#source-list .src').first())).locator('select.pattern optgroup').first().getAttribute('label');
+  const firstGroup = await a.page.locator('#source-list .src').first().locator('select.pattern optgroup').first().getAttribute('label');
   expect(firstGroup).toContain('Favoriten');
 
   // show the logo test card: the source runs

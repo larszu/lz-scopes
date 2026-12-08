@@ -40,7 +40,9 @@ let mainWindow = null;
 let origin = '';
 
 async function createWindow() {
-  const { startBridge, ffmpegCandidates, addWatchDir, addRecordDir, addMediaFile } = await import(pathToFileURL(path.join(__dirname, '..', 'server', 'index.mjs')).href);
+  const { startBridge, ffmpegCandidates, addWatchDir, addRecordDir, addMediaFile, stopStreamProcesses } = await import(pathToFileURL(path.join(__dirname, '..', 'server', 'index.mjs')).href);
+  // the bridge's ffmpeg processes end with the app (an input without data would keep its own alive)
+  app.on('will-quit', () => stopStreamProcesses());
   // Fixed port 4192 when free, so Bitfocus Companion finds the control API. Not 4190:
   // that is on the Fetch "bad ports" list (sieve), Chrome and Node's fetch refuse it.
   // (LZS_PORT, LZS_HOST, LZS_CONTROL_TOKEN override); otherwise any free port.

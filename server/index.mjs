@@ -897,6 +897,7 @@ async function startStream(ws, params) {
       for (let i = 0; i < pipes; i++) stdio.push('pipe');
       const p = spawn(ffmpeg, a, { stdio, windowsHide: true });
       procs.add(p);
+      STREAM_PROCS.set(p, () => !!recorder && (recorder.active || recorder.closing.size > 0)); p.on('exit', () => STREAM_PROCS.delete(p));
       // time code (#28): showinfo side data; PTS (#24): PtsTracker; errors go to the stderr tail
       const tc = wantTc ? new ShowinfoTracker((m) => { recorder?.onTc(m.tc); if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); }, (e) => { stderr = (stderr + '\n' + e).slice(-2000); }) : null;
       const sig = wantSignal ? new SignalstatsTracker((m) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'signal', ...m })); }) : null;
@@ -2074,6 +2075,20 @@ function handleAllow(req, res) {
  * Start the bridge. Used by the CLI below and by the desktop app (electron/main.cjs),
  * which passes port 0 for a free port and its own dist folder.
  */
+/**
+ * ffmpeg processes of the stream inputs (→ "is it recording?"). They end with their socket – but
+ * when the app quits, the process is gone before a socket says 'close', and an ffmpeg waiting on a
+ * silent input (UDP, nothing arrives) lives on without a parent; it does not even react to
+ * SIGTERM there. So: SIGKILL; only a recording one gets SIGINT, its trailer makes the file usable.
+ */
+const STREAM_PROCS = new Map();
+export function stopStreamProcesses() {
+  for (const [p, recording] of STREAM_PROCS) {
+    if (p.exitCode !== null || p.signalCode !== null) continue;
+    try { p.kill(recording() ? 'SIGINT' : 'SIGKILL'); } catch { /* gone */ }
+  }
+}
+
 export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false, controlToken, watchDirs, recordDirs, mediaFiles, configDir, allowOrigins = [], nmosPort = Number(process.env.LZS_NMOS_PORT) || 0, nmosRegistry = process.env.LZS_NMOS_REGISTRY ?? '' } = {}) {
   if (dist) DIST = resolve(dist);
   ORIGINS = new OriginStore(configDir ? join(configDir, 'allowed-origins.json') : defaultOriginsFile());
@@ -2102,7 +2117,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
         try { nmos = await st2110().startNmos({ port: nmosPort, registry: nmosRegistry }); } catch (e) { console.warn(`NMOS node not started: ${e.message}`); }
       }
       ok({ port: p, bonjour: mdns?.name ?? null, nmos: nmos ? nmos.port : null, close: () => {
-        mdns?.stop(); server.close(); ST2110?.stop(); void COMPANION?.stopAll();
+        mdns?.stop(); server.close(); ST2110?.stop(); void COMPANION?.stopAll(); stopStreamProcesses();
         // the permanent monitors and the trap socket end with the bridge
         ptpMon?.stop(); ptpMon = null; ptpKey = ''; rtpMon?.stop(); rtpMon = null; rtpKey = ''; trapSender?.stop(); trapSender = null;
         // open sockets end too, and with them their ffmpeg processes (stream, playback, recording)

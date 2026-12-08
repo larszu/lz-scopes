@@ -250,7 +250,7 @@ function setScheme(v: SchemePref) {
 }
 const sideToggle = iconButton('◧', t('main.side.aria'), () => toggleSidebar(), { title: t('main.side.toggle'), attrs: { id: 'toggle-side' } });
 /** Header overflow (narrow windows): the same layout presets and scale as the header groups. */
-const moreMenu = popover({ label: '⋯', title: t('ui.more'), heading: t('ui.moreTitle'), cls: 'more-body', content: () => [field(t('ui.layouts'), layoutControl()), field(t('settings.scopes.scale'), unitSeg()), field(t('ui.scheme'), schemeSeg()),
+const moreMenu = popover({ label: '⋯', title: t('ui.more'), heading: t('ui.moreTitle'), cls: 'more-body', content: () => [field(t('ui.layouts'), layoutControl()), field(t('settings.scopes.scale'), unitSeg()), ...levelField(), field(t('ui.scheme'), schemeSeg()),
   row(button(t('record.all'), () => recordAll(), { title: t('record.allTitle') }), button(t('ring.save'), () => saveRings(), { title: t('ring.saveTitle') }))] });
 moreMenu.id = 'bar-more';
 const side = h('aside', { class: 'side', id: 'side' },
@@ -409,6 +409,8 @@ function levelSeg(): HTMLElement | null {
     SOURCE_LEVELS.map((l) => button(t(`level.${l}`), () => setSourceLevel(l), { pressed: l === cur, title: t(`level.${l}Title`), attrs: { 'data-level': l } })));
   return seg;
 }
+/** The source level in ⋯ (narrow headers hide #globals); empty without cameras. */
+function levelField(): HTMLElement[] { const seg = levelSeg(); return seg ? [field(t('level.label'), seg)] : []; }
 function setSourceLevel(l: SourceLevel) { state.sourceLevel = l; save(); renderHeader(); renderPanels(); }
 /** Is a source listed in the source selections on the current level (#262)? */
 function listed(s: Source): boolean {

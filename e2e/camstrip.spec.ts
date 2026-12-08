@@ -105,12 +105,19 @@ test('Ebene Kamera/Eingang in der Kopfleiste (#262), Raster im Dialog', async ()
     return v;
   };
   expect(await offered()).toContain(mvId);
-  await page.locator('.level-seg button[data-level="camera"]').click();
-  await expect(page.locator('.level-seg button[data-level="camera"]')).toHaveAttribute('aria-pressed', 'true');
+  // in the header from 1440 px on, in a narrower window (CI: xvfb) under ⋯
+  const inBar = page.locator('#globals .level-seg button[data-level="camera"]');
+  if (await inBar.isVisible()) await inBar.click();
+  else {
+    await page.locator('#bar-more .pop-trigger').click();
+    await page.locator('#bar-more .popover .level-seg button[data-level="camera"]').click();
+    await page.keyboard.press('Escape');
+  }
+  await expect(page.locator('#globals .level-seg button[data-level="camera"]')).toHaveAttribute('aria-pressed', 'true');
   // the multiviewer itself is no camera: gone from the panel's selection (the panel shows a camera)
   expect(await offered()).not.toContain(mvId);
   expectOk(await a.control({ cmd: 'sources.level', level: 'input' }));
-  await expect(page.locator('.level-seg button[data-level="input"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#globals .level-seg button[data-level="input"]')).toHaveAttribute('aria-pressed', 'true');
   expect(await offered()).not.toContain(cam4);
   expectOk(await a.control({ cmd: 'sources.level', level: 'all' }));
 

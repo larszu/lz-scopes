@@ -101,7 +101,19 @@ export async function launchApp(opts: { profile?: string; port?: number; lang?: 
   };
   return {
     app, page, port, base, control, state, profile,
-    close: async (keepProfile = false) => { await app.close().catch(() => {}); if (!keepProfile) rmSync(profile, { recursive: true, force: true }); },
+    close: async (keepProfile = false) => {
+      // Playwright waits until every process holding the app's stdout/stderr has gone; when that
+      // takes long, say which processes are still there (CI: sendeton hung here on Linux)
+      const pid = app.process().pid;
+      const closing = app.close().catch(() => {});
+      const slow = setTimeout(() => {
+        if (process.platform === 'win32' || !pid) return;
+        const ps = spawnSync('ps', ['-eo', 'pid,ppid,pgid,stat,etime,args'], { encoding: 'utf8' }).stdout ?? '';
+        console.log(`[close] Prozess ${pid} nach 30 s noch nicht beendet:\n${ps.split('\n').filter((l, i) => i === 0 || new RegExp(`^\\s*\\d+\\s+\\d+\\s+${pid}\\s`).test(l) || /electron|ffmpeg/i.test(l)).map((l) => l.slice(0, 240)).join('\n')}`);
+      }, 30_000);
+      await closing; clearTimeout(slow);
+      if (!keepProfile) rmSync(profile, { recursive: true, force: true });
+    },
   };
 }
 

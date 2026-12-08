@@ -4,6 +4,8 @@ import { type App, lastCard, launchApp, until } from './app';
 // Source overview: one row per source in the sidebar (folded cards, groups, search from 8) and the
 // compact source picker in the panel head (groups, search, recent entries, keyboard).
 
+// the tests build on each other (sources, cameras): a retry starts again from the first one
+test.describe.configure({ mode: 'serial' });
 let a: App;
 test.beforeAll(async () => { a = await launchApp(); });
 test.afterAll(async () => { await a?.close(); });

@@ -109,6 +109,7 @@ body { background: var(--surface-0); overflow: hidden; }
 .src-body { display: flex; flex-direction: column; gap: 5px; padding: 6px 0 4px; }
 .src-body[hidden] { display: none; }
 .src-head .src-toggle { flex: none; min-width: 24px; padding: 0 4px; background: transparent; border-color: transparent; color: var(--text-muted); }
+@media (pointer: coarse) { .src-head .src-toggle { min-width: 44px; } }
 .src-head .src-fmt { color: var(--text-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
 .src-head .src-fmt:empty { display: none; }
 .src-head .pop-trigger { background: transparent; border-color: transparent; color: var(--text-muted); }

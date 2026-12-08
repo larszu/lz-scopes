@@ -112,7 +112,7 @@ for (const [w, hgt] of SIZES) {
 }
 
 // Panel gestures with the finger (#185): swipe on the head = full screen and back, and moving a
-// panel by its tab (dockview's pointer drag: long press, then drag; the browser's own HTML5
+// panel by its tab (dockview's pointer drag: hold briefly, then drag; the browser's own HTML5
 // drag does not run on touch).
 test('1024×768 touch: head swipe for full screen, tab drag moves a panel', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true, colorScheme: 'dark', locale: 'en-GB' });
@@ -133,16 +133,16 @@ test('1024×768 touch: head swipe for full screen, tab drag moves a panel', asyn
     await touch('touchEnd');
     await page.waitForTimeout(500);
   };
-  // a free spot on the head of panel `idx`, not on a control
+  // where the finger starts: the ⚙/help button of the head. Two panels side by side leave a head
+  // of nothing but controls (no free spot a finger could hit: Chromium's touch adjustment moves a
+  // touch beside a button onto it), so the swipe has to work from a button – and leave its tap alone
   const headSpot = (idx: number) => page.evaluate((idx) => {
-    const hd = document.querySelector<HTMLElement>(`.phead[data-panel="${idx}"]`)!;
-    const r = hd.getBoundingClientRect();
-    for (let x = r.right - 4; x > r.left; x -= 4) {
-      const el = document.elementFromPoint(x, r.top + r.height / 2);
-      if (el && hd.contains(el) && !el.closest('button, select, input, a, label, .pop-trigger')) return { x, y: r.top + r.height / 2 };
-    }
-    return null;
+    const b = document.querySelector<HTMLElement>(`.phead[data-panel="${idx}"] button.pop-trigger`);
+    if (!b) return null;
+    const r = b.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
   }, idx);
+  const popoverOpen = () => page.locator('.popover:popover-open').count();
   const box = (idx: number) => page.evaluate((idx) => { const r = document.querySelector<HTMLElement>(`.panel[data-panel="${idx}"]`)!.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }, idx);
 
   // two panels side by side
@@ -159,23 +159,32 @@ test('1024×768 touch: head swipe for full screen, tab drag moves a panel', asyn
 
   // swipe up on the head of panel a0: it fills the dock; swipe down: back
   const spot = (await headSpot(a0))!;
-  expect(spot, 'freie Stelle im Panelkopf').toBeTruthy();
+  expect(spot, 'Knopf im Panelkopf').toBeTruthy();
   await drag(spot, { x: spot.x, y: spot.y - 90 }, 50);
   await expect.poll(maximized).toBe(true);
+  expect(await popoverOpen(), 'Wischen öffnet den Knopf nicht').toBe(0);
   const spot2 = (await headSpot(a0))!;
   await drag(spot2, { x: spot2.x, y: spot2.y + 90 }, 50);
   await expect.poll(maximized).toBe(false);
+  expect(await popoverOpen()).toBe(0);
   expect(Math.abs((await box(a0)).w - before0.w)).toBeLessThan(4);
 
-  // a short tap on the head does nothing
+  // a short tap on the same button is the button's: its popover opens, the panel stays as it is
   await touch('touchStart', spot.x, spot.y); await touch('touchEnd'); await page.waitForTimeout(300);
   expect(await maximized()).toBe(false);
+  await expect.poll(popoverOpen).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect.poll(popoverOpen).toBe(0);
 
   // tab drag: panel a1 (right) by its tab onto the left edge of panel a0 → a1 is now left of a0
   expect((await box(a1)).x).toBeGreaterThan((await box(a0)).x);
   const tab = (await page.locator(`.dv-tab`).filter({ has: page.locator('.tnum', { hasText: String(a1 + 1) }) }).first().boundingBox())!;
   const left = await box(a0);
-  await drag({ x: tab.x + 12, y: tab.y + tab.height / 2 }, { x: left.x + 24, y: left.y + left.h / 2 }, 800);
+  // the finger takes the tab in its middle: its first 12 px belong to the sash between the two
+  // panels, whose touch area reaches 12 px to either side (.dv-sash::after, src/style.css)
+  // dockview 8 arms the drag after 250 ms of holding still and turns a hold of 500 ms into its
+  // long press (context menu, cancels the drag): the finger moves after 350 ms
+  await drag({ x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 }, { x: left.x + 24, y: left.y + left.h / 2 }, 350);
   await page.screenshot({ path: join(SHOTS, 'tabdrag.png') });
   await expect.poll(async () => (await box(a1)).x < (await box(a0)).x, { timeout: 5000 }).toBe(true);
   expect(errors).toEqual([]);

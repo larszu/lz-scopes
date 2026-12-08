@@ -7,6 +7,8 @@ import { type App, expectOk, lastCard, launchApp, singlePanel, until, waveLevels
 // grid of the split dialog. Input: the bridge's own test picture `test:ramp` (1920 × 1080,
 // 0 → 100 % from left to right), so the top-right tile is the right half of the ramp.
 
+// the tests build on each other (sources, cameras): a retry starts again from the first one
+test.describe.configure({ mode: 'serial' });
 let a: App;
 test.beforeAll(async () => { a = await launchApp(); });
 test.afterAll(async () => { await a?.close(); });
@@ -38,7 +40,10 @@ test('Bridge schneidet die Kacheln vor dem Skalieren, Leiste mit Tasten und Steu
   await until(async () => {
     const v = await waveLevels(page, 'wf-luma', [0.1, 0.9]);
     return Math.abs(v[0] - 0.55) < 0.04 && Math.abs(v[1] - 0.95) < 0.04;
-  }, 60_000, 'Kam 2 = rechte Hälfte der Rampe').catch(async (e) => { console.log('Pegel', await waveLevels(page, 'wf-luma', [0.1, 0.9])); throw e; });
+  }, 60_000, 'Kam 2 = rechte Hälfte der Rampe').catch(async (e) => {
+    console.log('Pegel', await waveLevels(page, 'wf-luma', [0.1, 0.9]), JSON.stringify(await cams()), JSON.stringify((await a.state()).panels));
+    throw e;
+  });
 
   // keys: 3 = camera 3, → = next, → again wraps round to camera 1; ⇧1 still picks layout 1
   await page.locator('#grid').click({ position: { x: 5, y: 5 } }).catch(() => {});

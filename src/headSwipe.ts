@@ -3,6 +3,7 @@
 // panel's head brings the layout back. The ⤢ button and Esc do the same. Controls in the head
 // (scope, source, ⚙, buttons) keep their taps; the tab beside it is the drag handle of the
 // docking (long press, then drag), so the two never compete: the swipe starts on the head only.
+// Lists and fields (select, input) never start a swipe; buttons do, their tap stays a tap.
 
 /** Pull distance and the steepness a swipe needs (vertical share of the movement). */
 export const SWIPE_PX = 36, SWIPE_SLOPE = 1.5;
@@ -13,7 +14,8 @@ export function swipeDir(dx: number, dy: number): 'up' | 'down' | null {
   return dy < 0 ? 'up' : 'down';
 }
 
-const CONTROLS = 'button, select, input, textarea, a, label, .pop-trigger';
+/** Controls that use the finger themselves (lists, text, sliders): a swipe never starts there. */
+const FIELDS = 'select, input, textarea, a, label';
 
 /**
  * Wire the swipe to a panel head. `isMax` tells whether the panel is enlarged; `toggle` enlarges
@@ -21,16 +23,26 @@ const CONTROLS = 'button, select, input, textarea, a, label, .pop-trigger';
  */
 export function attachHeadSwipe(head: HTMLElement, isMax: () => boolean, toggle: () => void) {
   let start: { id: number; x: number; y: number } | null = null;
+  // A narrow head (two panels side by side on a tablet) is all buttons: the swipe may start on a
+  // button too. A tap stays a tap; once the finger has swiped, the click that follows is dropped.
+  let swallow = false;
+  head.addEventListener('click', (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
   head.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' || !e.isPrimary || (e.target as HTMLElement).closest(CONTROLS)) return;
+    swallow = false;
+    const on = e.target as HTMLElement;
+    if (e.pointerType === 'mouse' || !e.isPrimary || on.closest(FIELDS)) return;
     start = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    try { head.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    // capture on the head only from its free part: a button keeps its own (implicit) capture,
+    // so that its click still reaches it
+    if (!on.closest('button')) try { head.setPointerCapture(e.pointerId); } catch { /* ignore */ }
   });
   head.addEventListener('pointermove', (e) => {
     if (!start || start.id !== e.pointerId) return;
     const d = swipeDir(e.clientX - start.x, e.clientY - start.y);
     if (!d) return;
     start = null;
+    swallow = true;
+    setTimeout(() => { swallow = false; }, 1000);
     if ((d === 'up') !== isMax()) toggle();
   });
   const end = (e: PointerEvent) => { if (start?.id === e.pointerId) start = null; };

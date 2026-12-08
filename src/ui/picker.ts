@@ -67,6 +67,8 @@ export function pickSections(items: readonly PickItem[], q: string, recent: read
 export function picker(o: PickerOpts): PopoverEl {
   const cur = o.items.find((i) => i.value === o.value);
   const searchFrom = o.searchFrom ?? 8;
+  // keys of the open list; set while it is rendered (see the trigger below)
+  let listKeys: ((e: KeyboardEvent) => void) | null = null;
   const trigger = [
     cur?.colour && h('span', { class: 'pk-bar', style: `background:${cur.colour}` }),
     cur?.status && h('span', { class: 'dot', 'data-status': cur.status }),
@@ -107,13 +109,24 @@ export function picker(o: PickerOpts): PopoverEl {
         else if (e.key === 'Enter' && document.activeElement === search) { e.preventDefault(); const first = items()[0]; if (first) first.click(); }
       };
       fill();
+      listKeys = keys;
       const box = h('div', { class: 'pk-box', onkeydown: keys }, o.items.length >= searchFrom && search, list);
-      // focus: the search field, else the selected entry
-      queueMicrotask(() => requestAnimationFrame(() => (o.items.length >= searchFrom ? search : items().find((i) => i.getAttribute('aria-selected') === 'true') ?? items()[0])?.focus()));
+      // focus: the search field, else the selected entry – unless the arrow keys already moved
+      // into the list (they can arrive before this frame, see the trigger below)
+      queueMicrotask(() => requestAnimationFrame(() => {
+        if (box.contains(document.activeElement)) return;
+        (o.items.length >= searchFrom ? search : items().find((i) => i.getAttribute('aria-selected') === 'true') ?? items()[0])?.focus();
+      }));
       return [box];
     },
   });
   pop.classList.add('picker');
+  // the focus moves into the open list one frame after opening; arrow keys pressed right after
+  // the click still land on the trigger and would be lost – hand them to the list
+  pop.querySelector('.picker-trigger')?.addEventListener('keydown', (e) => {
+    const k = (e as KeyboardEvent).key;
+    if (pop.isOpen && (k === 'ArrowDown' || k === 'ArrowUp')) { e.stopPropagation(); listKeys?.(e as KeyboardEvent); }
+  });
   if (o.style) pop.querySelector('.picker-trigger')?.setAttribute('style', o.style);
   return pop;
 }

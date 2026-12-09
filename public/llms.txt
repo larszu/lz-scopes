@@ -15,3 +15,9 @@
 - [README (Deutsch)](https://github.com/larszu/lz-scopes/blob/main/README.de.md): deutsche Fassung
 - [Details](https://github.com/larszu/lz-scopes/blob/main/docs/details.md): every feature, limits, tested hardware
 - [Licence](https://github.com/larszu/lz-scopes/blob/main/LICENSE): proprietary, free to use
+
+## Related
+
+- [LZ Cable Planner](https://larszu.github.io/cable-planner/about.html): broadcast and AV cable planning, by the same author
+- [LZ Multicam Planner](https://larszu.github.io/lz-multicam-planner/about.html): camera and lens planning for multicam productions, by the same author
+- [Lars Zumpe Medienproduktion](https://zumpelars.de): publisher

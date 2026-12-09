@@ -35,7 +35,7 @@ import { randomBytes } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { taiMinusUtc as leapTaiMinusUtc } from './leap.mjs';
-import { ouiOf } from './st2110/netif.mjs';
+import { ouiOf, vendorOf } from './st2110/netif.mjs';
 import { bmsg, field } from './messages.mjs';
 
 export const PTP_PRIMARY = '224.0.1.129';
@@ -332,7 +332,7 @@ export class PtpMonitor {
         const delta = mine && ref && now - mine.at < 5000 && now - ref.at < 5000 ? ref.raw - mine.raw : null;
         out.push({
           domain: dn, identity: clockIdText(a.grandmasterIdentity), leader: `${clockIdText(a.clockIdentity)}/${a.portNumber}`, address: a.address ?? null,
-          oui: ouiOf(a.grandmasterIdentity), clockClass: a.clockClass, clockAccuracy: a.clockAccuracy, variance: a.offsetScaledLogVariance,
+          oui: ouiOf(a.grandmasterIdentity), vendor: ouiOf(a.grandmasterIdentity) ? vendorOf(a.grandmasterIdentity) : null, clockClass: a.clockClass, clockAccuracy: a.clockAccuracy, variance: a.offsetScaledLogVariance,
           priority1: a.priority1, priority2: a.priority2, stepsRemoved: a.stepsRemoved, timeSource: TIME_SOURCES[a.timeSource] ?? `0x${a.timeSource.toString(16)}`,
           selected: key === bestKey, deltaNs: key === bestKey ? 0 : delta, seenMsAgo: now - a.at,
         });

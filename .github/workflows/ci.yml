@@ -38,6 +38,25 @@ jobs:
       - run: npm run build
       # the NDI helper builds without any SDK (helpers/ndi/ndi-min.h); run it once without runtime
       - run: node scripts/build-helpers.mjs ndi && helpers/bin/lz-ndi --list && helpers/bin/lz-ndi --selftest
+      # ST 2110 receive helper (#228 stage 2): plain build, loopback self test (kernel software time
+      # stamps), then the Node side through the helper (generator → helper → receiver, 127.0.0.1)
+      - name: ST 2110 receive helper (sockets path)
+        run: |
+          set -eu
+          LZS_ST2110RX_XDP=0 node scripts/build-helpers.mjs st2110rx
+          helpers/bin/lz-st2110rx --list
+          helpers/bin/lz-st2110rx --selftest
+          LZS_ST2110_RX=helper npx vitest run test/st2110-rxhelper.test.ts test/st2110-video.test.ts
+      # the same with AF_XDP compiled in; the XDP self test runs an XDP program on `lo` (generic mode, root)
+      - name: ST 2110 receive helper (AF_XDP path)
+        run: |
+          set -eu
+          sudo apt-get update -q && sudo apt-get install -y -q libxdp-dev libbpf-dev
+          LZS_ST2110RX_XDP=1 node scripts/build-helpers.mjs st2110rx
+          helpers/bin/lz-st2110rx --selftest
+          sudo helpers/bin/lz-st2110rx --selftest-xdp
+      # lz-wincap (Windows screen capture, #204): the colour conversion runs on any platform
+      - run: node scripts/build-helpers.mjs wincap && helpers/bin/lz-wincap --selftest
 
   # the Windows app spawns and stops ffmpeg differently (no SIGINT, pipes, drive letters): unit
   # tests with the shipped win32-x64 ffmpeg
@@ -63,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     env:
       MEDIAMTX_VERSION: v1.21.1
       # larszu/lz-camera-bridge is private (#190): without this secret the job runs without the
@@ -108,7 +127,7 @@ jobs:
             packages/bridge
             packages/nmos
       # Electron downloads its binary on first use; WebGL runs in SwiftShader (slow, see e2e/playwright.config.ts)
-      - run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/3
+      - run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/5
 
   # The ffmpeg builds the installers ship, run on their own OS: licence (no nonfree), SRT,
   # v210/HEVC 10 over TCP and SRT (test/ffmpeg.test.ts, test/out10.test.ts).
@@ -156,6 +175,17 @@ jobs:
           "helpers/bin/lz-aja$exe" --list | node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8'));if(!j.ok||!Array.isArray(j.devices))process.exit(1);console.log('lz-aja',j.sdk,j.devices.length,'devices')"
           "helpers/bin/lz-ndi$exe" --selftest
 
+      # lz-wincap (#204): DXGI Desktop Duplication, no SDK. Windows builds with cl (d3d11, dxgi); the runner has no
+      # HDR display, so --list may find no outputs – the selftest checks the scRGB → PQ conversion
+      - name: lz-wincap builds, lists and passes its selftest
+        shell: bash
+        run: |
+          set -eu
+          node scripts/build-helpers.mjs wincap
+          exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
+          "helpers/bin/lz-wincap$exe" --list
+          "helpers/bin/lz-wincap$exe" --selftest
+
   # The Linux app as release.yml packages it (AppImage + deb, x64 and arm64, each on its own
   # runner), started under Xvfb: bridge up with the SHIPPED ffmpeg, UI served
   # (scripts/linux-smoke.sh). The deb is installed with apt (AppArmor profile, /opt) and started
@@ -186,11 +216,12 @@ jobs:
       - run: npm run build
       - run: node scripts/decklink-sdk-fetch.mjs
       - run: node scripts/aja-sdk-fetch.mjs
-      - name: Helpers (DeckLink, AJA, NDI) build and start without driver
+      - name: Helpers (DeckLink, AJA, NDI, ST 2110 receive) build and start without driver
         run: |
-          node scripts/build-helpers.mjs decklink aja ndi
-          for h in lz-decklink lz-aja lz-ndi; do "helpers/bin/$h" --list || true; done
+          LZS_ST2110RX_XDP=0 node scripts/build-helpers.mjs decklink aja ndi st2110rx
+          for h in lz-decklink lz-aja lz-ndi lz-st2110rx; do "helpers/bin/$h" --list || true; done
           helpers/bin/lz-ndi --selftest
+          helpers/bin/lz-st2110rx --selftest
       # the camera bridge built into the desktop app (scripts/build-camera-bridge.mjs); same tag as
       # scripts/camera-bridge.json. Private repository: see the e2e job above (#190)
       - uses: actions/checkout@v5
@@ -222,6 +253,7 @@ jobs:
           fi
           ls "$res"/app.asar.unpacked/node_modules/@serialport/bindings-cpp/prebuilds/linux-${{ matrix.arch }}/*.node
           test -x "$res/app.asar.unpacked/helpers/bin/lz-decklink"; test -x "$res/app.asar.unpacked/helpers/bin/lz-aja"; test -x "$res/app.asar.unpacked/helpers/bin/lz-ndi"
+          test -x "$res/app.asar.unpacked/helpers/bin/lz-st2110rx"
           cat release/latest-linux*.yml
           # ffmpeg and helpers of this arch (electron-builder.js beforePack checks it as well)
           file "$res/ffmpeg/ffmpeg" "$res/app.asar.unpacked/helpers/bin/lz-ndi"

@@ -40,7 +40,9 @@ let mainWindow = null;
 let origin = '';
 
 async function createWindow() {
-  const { startBridge, ffmpegCandidates, addWatchDir, addRecordDir, addMediaFile } = await import(pathToFileURL(path.join(__dirname, '..', 'server', 'index.mjs')).href);
+  const { startBridge, ffmpegCandidates, addWatchDir, addRecordDir, addMediaFile, stopStreamProcesses } = await import(pathToFileURL(path.join(__dirname, '..', 'server', 'index.mjs')).href);
+  // the bridge's ffmpeg processes end with the app (an input without data would keep its own alive)
+  app.on('will-quit', () => stopStreamProcesses());
   // Fixed port 4192 when free, so Bitfocus Companion finds the control API. Not 4190:
   // that is on the Fetch "bad ports" list (sieve), Chrome and Node's fetch refuse it.
   // (LZS_PORT, LZS_HOST, LZS_CONTROL_TOKEN override); otherwise any free port.
@@ -132,6 +134,13 @@ async function createWindow() {
     const { dialog } = require('electron');
     const r = await dialog.showOpenDialog(mainWindow, { title: text('recordFolder'), properties: ['openDirectory', 'createDirectory'] });
     return r.canceled || !r.filePaths[0] ? null : addRecordDir(r.filePaths[0]);
+  });
+  // folder of a Bitfocus Companion module the user installed himself (#274); the path goes to
+  // /api/companion/load, which checks companion/manifest.json before anything runs
+  ipcMain.handle('lzs:companion-folder', async () => {
+    const { dialog } = require('electron');
+    const r = await dialog.showOpenDialog(mainWindow, { title: text('companionFolder'), properties: ['openDirectory'] });
+    return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
   });
   ipcMain.handle('lzs:capture-sources', async () => {
     const list = await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 320, height: 180 }, fetchWindowIcons: false });

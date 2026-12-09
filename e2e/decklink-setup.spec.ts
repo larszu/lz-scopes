@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
-import { type App, ROOT, launchApp } from './app';
+import { type App, ROOT, launchApp, lastCard } from './app';
 
 // "+ Quelle → Blackmagic DeckLink" without a usable device opens the setup steps (src/decklinkSetup.ts). The helper is a
 // stand-in that reports Desktop Video installed but no device, as on a Mac whose driver extension
@@ -31,7 +31,7 @@ test('+ Quelle → DeckLink ohne Gerät: Einrichtungsschritte mit Haken, Erneut 
   await expect(dlg).toHaveCount(0);
   // one way per device (#221): the network card has no device buttons any more
   await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
-  const card = page.locator('#source-list .src').last();
+  const card = (await lastCard(page));
   await expect(card.locator('input.url')).toBeVisible();
   for (const name of ['DeckLink…', 'AJA…', 'NDI®…', 'Gerät…']) await expect(card.getByRole('button', { name, exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);

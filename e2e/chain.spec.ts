@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { CAMERA_PRESETS, CST_TARGETS, DEFAULT_CST, compileChain } from '../src/chain';
 import { LOG_CURVES } from '../src/camera';
 import type { Source } from '../src/sources';
-import { type App, expectOk, launchApp, singlePanel, until, waveLevels } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, waveLevels, openCard } from './app';
 
 // CST/LUT chain (src/chain.ts) in the app: a grey scale interpreted as camera log, CST to
 // Rec.709 by the first camera preset, and a LUT (×0.5). Key C switches the measuring
@@ -33,7 +33,7 @@ test('Messpunkt Signal → nach CST → nach LUT', async () => {
   } as unknown as Source;
   const cstLevels = STEPS.map((v) => compileChain(ref, 'cst').apply([v, v, v])[1]); // grey stays grey (gamut matrix rows sum to 1)
 
-  const card = page.locator('#source-list .src').first();
+  const card = await openCard(page.locator('#source-list .src').first());
   await card.locator('details.src-colour > summary').click();
   await card.locator('details.chain > summary').click();
   await card.locator('details.chain select').first().selectOption(preset.id);

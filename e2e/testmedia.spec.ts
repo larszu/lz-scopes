@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { deflateSync } from 'node:zlib';
-import { type App, launchApp, menuClick, until } from './app';
+import { type App, launchApp, menuClick, until, openCard } from './app';
 
 // Own test pictures and logo (#52): upload, kept in IndexedDB over a restart, logo patterns
 // appear, favourites at the top of the pattern list. Test videos: catalogue dialog only (the
@@ -20,7 +20,9 @@ function png(w: number, h: number, rgb: [number, number, number]): Buffer {
 let a: App;
 test.afterAll(async () => { await a?.close(); });
 
-const options = (a: App) => a.page.locator('#source-list .src').first().locator('select.pattern option').allTextContents();
+// Read only: the select sits in the folded card body too, so no click is needed. After the restart the
+// logo card runs and the list re-renders on every status change; a click there may never land in CI.
+const options = async (a: App) => a.page.locator('#source-list .src').first().locator('select.pattern option').allTextContents();
 
 test('Eigene Bilder und Logo bleiben gespeichert, Logo-Testbilder, Favoriten', async () => {
   a = await launchApp();
@@ -52,7 +54,7 @@ test('Eigene Bilder und Logo bleiben gespeichert, Logo-Testbilder, Favoriten', a
   expect(firstGroup).toContain('Favoriten');
 
   // show the logo test card: the source runs
-  await a.page.locator('#source-list .src').first().locator('select.pattern').selectOption('testcard-logo');
+  await (await openCard(a.page.locator('#source-list .src').first())).locator('select.pattern').selectOption('testcard-logo');
   await until(async () => (await a.state()).sources[0].status === 'live', 20_000, 'Logo-Testbild läuft');
 
   // restart with the same profile: pictures, logo and favourite are still there

@@ -2,7 +2,7 @@
 //
 //   lz-decklink --list                       one JSON line: {"ok":true,"devices":[…]} or {"ok":false,"error":"…"}
 //   lz-decklink --reference <index>          one JSON line: genlock/reference status (#72), see reference()
-//   lz-decklink --capture <index> [--bits 8|10] [--input sdi|hdmi|optical|component|composite|svideo] [--audio 0|2|8|16]
+//   lz-decklink --capture <index> [--bits 8|10] [--input sdi|hdmi|optical|component|composite|svideo] [--audio 0|2|8|16|32|64]
 //                                            --audio n: embedded sound, up to n channels (AUDI records, see sendAudio)
 //                                            helper protocol on stdout (docs/frame-protocol.md):
 //                                            INFO / FRAM / STAT / ERR records
@@ -284,10 +284,13 @@ class Capture : public IDeckLinkInputCallback {
     void* bytes = nullptr;
     if (frame->GetBytes(&bytes) != S_OK || !bytes) return S_OK;
     sendInfoIfChanged(frame);
-    sendVanc(frame);
-    // stream time of the picture on the same clock as the sound (1/48000 s): A/V offset in the browser
+    // stream time of the picture on the same clock as the sound (1/48000 s): A/V offset in the browser,
+    // and the time stamp of this frame's ancillary packets (ANCF/VBIL, #235)
     BMDTimeValue ft = 0, fd = 0;
-    if (frame->GetStreamTime(&ft, &fd, 48000) == S_OK) { const int64_t v = (int64_t)ft; writeRecord("FPTS", &v, 8); }
+    const bool timed = frame->GetStreamTime(&ft, &fd, 48000) == S_OK;
+    sendVanc(frame, timed ? (int64_t)ft : INT64_MIN);
+    sendVbi(frame, timed ? (int64_t)ft : 0);
+    if (timed) { const int64_t v = (int64_t)ft; writeRecord("FPTS", &v, 8); }
     const uint8_t* src = static_cast<const uint8_t*>(bytes);
     if (pixel_ == bmdFormat10BitRGB) {
       // r210: big-endian 2:10:10:10, SMPTE levels 64–940 → full-range 16 bit (clipped)
@@ -353,14 +356,21 @@ class Capture : public IDeckLinkInputCallback {
   }
 
  private:
+  /** Packets the browser decodes frame by frame (#235): CDP, 608, ATC, SCTE 104, ST 2031, OP-47. */
+  static bool perFrame(unsigned did, unsigned sdid) {
+    return (did == 0x61 && (sdid == 1 || sdid == 2)) || (did == 0x60 && sdid == 0x60) || (did == 0x41 && (sdid == 7 || sdid == 8)) || (did == 0x43 && sdid == 2);
+  }
+
   // VANC (#160): every ancillary packet of the frame as JSON, at most 4 times a second or when the
   // set of packets changes. data = user data words, lower 8 bits (bmdAncillaryPacketFormatUInt8).
   // Checked with an UltraStudio Recorder 3G over SDI (#116).
-  void sendVanc(IDeckLinkVideoInputFrame* frame) {
+  // ANCF (#235): the caption/time code/signalling packets of EVERY frame with its stream time, for
+  // the 608/708 decoders, SCTE 104 reassembly and the ancillary sync. Not yet run with a card.
+  void sendVanc(IDeckLinkVideoInputFrame* frame, int64_t pts) {
     IDeckLinkVideoFrameAncillaryPackets* anc = nullptr;
     if (frame->QueryInterface(IID_IDeckLinkVideoFrameAncillaryPackets, (void**)&anc) != S_OK || !anc) return;
     IDeckLinkAncillaryPacketIterator* it = nullptr;
-    std::string list, sig;
+    std::string list, sig, each;
     if (anc->GetPacketIterator(&it) == S_OK && it) {
       IDeckLinkAncillaryPacket* pk = nullptr;
       int n = 0;
@@ -376,16 +386,61 @@ class Capture : public IDeckLinkInputCallback {
         snprintf(head, sizeof head, "{\"did\":%u,\"sdid\":%u,\"line\":%u,\"stream\":%u,\"data\":\"",
           (unsigned)pk->GetDID(), (unsigned)pk->GetSDID(), (unsigned)pk->GetLineNumber(), (unsigned)pk->GetDataStreamIndex());
         list += (n ? "," : "") + std::string(head) + hex + "\"}";
+        if (perFrame(pk->GetDID(), pk->GetSDID())) each += (each.empty() ? "" : ",") + std::string(head) + hex + "\"}";
         sig += std::to_string(pk->GetDID()) + "/" + std::to_string(pk->GetSDID()) + "/" + std::to_string(pk->GetLineNumber()) + ";";
         pk->Release(); pk = nullptr; n++;
       }
       it->Release();
     }
     anc->Release();
+    if (!each.empty()) writeText("ANCF", std::string("{\"pts\":") + (pts == INT64_MIN ? std::string("null") : std::to_string(pts)) + ",\"packets\":[" + each + "]}");
     const auto now = std::chrono::steady_clock::now();
     if (sig == lastVancSig_ && now - lastVanc_ < std::chrono::milliseconds(250)) return;
     lastVancSig_ = sig; lastVanc_ = now;
     writeText("VANC", "{\"packets\":[" + list + "]}");
+  }
+
+  // VBIL (#235): raw VBI lines of SD signals (625: 6–22 and 318–335, 525: 10–21 and 272–284) as
+  // 8-bit luma for teletext OP-42 – slicing happens in the browser (src/vbi.ts). The lines come from
+  // IDeckLinkVideoFrameAncillary (QueryInterface on the frame, DeckLinkAPI.h: "Pixels/rowbytes is
+  // same as display mode"). Not yet run with a card: whether the driver hands out VBI lines on
+  // capture and how it numbers them (frame line numbers assumed) is open (#116).
+  void sendVbi(IDeckLinkVideoInputFrame* frame, int64_t pts) {
+    long w, h;
+    { std::lock_guard<std::mutex> lock(modeLock_); w = width_; h = height_; }
+    if (h != 576 && h != 486) return;
+    IDeckLinkVideoFrameAncillary* anc = nullptr;
+    if (frame->QueryInterface(IID_IDeckLinkVideoFrameAncillary, (void**)&anc) != S_OK || !anc) return;
+    const BMDPixelFormat pf = anc->GetPixelFormat();
+    std::vector<uint8_t> out(8);
+    std::memcpy(out.data(), &pts, 8);
+    std::vector<uint8_t> y((size_t)w);
+    auto line = [&](uint32_t n) {
+      void* buf = nullptr;
+      if (anc->GetBufferForVerticalBlankingLine(n, &buf) != S_OK || !buf) return;
+      if (pf == bmdFormat8BitYUV) {
+        const uint8_t* p = static_cast<const uint8_t*>(buf);
+        for (long x = 0; x < w; x++) y[(size_t)x] = p[x * 2 + 1]; // UYVY: luma on odd bytes
+      } else if (pf == bmdFormat10BitYUV) {
+        // v210: 6 px in 4 LE words – Cb Y0 Cr | Y1 Cb Y2 | Cr Y3 Cb | Y4 Cr Y5; top 8 of the 10 bits
+        const uint8_t* p = static_cast<const uint8_t*>(buf);
+        for (long x = 0; x < w; x++) {
+          const long blk = x / 6, k = x % 6;
+          static const int word[6] = { 0, 1, 1, 2, 3, 3 }, shift[6] = { 10, 0, 20, 10, 0, 20 };
+          const uint8_t* q = p + blk * 16 + word[k] * 4;
+          const uint32_t v = (uint32_t)q[0] | (uint32_t)q[1] << 8 | (uint32_t)q[2] << 16 | (uint32_t)q[3] << 24;
+          y[(size_t)x] = (uint8_t)(((v >> shift[k]) & 0x3ff) >> 2);
+        }
+      } else return;
+      const uint16_t head[2] = { (uint16_t)n, (uint16_t)w };
+      const uint8_t* hb = reinterpret_cast<const uint8_t*>(head);
+      out.insert(out.end(), hb, hb + 4); // little endian on every platform the helper is built for
+      out.insert(out.end(), y.begin(), y.end());
+    };
+    if (h == 576) { for (uint32_t n = 6; n <= 22; n++) line(n); for (uint32_t n = 318; n <= 335; n++) line(n); }
+    else { for (uint32_t n = 10; n <= 21; n++) line(n); for (uint32_t n = 272; n <= 284; n++) line(n); }
+    anc->Release();
+    if (out.size() > 8) writeRecord("VBIL", out.data(), (uint32_t)out.size());
   }
 
   /** AUDI: int64 LE time of the first sample (1/48000 s, packet time), then s32le interleaved samples. */
@@ -610,15 +665,18 @@ static int capture(int index, bool tenBit, const std::string& input, int wantAud
   if (!start) return fatal("decklink.noModes", "Device reports no video modes");
   const bool rgbStart = detected && (detectedFlags & bmdDetectedVideoInputRGB444) && start->GetDisplayMode() == (BMDDisplayMode)detected;
   const BMDPixelFormat pf = rgbStart ? bmdFormat10BitRGB : tenBit ? bmdFormat10BitYUV : bmdFormat8BitYUV;
-  // embedded sound: 48 kHz, 32 bit, the largest of 16/8/2 channels the device takes (SDI carries 16)
+  // embedded sound: 48 kHz, 32 bit, the largest of 64/32/16/8/2 channels the device reports
+  // (BMDDeckLinkMaximumAudioChannels) and accepts (#234). The SDK 12.0 headers do not restrict the
+  // count; which cards give 32 or 64 (12G/quad-link SDI) is not checked on hardware – a count the
+  // driver refuses falls back to the next smaller one.
   int64_t maxCh = 2;
   if (d->QueryInterface(IID_IDeckLinkProfileAttributes, (void**)&attr) == S_OK) { attr->GetInt(BMDDeckLinkMaximumAudioChannels, &maxCh); attr->Release(); }
   int channels = 0;
-  for (int c : { 16, 8, 2 }) if (!channels && c <= wantAudio && c <= maxCh) channels = c;
-  if (channels && in->EnableAudioInput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger, channels) != S_OK) {
-    writeText("STAT", "{\"code\":\"decklink.noAudio\",\"message\":\"Sound input cannot be opened - picture only\"}");
-    channels = 0;
+  for (int c : { 64, 32, 16, 8, 2 }) {
+    if (c > wantAudio || c > maxCh) continue;
+    if (in->EnableAudioInput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger, c) == S_OK) { channels = c; break; }
   }
+  if (wantAudio && !channels) writeText("STAT", "{\"code\":\"decklink.noAudio\",\"message\":\"Sound input cannot be opened - picture only\"}");
   Capture cb(in, tenBit, channels);
   in->SetCallback(&cb);
   if (in->EnableVideoInput(start->GetDisplayMode(), pf, detect ? bmdVideoInputEnableFormatDetection : bmdVideoInputFlagDefault) != S_OK)
@@ -655,6 +713,6 @@ int main(int argc, char** argv) {
     }
     return capture(std::atoi(argv[2]), tenBit, input, audio);
   }
-  fprintf(stderr, "usage: lz-decklink --list | --reference <index> | --capture <index> [--bits 8|10] [--input sdi|hdmi|…] [--audio 0|2|8|16]\n");
+  fprintf(stderr, "usage: lz-decklink --list | --reference <index> | --capture <index> [--bits 8|10] [--input sdi|hdmi|…] [--audio 0|2|8|16|32|64]\n");
   return 1;
 }

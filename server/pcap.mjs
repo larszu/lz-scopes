@@ -123,14 +123,49 @@ export class RingCapture {
   }
   get bytes() { return this.segments.reduce((s, x) => s + x.bytes, 0) + this.pendingBytes; }
   status() { return { seconds: this.seconds, maxBytes: this.maxBytes, bytes: this.bytes, packets: this.packets, spanS: this.segments.length ? (this.now() - this.segments[0].start) / 1000 : 0 }; }
-  /** One pcap of everything in the ring (the segments without their own file headers). */
-  save() {
+  /**
+   * One pcap of everything in the ring (the segments without their own file headers). With
+   * `{ fromMs, toMs }` only the records inside that window (pre- and post-roll of an event, #232).
+   */
+  save(window) {
     this.flush();
     const parts = [pcapHeader()];
     for (const s of this.segments) { if (existsSync(s.file)) parts.push(readFileSync(s.file).subarray(24)); }
-    return Buffer.concat(parts);
+    const all = Buffer.concat(parts);
+    return window ? filterPcap(all, window.fromMs, window.toMs) : all;
   }
-  stop() { clearInterval(this.timer); this.flush(); rmSync(this.dir, { recursive: true, force: true }); }
+  /** `keep`: leave the segment files (the process ends, the owner of the folder reads and removes them later). */
+  stop(keep = false) { clearInterval(this.timer); this.flush(); if (!keep) rmSync(this.dir, { recursive: true, force: true }); }
+}
+
+/**
+ * Only the records of a pcap (as written here) whose time stamp lies in [fromMs, toMs] (wall
+ * clock, ms). A cut-off record at the end (a file that is still being written) is dropped.
+ */
+export function filterPcap(buf, fromMs = -Infinity, toMs = Infinity) {
+  const parts = [buf.subarray(0, 24)];
+  for (let o = 24; o + 16 <= buf.length;) {
+    const incl = buf.readUInt32LE(o + 8);
+    if (o + 16 + incl > buf.length) break;
+    const ms = buf.readUInt32LE(o) * 1000 + buf.readUInt32LE(o + 4) / 1e6;
+    if (ms >= fromMs && ms <= toMs) parts.push(buf.subarray(o, o + 16 + incl));
+    o += 16 + incl;
+  }
+  return Buffer.concat(parts);
+}
+
+/**
+ * The ring folder of another process (the ST 2110 video helper writes it, the bridge reads it):
+ * all segments in order as one pcap, optionally cut to a time window. Empty folder → null.
+ */
+export function readRingDir(dir, window) {
+  if (!existsSync(dir)) return null;
+  const files = readdirSync(dir).filter((f) => /^seg-\d{6}\.pcap$/.test(f)).sort();
+  if (!files.length) return null;
+  const parts = [pcapHeader()];
+  for (const f of files) { try { parts.push(readFileSync(join(dir, f)).subarray(24)); } catch { /* removed by the ring meanwhile */ } }
+  const all = Buffer.concat(parts);
+  return window ? filterPcap(all, window.fromMs, window.toMs) : all;
 }
 
 /** Saved captures for download: name → path, only files this module wrote (`lz-scopes-*.pcap`). */

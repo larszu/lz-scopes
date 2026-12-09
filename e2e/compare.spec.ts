@@ -141,13 +141,14 @@ test('Shading-Assistent: Ablauf mit Schritten, Weiter hakt ab', async () => {
     for (let i = 3; i < d.length; i += 4) if (d[i] > 128) lit.add(Math.floor((i >> 2) / w / (15 * dpr)));
     return lit.size;
   });
-  // camera line, progress, seven steps, instruction, values, state
+  // camera line, progress, eight steps, instruction, state
   await until(async () => (await rows()) >= 12, 30_000, 'Zeilen des Ablaufs');
   await a.page.locator('.phead .pop-trigger:not(.help-trigger) >> visible=true').first().click();
   await a.page.locator('.phead .popover:popover-open [data-shguide-next]').click();
   await a.page.keyboard.press('Escape');
   const st = await a.page.evaluate(() => JSON.stringify(localStorage));
-  expect(st).toContain('blackBal');
+  // step 1 is the auto setup at the CCU (#211): ticked off, on to black
+  expect(st).toContain('autoSetup');
   expect(errors).toEqual([]);
 });
 

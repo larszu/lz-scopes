@@ -64,8 +64,8 @@ export function outputProtocols(text) {
 
 /**
  * Broadcast formats (#233) and whether this ffmpeg can read them: decoder or demuxer names
- * from `ffmpeg -decoders` / `-demuxers`. JPEG XS needs libsvtjpegxs (not in LZ Scopes' own
- * build), IP10 and IPMX PEP have no decoder at all – docs/research/ip-formate.md.
+ * from `ffmpeg -decoders` / `-demuxers`. JPEG XS needs libsvtjpegxs (only in the optional own
+ * build LZS_FFMPEG_JPEGXS=1), IP10 and IPMX PEP have no decoder at all – docs/research/ip-formate.md.
  */
 export const BROADCAST_FORMATS = {
   prores: { decoders: ['prores'] },

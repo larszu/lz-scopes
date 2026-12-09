@@ -3,12 +3,18 @@
 
 import { validateCommand, type Command } from '../server/control.mjs';
 
+/** Name of this window on the bridge (`?window=studio` in the page address); empty = the main window (#238). */
+export function windowName(search = location.search): string {
+  const n = new URLSearchParams(search).get('window') ?? '';
+  return /^[\w-]{1,40}$/.test(n) ? n : '';
+}
+
 export type Executor = (c: Command) => unknown | Promise<unknown>;
 
 export function connectRemote(bridgeUrl: () => string, execute: Executor, state: () => unknown) {
   let ws: WebSocket | null = null, retry = 1000, last = '';
   const open = () => {
-    try { ws = new WebSocket(`${bridgeUrl()}/control?role=app`); } catch { return later(); }
+    try { ws = new WebSocket(`${bridgeUrl()}/control?role=app${windowName() ? `&window=${windowName()}` : ''}`); } catch { return later(); }
     ws.onopen = () => { retry = 1000; last = ''; publish(); };
     ws.onclose = () => { ws = null; later(); };
     ws.onerror = () => { /* onclose follows */ };

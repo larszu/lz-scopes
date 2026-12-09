@@ -2,7 +2,7 @@
 // (?view=overlay). Positions are fractions of the picture area, so a scene looks the
 // same in every window size and in the stream. Pure functions – no DOM.
 
-import type { ScopeType } from './graticule';
+import { isGridDensity, type GridDensity, type ScopeType } from './graticule';
 import { OVERLAY_SCOPES } from '../server/control.mjs';
 import { t } from './i18n';
 
@@ -17,6 +17,8 @@ export interface OverlayElement {
   dim: number;
   /** source id; '' = the output window's source */
   src: string;
+  /** graticule density (#238): off, sparse, normal, dense */
+  grid: GridDensity;
 }
 
 export interface OverlayScene { id: string; name: string; elements: OverlayElement[] }
@@ -38,7 +40,7 @@ export function newElement(scope: ScopeType, taken = 0): OverlayElement {
   const base = isRound
     ? { x: 0.72 - off, y: 0.52 - off, w: 0.25, h: 0.44 }
     : { x: 0.03 + off, y: 0.6 - off, w: 0.62, h: 0.36 };
-  return { id: newId(), scope, ...base, opacity: 1, dim: 0.55, src: '' };
+  return { id: newId(), scope, ...base, opacity: 1, dim: 0.55, src: '', grid: 'normal' };
 }
 
 /** The scene that replaces the fixed overlay of earlier versions. */
@@ -64,7 +66,7 @@ export function sanitizeElement(raw: unknown): OverlayElement | null {
   return clampElement({
     id: str(r.id, 20) || d.id, scope: r.scope,
     x: num(r.x, d.x), y: num(r.y, d.y), w: num(r.w, d.w), h: num(r.h, d.h),
-    opacity: num(r.opacity, 1), dim: num(r.dim, d.dim), src: str(r.src, 40),
+    opacity: num(r.opacity, 1), dim: num(r.dim, d.dim), src: str(r.src, 40), grid: isGridDensity(r.grid) ? r.grid : 'normal',
   });
 }
 

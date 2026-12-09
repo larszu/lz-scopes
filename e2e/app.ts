@@ -1,7 +1,7 @@
 // Shared helpers for the E2E tests: start the desktop app with its own profile and port,
 // drive it over the control API (docs/control-api.md), read panel pixels.
 
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron as electron, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -51,7 +51,7 @@ export async function launchApp(opts: { profile?: string; port?: number; lang?: 
     // Linux CI (xvfb, no GPU): no SUID sandbox helper, WebGL through SwiftShader
     args: [ROOT, ...(process.platform === 'linux' ? ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : process.env.LZS_E2E_SWIFTSHADER === '1' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])],
     cwd: ROOT,
-    env: { ...process.env, LZS_PORT: String(port), LZS_USER_DATA: profile, LZS_LANG: opts.lang ?? 'de', ELECTRON_ENABLE_LOGGING: '0', ...(opts.hidden ? { LZS_HIDDEN: '1' } : {}), ...opts.env },
+    env: { ...process.env, LZS_PORT: String(port), LZS_USER_DATA: profile, LZS_LANG: opts.lang ?? 'de', LZS_PTP_MONITOR: '0', ELECTRON_ENABLE_LOGGING: '0', ...(opts.hidden ? { LZS_HIDDEN: '1' } : {}), ...opts.env },
     timeout: 120_000,
   });
   const page = await app.firstWindow({ timeout: 120_000 });
@@ -101,7 +101,19 @@ export async function launchApp(opts: { profile?: string; port?: number; lang?: 
   };
   return {
     app, page, port, base, control, state, profile,
-    close: async (keepProfile = false) => { await app.close().catch(() => {}); if (!keepProfile) rmSync(profile, { recursive: true, force: true }); },
+    close: async (keepProfile = false) => {
+      // Playwright waits until every process holding the app's stdout/stderr has gone; when that
+      // takes long, say which processes are still there (CI: sendeton hung here on Linux)
+      const pid = app.process().pid;
+      const closing = app.close().catch(() => {});
+      const slow = setTimeout(() => {
+        if (process.platform === 'win32' || !pid) return;
+        const ps = spawnSync('ps', ['-eo', 'pid,ppid,pgid,stat,etime,args'], { encoding: 'utf8' }).stdout ?? '';
+        console.log(`[close] Prozess ${pid} nach 30 s noch nicht beendet:\n${ps.split('\n').filter((l, i) => i === 0 || new RegExp(`^\\s*\\d+\\s+\\d+\\s+${pid}\\s`).test(l) || /electron|ffmpeg/i.test(l)).map((l) => l.slice(0, 240)).join('\n')}`);
+      }, 30_000);
+      await closing; clearTimeout(slow);
+      if (!keepProfile) rmSync(profile, { recursive: true, force: true });
+    },
   };
 }
 
@@ -234,4 +246,23 @@ export async function startMediamtx(bin: string, opts: { srt?: boolean } = {}): 
 export async function menuClick(a: App, id: string) {
   await until(() => a.app.evaluate(({ Menu }, id) => !!Menu.getApplicationMenu()?.getMenuItemById(id), id), 30_000, `Menüpunkt ${id}`);
   await a.app.evaluate(({ Menu }, id) => Menu.getApplicationMenu()!.getMenuItemById(id)!.click(), id);
+}
+
+/** Unfold a source card of the sidebar (cards start folded to one row; a new source starts unfolded). */
+export async function openCard(card: Locator): Promise<Locator> {
+  await card.waitFor();
+  if (!(await card.evaluate((el) => el.classList.contains('open')))) await card.locator('.src-toggle').first().click();
+  return card;
+}
+
+/** Choose a source in a panel head's picker (value = source id, `all:<id>` or `follow:<n>`); the picker is a dropdown with search. */
+export async function pickSource(page: Page, value: string, head = 0): Promise<void> {
+  await page.locator('.phead .picker-trigger').nth(head).click();
+  await page.locator(`.picker-pop:popover-open .pk-item[data-value="${value}"]`).click();
+}
+
+/** The newest source's card: the sidebar lists sources in groups, so the last card in the DOM is not the last source. */
+export async function lastCard(page: Page): Promise<Locator> {
+  const n = await page.locator('#source-list .src').count();
+  return page.locator(`#source-list .src[data-idx="${n - 1}"]`);
 }

@@ -66,6 +66,21 @@ export function buildCommand(actionId: string, o: Options): Command {
     }
     case 'record_mark': return clean({ cmd: 'record.mark', label: text(o.label), source: ref(o.source) })
     case 'setting': return clean({ cmd: 'setting', key: text(o.key), value: settingValue(o.value) })
+    // ST 2110 test signal generators of the bridge (#237): an existing one by id, or a new one
+    case 'st2110_gen_start': {
+      const id = text(o.id)
+      if (id) return { cmd: 'st2110.gen.start', id }
+      const n = (v: unknown) => (v === undefined || v === '' || Number(v) === 0 ? undefined : Number(v))
+      const kind = String(o.kind ?? 'video')
+      return clean({
+        cmd: 'st2110.gen.start', kind, host: text(o.host), port: n(o.port), host2: text(o.host2), port2: n(o.port2),
+        format: kind === 'video' || kind === 'sdi' ? text(o.format) : undefined,
+        sampling: kind === 'video' ? text(o.sampling) : undefined, depth: kind === 'video' ? n(o.depth) : undefined,
+        signal: kind === 'audio' ? text(o.signal) : undefined, channels: kind === 'audio' ? n(o.channels) : undefined,
+        fps: kind === 'anc' || kind === 'sdi' ? text(o.fps) : undefined,
+      })
+    }
+    case 'st2110_gen_stop': return clean({ cmd: 'st2110.gen.stop', id: text(o.id) })
   }
   throw new Error(`Unbekannte Aktion ${actionId}`)
 }

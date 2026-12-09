@@ -40,6 +40,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -299,15 +300,38 @@ static bool samePicture(NTV2VideoFormat a, NTV2VideoFormat b) {
     && (IsProgressivePicture(a) || NTV2_IS_PSF_VIDEO_FORMAT(a)) && (IsProgressivePicture(b) || NTV2_IS_PSF_VIDEO_FORMAT(b));
 }
 
-/** VANC (#160): every packet as JSON like lz-decklink, at most 4/s or when the set of packets changes. */
-static void sendVanc(const NTV2Buffer& f1, const NTV2Buffer& f2, std::string& lastSig, std::chrono::steady_clock::time_point& last) {
+/** Packets the browser decodes frame by frame (#235): CDP, 608, ATC, SCTE 104, ST 2031, OP-47 (as lz-decklink). */
+static bool perFrame(unsigned did, unsigned sdid) {
+  return (did == 0x61 && (sdid == 1 || sdid == 2)) || (did == 0x60 && sdid == 0x60) || (did == 0x41 && (sdid == 7 || sdid == 8)) || (did == 0x43 && sdid == 2);
+}
+
+/**
+ * VANC (#160): every packet as JSON like lz-decklink, at most 4/s or when the set of packets changes.
+ * ANCF (#235): the caption/time code/signalling packets of every frame with the frame's time (card
+ * clock, 1/48000 s). VBIL (#235): "raw" (digitized analogue) packets – the VBI lines of SD inputs –
+ * as 8-bit luma per line for teletext OP-42. Whether the card's anc extractor delivers raw VBI
+ * lines without further setup is open (no card here, #116).
+ */
+static void sendVanc(const NTV2Buffer& f1, const NTV2Buffer& f2, int64_t pts, std::string& lastSig, std::chrono::steady_clock::time_point& last) {
   AJAAncillaryList pkts;
   if (AJA_FAILURE(AJAAncillaryList::SetFromDeviceAncBuffers(f1, f2, pkts))) return;
-  std::string list, sig;
+  std::string list, sig, each;
+  std::vector<uint8_t> vbi(8);
+  std::memcpy(vbi.data(), &pts, 8);
   const uint32_t n = pkts.CountAncillaryData();
   for (uint32_t i = 0; i < n && i < 64; i++) {
     AJAAncillaryData* p = pkts.GetAncillaryDataAtIndex(i);
     if (!p) continue;
+    if (p->IsRaw()) {
+      const uint8_t* d = p->GetPayloadData();
+      const uint16_t head[2] = { (uint16_t)p->GetLocationLineNumber(), (uint16_t)std::min<uint32_t>(p->GetDC(), 4096) };
+      if (d && head[1]) {
+        const uint8_t* hb = reinterpret_cast<const uint8_t*>(head);
+        vbi.insert(vbi.end(), hb, hb + 4);
+        vbi.insert(vbi.end(), d, d + head[1]);
+      }
+      continue;
+    }
     std::string hex;
     const uint8_t* d = p->GetPayloadData();
     char x[3];
@@ -317,8 +341,11 @@ static void sendVanc(const NTV2Buffer& f1, const NTV2Buffer& f2, std::string& la
     snprintf(head, sizeof head, "{\"did\":%u,\"sdid\":%u,\"line\":%u,\"stream\":%u,\"data\":\"",
       (unsigned)p->GetDID(), (unsigned)p->GetSID(), (unsigned)p->GetLocationLineNumber(), (unsigned)p->GetLocationDataStream());
     list += (list.empty() ? "" : ",") + std::string(head) + hex + "\"}";
+    if (perFrame(p->GetDID(), p->GetSID())) each += (each.empty() ? "" : ",") + std::string(head) + hex + "\"}";
     sig += std::to_string(p->GetDID()) + "/" + std::to_string(p->GetSID()) + "/" + std::to_string(p->GetLocationLineNumber()) + ";";
   }
+  if (!each.empty()) writeText("ANCF", "{\"pts\":" + std::to_string(pts) + ",\"packets\":[" + each + "]}");
+  if (vbi.size() > 8) writeRecord("VBIL", vbi.data(), (uint32_t)vbi.size());
   const auto now = std::chrono::steady_clock::now();
   if (sig == lastSig && now - last < std::chrono::milliseconds(250)) return;
   lastSig = sig; last = now;
@@ -529,7 +556,7 @@ static int capture(ULWord index, bool tenBit, const std::string& inputName, int 
           }
           if (ancNow) {
             const NTV2Buffer a1(anc1.GetHostPointer(), xfer.GetCapturedAncByteCount(false)), a2(anc2.GetHostPointer(), xfer.GetCapturedAncByteCount(true));
-            sendVanc(a1, a2, lastVancSig, lastVanc);
+            sendVanc(a1, a2, t, lastVancSig, lastVanc);
           }
           writeRecord("FPTS", &t, 8);
           std::vector<uint8_t> pic = frameBuffer(size_t(tight) * h);

@@ -89,15 +89,74 @@ export function nextName(prefix: string, taken: Iterable<string>): string {
   for (let i = 1; ; i++) if (!have.has(`${prefix} ${i}`)) return `${prefix} ${i}`;
 }
 
+// ---------------------------------------------------------------- sources by name in a link
+
+/**
+ * Sources a link may name (#238): inputs the bridge knows by a plain name – network inputs
+ * `st2110:net1`, DeckLink/AJA numbers, NDI names, released files and watched folders, test
+ * patterns. Never a stream address: `rtsp://user:pw@…`, `srt://…?passphrase=…` or any other URL
+ * can carry credentials and stays out of every link.
+ */
+const PORTABLE = [
+  /^st2110:[a-z0-9][a-z0-9-]{0,31}$/,
+  /^(decklink|aja):\d{1,2}$/,
+  /^ndi:[^\n\r\0@/\\?#]{1,120}$/,
+  /^file:[^\n\r\0/\\]{1,120}$/u,
+  /^folder:[\w .-]{1,80}$/,
+  /^pattern:[\w-]{1,40}$/,
+];
+/** The name to put in a link for a source address, or null when the address must not travel. */
+export const portableSource = (url: string): string | null => (PORTABLE.some((re) => re.test(url)) ? url : null);
+
+/** What a link carries about sources: the names, and per panel which one it shows (−1 = none). */
+export interface LinkSources { sources: { name: string; url: string }[]; panels: number[] }
+
+/** Build the link part from what each panel shows ({ name, url } or null per panel). */
+export function linkSources(perPanel: ({ name: string; url: string } | null)[]): LinkSources {
+  const list: LinkSources['sources'] = [];
+  const panels = perPanel.map((s) => {
+    const url = s ? portableSource(s.url) : null;
+    if (!s || !url) return -1;
+    let i = list.findIndex((x) => x.url === url);
+    if (i < 0) { list.push({ name: s.name.slice(0, 60), url }); i = list.length - 1; }
+    return i;
+  });
+  return { sources: list, panels };
+}
+
+/** Read the link part of a decoded workspace; entries with a non-portable address are dropped, so a hand-made link cannot start any stream address. */
+export function readLinkSources(raw: unknown): LinkSources | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as { sources?: unknown; panels?: unknown };
+  if (!Array.isArray(r.sources) || !Array.isArray(r.panels)) return null;
+  const sources = r.sources.slice(0, 32).map((x) => {
+    const o = x as { name?: unknown; url?: unknown };
+    const url = typeof o?.url === 'string' ? portableSource(o.url) : null;
+    return url ? { name: typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 60) : url, url } : null;
+  });
+  const keep = sources.map((s) => s !== null);
+  // indices shift when entries drop out
+  const map = new Map<number, number>();
+  const out: LinkSources['sources'] = [];
+  sources.forEach((s, i) => { if (s && keep[i]) { map.set(i, out.length); out.push(s); } });
+  const panels = r.panels.slice(0, 64).map((v) => (typeof v === 'number' && map.has(v) ? map.get(v)! : -1));
+  return { sources: out, panels };
+}
+
 // ---------------------------------------------------------------- embeddable widgets
 
 /**
- * Scopes a widget can show: the ones that measure one source on their own. Scopes that need the
- * app around them (camera tiles, matching, audio, light, timelines) stay in the app.
+ * Scopes a widget can show: the ones that measure one source on their own, the sound blocks of
+ * that source (level, loudness, spectrum, phase …) and the light blocks. Scopes that need the
+ * app around them (camera tiles, matching, timelines) stay in the app. The light blocks show what
+ * the light meters of the app window of the same browser measure (BroadcastChannel, src/opple/store.ts).
  */
+export const AUDIO_WIDGET_SCOPES: readonly ScopeType[] = ['audio-meter', 'audio-loudness', 'audio-spectrum', 'audio-phase', 'audio-check', 'audio-surround', 'audio-field', 'audio-spl', 'audio-rta'];
+export const LIGHT_WIDGET_SCOPES: readonly ScopeType[] = ['light-cie', 'light-vector', 'light-bands', 'light-trend', 'light-map', 'light-spectrum', 'light-swatch'];
 export const WIDGET_SCOPES: readonly ScopeType[] = [
   'picture', 'wf-luma', 'wf-color', 'wf-rgb', 'parade', 'yrgb', 'ycbcr', 'wf-skin', 'wf-green',
   'vector', 'hls', 'diamond', 'cie', 'satlum', 'hist',
+  ...AUDIO_WIDGET_SCOPES, ...LIGHT_WIDGET_SCOPES,
 ];
 export const MAX_WIDGET_SCOPES = 4;
 

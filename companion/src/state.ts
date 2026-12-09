@@ -30,6 +30,8 @@ export interface ScopesState {
     avMeanMs?: number | null; avDriftMsPerHour?: number | null
   } | null
   generator?: { running: boolean; signal: string; level: number; freq: number; channels: number } | null
+  /** ST 2110 test signal generators of the bridge (server/st2110/service.mjs brief()) */
+  st2110gen?: { id: string; label: string; kind: string; running: boolean }[]
   /** local recordings: running count and which sources */
   recording?: { active: number; sources: { name: string; id: string; seconds: number; take: string | null }[]; ring?: { name: string; id: string; pre: number | null; buffered: number }[] } | null
   /** QC log: active events, total, latest event */
@@ -62,6 +64,7 @@ export function normalizeState(raw: unknown): ScopesState {
       paused: r.audio.paused === true, identProblems: arr(r.audio.identProblems),
     } : null,
     generator: r.generator && typeof r.generator === 'object' ? { ...r.generator, running: r.generator.running === true } : null,
+    st2110gen: arr(r.st2110gen).map((g) => ({ id: String(g?.id ?? ''), label: String(g?.label ?? ''), kind: String(g?.kind ?? ''), running: g?.running === true })),
     recording: r.recording && typeof r.recording === 'object' ? { active: Number(r.recording.active) || 0, sources: arr(r.recording.sources), ring: arr(r.recording.ring) } : null,
     qc: r.qc && typeof r.qc === 'object' ? { active: Number(r.qc.active) || 0, total: Number(r.qc.total) || 0, last: String(r.qc.last ?? '') } : null,
   }
@@ -102,6 +105,7 @@ export function variableValues(s: ScopesState, connected: boolean): Record<strin
     ident: s.audio?.ident ?? '',
     ident_problems: (s.audio?.identProblems ?? []).join(' · '),
     generator: s.generator ? (s.generator.running ? s.generator.signal : 'off') : '',
+    st2110_gen: (s.st2110gen ?? []).filter((g) => g.running).map((g) => `${g.id} ${g.label}`).join(' · '),
     recording: s.recording ? String(s.recording.active) : '',
     recording_time: s.recording?.sources.length ? clock(Math.max(...s.recording.sources.map((x) => x.seconds))) : '',
     qc_active: s.qc ? String(s.qc.active) : '',
@@ -139,6 +143,7 @@ export const VARIABLES: { variableId: string; name: string }[] = [
   { variableId: 'ident', name: 'Detected ident' },
   { variableId: 'ident_problems', name: 'Ident findings (swapped, missing, polarity)' },
   { variableId: 'generator', name: 'Tone generator (signal or off)' },
+  { variableId: 'st2110_gen', name: 'ST 2110 test signals running in the bridge' },
   { variableId: 'recording', name: 'Recordings running' },
   { variableId: 'recording_time', name: 'Recording time (longest running)' },
   { variableId: 'qc_active', name: 'QC: active events' },
@@ -165,6 +170,11 @@ export const checks = {
   maximized: (s: ScopesState, o: Record<string, unknown>) => s.maximized !== null && s.maximized === Number(o.panel),
   playing: (s: ScopesState) => s.playing === true,
   generator_running: (s: ScopesState) => s.generator?.running === true,
+  /** a ST 2110 generator of the bridge sends; `id` empty = any */
+  st2110_gen_running: (s: ScopesState, o: Record<string, unknown>) => {
+    const want = String(o.id ?? '').trim()
+    return (s.st2110gen ?? []).some((g) => g.running && (!want || g.id === want))
+  },
   loudness_paused: (s: ScopesState) => s.audio?.paused === true,
   true_peak_above: (s: ScopesState, o: Record<string, unknown>) => s.audio?.maxTP != null && s.audio.maxTP > Number(o.threshold ?? -1),
   ident_problem: (s: ScopesState) => (s.audio?.identProblems.length ?? 0) > 0,

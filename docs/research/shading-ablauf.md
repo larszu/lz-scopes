@@ -6,11 +6,12 @@ Stand 20.10.2026. Umsetzung von [scope-wuensche.md](scope-wuensche.md) Wunsch 6 
 
 ## Reihenfolge
 
-Die Reihenfolge Schwarz → Black Balance → Graukeil → Weiß → Knie → Matrix folgt dem Kamera-Setup in der Tektronix-Application-Note *Camera Setup, Matching and Alignment* ([25W-27159](https://www.telestream.net/pdfs/app-notes/Camera-Setup-Matching-and-Alignment-Application-Note-25W271590.pdf)): Blende zu, Pedestal/Black setzen und Schwarzbalance, dann Graukeil und Weißabgleich bei offener Blende, Spitzlichter über Knie/White Clip. Dieselbe Reihenfolge nennen Praktiker in [r/VIDEOENGINEERING 13ik5e1](https://www.reddit.com/r/VIDEOENGINEERING/comments/13ik5e1/video_shading/); die Matrix zuletzt, nach Farbtafel ([16hdoql](https://www.reddit.com/r/VIDEOENGINEERING/comments/16hdoql/can_someone_explain_to_me_color_matrix_in_the/)). Der Flare-Schritt sitzt nach der Black Balance, weil er deren Messung bei geschlossener Blende als Bezug braucht.
+Die Reihenfolge Schwarz → Black Balance → Graukeil → Weiß → Knie → Matrix folgt dem Kamera-Setup in der Tektronix-Application-Note *Camera Setup, Matching and Alignment* ([25W-27159](https://www.telestream.net/pdfs/app-notes/Camera-Setup-Matching-and-Alignment-Application-Note-25W271590.pdf)): Blende zu, Pedestal/Black setzen und Schwarzbalance, dann Graukeil und Weißabgleich bei offener Blende, Spitzlichter über Knie/White Clip. Dieselbe Reihenfolge nennen Praktiker in [r/VIDEOENGINEERING 13ik5e1](https://www.reddit.com/r/VIDEOENGINEERING/comments/13ik5e1/video_shading/); die Matrix zuletzt, nach Farbtafel ([16hdoql](https://www.reddit.com/r/VIDEOENGINEERING/comments/16hdoql/can_someone_explain_to_me_color_matrix_in_the/)). Der Flare-Schritt sitzt nach der Black Balance, weil er deren Messung bei geschlossener Blende als Bezug braucht. Davor steht seit #211 der Schritt **Auto-Setup an der CCU** (Auto Black, Auto White am Touch-Shading-Ziel über Bridge oder Companion-Modul); die Messschritte danach sind die Kontrolle. Abgleich der Reihenfolge mit den Videos aus #211 (Tektronix, Sold out Media): [lineup-vergleich.md](lineup-vergleich.md).
 
 ## Messung
 
 - Messrahmen (ohne Rahmen: mittleres Drittel, wie Rauschmessung und Fokus): Mittel von R′, G′, B′ und Y′ (BT.709-Gewichte bzw. die des Farbraums der Quelle).
+- Dieselbe Abweichung zusätzlich als Cb/Cr (ITU-R BT.709-6 Punkt 3.3, bzw. die Matrix des Farbraums der Quelle) für ein Line-up an der Y′CbCr-Parade: neutral heißt Cb = Cr = 0 (#211).
 - Knie: ganzes Bild, jeder n-te Pixel (höchstens ~250 000 Werte), höchster Kanalwert und Anteil der Werte mit einem Kanal ≥ 100 %.
 - Flare: Differenz offen − zu des Messrahmens auf einem schwarzen Objekt, als ΔY′ und Verschiebung in Cb/Cr nach ITU-R BT.709-6 Punkt 3.3; Winkel wie am Vectorscope (0° = +Cb). Der Gedanke „Schwarz-Schwerpunkt bei zu und offen vergleichen“ stammt aus [1qtm2oq](https://www.reddit.com/r/VIDEOENGINEERING/comments/1qtm2oq/black_shading_question/); eine Primärquelle mit Zahlen gibt es dafür nicht.
 
@@ -18,6 +19,7 @@ Die Reihenfolge Schwarz → Black Balance → Graukeil → Weiß → Knie → Ma
 
 | Schritt | gilt als erledigt bei | Rat |
 |---|---|---|
+| Auto-Setup an der CCU | von Hand abhaken | Auto Black / Auto White auslösen |
 | Schwarz, Blende zu | 0,5 % ≤ Y′ ≤ 3,5 % | Master Black ↑/↓ |
 | Black Balance | \|R′−G′\|, \|B′−G′\| ≤ 0,5 % | Black R/B gegen G |
 | Flare | \|ΔY′\| und Farbverschiebung ≤ 0,3 % | Master Black ↓ bei Anhebung |
@@ -26,7 +28,7 @@ Die Reihenfolge Schwarz → Black Balance → Graukeil → Weiß → Knie → Ma
 | Knie | ≤ 0,2 % geclippt, Spitze ≤ 105 % | Kniepunkt/White Clip an der Kamera |
 | Matrix | von Hand | – |
 
-Die Ratschläge benutzen das Vokabular von lz-camera-bridge (`paintNudge.ts`); der Assistent sendet nichts, gedreht wird mit Touch Shading oder dem RCP.
+Die Ratschläge benutzen das Vokabular von lz-camera-bridge (`paintNudge.ts`); außer Auto Black/White im ersten Schritt sendet der Assistent nichts, gedreht wird mit Touch Shading oder dem RCP.
 
 ## Kameradaten
 

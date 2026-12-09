@@ -29,6 +29,8 @@ export default {
   'bridgeui.chooseDecklink': 'Choose DeckLink …',
   'bridgeui.decklinkFormatTitle': 'Capture format of the card. 10 bit is the standard and sets the 16-bit transport, so the scopes see the 10-bit codes; 8 bit halves the data. RGB 4:4:4 signals always arrive as 10-bit RGB',
   'bridgeui.noNdiSources': 'No NDI sources found. Windows: set the network profile to “Private”, allow lz-ndi.exe in the firewall; sources in another subnet can be added in NDI Access Manager.',
+  'bridgeui.ndiRescan': 'Search again',
+  'bridgeui.ndiSearching': 'Searching for more NDI sources …',
   'bridgeui.chooseNdi': 'Choose NDI source …',
   'bridgeui.folderTitle': 'Newest still of a folder on the bridge computer, in full depth (16-bit TIFF, 10-bit DPX, 16-bit PNG, EXR) – exports from Lightroom, Capture One, Resolve. Release: desktop app by dialog, otherwise start the bridge with --watch-dir.',
   'bridgeui.noFolders': 'No folders released – start the bridge with --watch-dir <folder>',

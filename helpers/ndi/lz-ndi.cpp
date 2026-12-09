@@ -152,7 +152,7 @@ static int listSources(int waitMs) {
   if (!f) { printf("{\"ok\":false,\"runtime\":true,\"code\":\"ndi.findFailed\",\"error\":\"NDI search cannot be started\"}\n"); return 0; }
   // sources announce themselves over mDNS; give them a moment
   auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(waitMs);
-  while (std::chrono::steady_clock::now() < until) n.find_wait_for_sources(f, 250);
+  std::this_thread::sleep_until(until);
   uint32_t count = 0;
   const NDI_source* src = n.find_get_current_sources(f, &count);
   std::string out = std::string("{\"ok\":true,\"runtime\":true,\"version\":\"") + jsonEscape(n.version ? n.version() : "") + "\",\"sources\":[";
@@ -341,9 +341,11 @@ static int capture(const std::string& name, int depth, int maxWidth) {
   if (!err.empty()) { writeText("ERR ", "{\"code\":\"" + std::string(ndiErrCode(err)) + "\",\"message\":\"" + jsonEscape(err) + "\"}"); return 2; }
   NDI_find_create fc = { true, nullptr, nullptr };
   NDI_find_instance f = n.find_create_v2(&fc);
+  if (!f) { writeText("ERR ", "{\"code\":\"ndi.findFailed\",\"message\":\"NDI search cannot be started\"}"); n.destroy(); return 2; }
   NDI_source found = { nullptr, nullptr };
   std::string foundName, foundUrl;
-  for (int i = 0; i < 40 && foundName.empty(); i++) {   // up to 10 s
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  for (int i = 0; foundName.empty() && std::chrono::steady_clock::now() < deadline; i++) {
     n.find_wait_for_sources(f, 250);
     uint32_t count = 0;
     const NDI_source* src = n.find_get_current_sources(f, &count);

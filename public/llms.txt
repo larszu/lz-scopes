@@ -1,0 +1,17 @@
+# LZ Scopes
+
+> LZ Scopes is a software waveform monitor, RGB parade, vectorscope, histogram and CIE diagram for video, running in the browser and as a desktop app for macOS, Windows and Linux. Made by Lars Zumpe (Lars Zumpe Medienproduktion).
+
+- Measures a camera, screen, file, network stream, capture card or built-in test pattern; also false colour, zebra, focus peaking, HDR (PQ/HLG in cd/m2), log curves, unclipped Y'CbCr, up to 16 bit.
+- Inputs include RTSP, SRT, RTMP, NDI, Blackmagic DeckLink/UltraStudio, AJA, ST 2110 (software receive) and DaVinci Resolve. Hardware-tested status is listed in the details document.
+- Licence: proprietary and free to use; not open source (code is public to read).
+
+## Links
+
+- [About LZ Scopes](https://larszu.github.io/lz-scopes/about.html): features, platforms, FAQ
+- [Web app](https://larszu.github.io/lz-scopes/): run in the browser (test patterns, camera, screen, files)
+- [Releases](https://github.com/larszu/lz-scopes/releases/latest): desktop app downloads
+- [README](https://github.com/larszu/lz-scopes/blob/main/README.md): overview and quick start
+- [README (Deutsch)](https://github.com/larszu/lz-scopes/blob/main/README.de.md): deutsche Fassung
+- [Details](https://github.com/larszu/lz-scopes/blob/main/docs/details.md): every feature, limits, tested hardware
+- [Licence](https://github.com/larszu/lz-scopes/blob/main/LICENSE): proprietary, free to use

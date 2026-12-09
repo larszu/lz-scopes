@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LZ Scopes: software waveform monitor, vectorscope and histogram</title>
+<meta name="description" content="LZ Scopes is a free software waveform monitor, RGB parade, vectorscope, histogram and CIE diagram for macOS, Windows, Linux and the browser.">
+<meta name="author" content="Lars Zumpe">
+<meta name="theme-color" content="#132040">
+<link rel="canonical" href="https://larszu.github.io/lz-scopes/about.html">
+<link rel="icon" type="image/png" sizes="32x32" href="./icons/lzm_favicon_32.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="LZ Scopes">
+<meta property="og:title" content="LZ Scopes: software waveform monitor, vectorscope and histogram">
+<meta property="og:description" content="LZ Scopes is a free software waveform monitor, RGB parade, vectorscope, histogram and CIE diagram for macOS, Windows, Linux and the browser.">
+<meta property="og:url" content="https://larszu.github.io/lz-scopes/about.html">
+<meta property="og:image" content="https://larszu.github.io/lz-scopes/og-image.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="LZ Scopes: software waveform monitor, vectorscope and histogram">
+<meta name="twitter:description" content="LZ Scopes is a free software waveform monitor, RGB parade, vectorscope, histogram and CIE diagram for macOS, Windows, Linux and the browser.">
+<meta name="twitter:image" content="https://larszu.github.io/lz-scopes/og-image.jpg">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "LZ Scopes",
+  "applicationCategory": "MultimediaApplication",
+  "operatingSystem": "macOS, Windows, Linux, Web",
+  "description": "Software waveform monitor, RGB parade, vectorscope, histogram and CIE diagram for video, in the browser and as a desktop app. Free to use.",
+  "url": "https://larszu.github.io/lz-scopes/",
+  "downloadUrl": "https://github.com/larszu/lz-scopes/releases/latest",
+  "screenshot": "https://larszu.github.io/lz-scopes/og-image.jpg",
+  "inLanguage": [
+    "en",
+    "de"
+  ],
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "EUR"
+  },
+  "author": {
+    "@type": "Person",
+    "name": "Lars Zumpe",
+    "url": "https://zumpelars.de"
+  },
+  "publisher": {
+    "@type": "Organization",
+    "name": "Lars Zumpe Medienproduktion",
+    "url": "https://zumpelars.de"
+  },
+  "featureList": [
+    "Waveform monitor (luma, colour, RGB)",
+    "RGB parade",
+    "Vectorscope",
+    "Histogram",
+    "CIE diagram",
+    "False colour, zebra, focus peaking",
+    "HDR PQ/HLG in cd/m2 and log curves",
+    "Unclipped Y'CbCr up to 16 bit",
+    "Inputs: camera, capture card, Blackmagic DeckLink/UltraStudio, AJA, NDI, RTSP, SRT, DaVinci Resolve, files, test patterns"
+  ],
+  "sameAs": [
+    "https://github.com/larszu/lz-scopes"
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Is LZ Scopes free?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Using the published builds is free of charge. The licence is proprietary, not open source: the source code is public to read, but redistribution and derivative works are not permitted."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What is LZ Scopes?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "LZ Scopes is a software waveform monitor, vectorscope, histogram and CIE diagram for video. It measures a camera, screen, file, network stream, capture card or built-in test pattern, in the browser or as a desktop app."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which inputs are supported?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Camera, screen, video files and folders, RTSP, SRT, RTMP, NDI (with the NDI runtime installed), Blackmagic DeckLink/UltraStudio and AJA capture cards through native helpers, ST 2110 and 2022-6/-7 received in software, DaVinci Resolve, and about 40 built-in test patterns. Which inputs have been tried on real hardware is listed in docs/details.md in the repository."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does it run in the browser?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. The web edition at https://larszu.github.io/lz-scopes/ works with test patterns, camera, screen and files. RTSP, SRT and other network streams need the desktop app, because a browser cannot open them."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which operating systems does it run on?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The desktop app is available for macOS, Windows and Linux (x64 and arm64). The web edition runs in a browser. iPhone/iPad and Android are covered in the install notes in the repository."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can a software waveform monitor replace a hardware scope?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "LZ Scopes measures the decoded picture in software, including unclipped Y′CbCr (sub-black and super-white) up to 16 bit, HDR (PQ/HLG in cd/m²) and log curves. What it shows depends on the source and the capture path, and not every input has been verified on real hardware. Check the tested status in docs/details.md before relying on it for a given signal chain."
+      }
+    }
+  ]
+}
+</script>
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;color:#132040;background:#f6f4ef}
+header{background:linear-gradient(#132040,#1D324F);color:#f6f4ef;padding:48px 20px}
+main,.in{max-width:760px;margin:0 auto}
+header h1{margin:0 0 12px;font-size:clamp(1.8rem,5vw,2.6rem)}
+header p{margin:0;font-size:1.1rem;opacity:.92}
+main{padding:8px 20px 48px}
+h2{margin-top:2rem;color:#1D324F}
+img{max-width:100%;height:auto;border-radius:12px}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin:20px 0 0}
+.btn{display:inline-block;padding:10px 18px;border-radius:999px;background:#f6f4ef;color:#132040;text-decoration:none;font-weight:600}
+.btn.alt{background:transparent;color:#f6f4ef;border:1px solid #f6f4ef}
+a{color:#1D324F}
+dt{font-weight:600;margin-top:1rem}
+dd{margin:.25rem 0 0}
+footer{padding:24px 20px;text-align:center;font-size:.9rem;color:#5C6B85}
+</style>
+</head>
+<body>
+<header><div class="in">
+<h1>LZ Scopes</h1>
+<p>LZ Scopes is a software waveform monitor, RGB parade, vectorscope, histogram and CIE diagram for video. It measures a camera, capture card, network stream, file or test pattern, in the browser or as a desktop app for macOS, Windows and Linux. Free to use.</p>
+<div class="btns"><a class="btn" href="./">Open web app</a><a class="btn alt" href="https://github.com/larszu/lz-scopes/releases/latest">Download</a><a class="btn alt" href="https://github.com/larszu/lz-scopes">GitHub</a></div>
+</div></header>
+<main>
+<p><img src="./og-image.jpg" width="1200" height="630" alt="LZ Scopes: picture, luma waveform, vectorscope, RGB parade, histogram and CIE diagram docked in one window"></p>
+<h2>Features</h2>
+<ul>
+<li>Scopes: waveform (luma, colour, RGB), RGB, YRGB and YCbCr parade, vectorscope, HLS, CIE diagram, diamond, 3D colour volume, histogram, saturation vs luma, readings.</li>
+<li>Picture tools: false colour, zebra and focus peaking.</li>
+<li>Measuring: unclipped Y′CbCr (sub-black, super-white), up to 16 bit, EBU R 103, PQ and HLG in cd/m², manufacturers’ log curves, CST and LUTs per source.</li>
+<li>Several signals at once: every panel has its own source; camera strip, compare and overview views.</li>
+<li>Inputs: camera, screen, files, folders, RTSP, SRT, RTMP, NDI, Blackmagic DeckLink/UltraStudio, AJA (KONA, Io, U-TAP), ST 2110 / 2022-6/-7 in software, DaVinci Resolve, test patterns.</li>
+<li>Camera matching: reference camera, colour chart match with ΔE, skin tones of every camera in one vectorscope, green screen check.</li>
+<li>On the desk: alarm frames, QC log as CSV, recording with ring buffer, output window for a second screen, control from Bitfocus Companion.</li>
+</ul>
+<p>Every feature in detail, including what has been tried on real hardware: <a href="https://github.com/larszu/lz-scopes/blob/main/docs/details.md">docs/details.md</a>.</p>
+<h2>Who it's for</h2>
+<p>Camera operators, shaders and video engineers, colourists, and anyone who wants to measure a picture instead of judging it by eye: on set, in a control room, in live production or in post.</p>
+<h2>Platforms &amp; download</h2>
+<p>Desktop app for macOS, Windows and Linux (x64 and arm64) from the <a href="https://github.com/larszu/lz-scopes/releases/latest">latest release</a>; ffmpeg is included, so RTSP and SRT work straight away. Web edition without installing: <a href="./">larszu.github.io/lz-scopes</a> (test patterns, camera, screen, files). Licence: proprietary and free to use; not open source.</p>
+<h2>FAQ</h2>
+<dl>
+<dt>Is LZ Scopes free?</dt>
+<dd>Yes. Using the published builds is free of charge. The licence is proprietary, not open source: the source code is public to read, but redistribution and derivative works are not permitted.</dd>
+<dt>What is LZ Scopes?</dt>
+<dd>LZ Scopes is a software waveform monitor, vectorscope, histogram and CIE diagram for video. It measures a camera, screen, file, network stream, capture card or built-in test pattern, in the browser or as a desktop app.</dd>
+<dt>Which inputs are supported?</dt>
+<dd>Camera, screen, video files and folders, RTSP, SRT, RTMP, NDI (with the NDI runtime installed), Blackmagic DeckLink/UltraStudio and AJA capture cards through native helpers, ST 2110 and 2022-6/-7 received in software, DaVinci Resolve, and about 40 built-in test patterns. Which inputs have been tried on real hardware is listed in docs/details.md in the repository.</dd>
+<dt>Does it run in the browser?</dt>
+<dd>Yes. The web edition at https://larszu.github.io/lz-scopes/ works with test patterns, camera, screen and files. RTSP, SRT and other network streams need the desktop app, because a browser cannot open them.</dd>
+<dt>Which operating systems does it run on?</dt>
+<dd>The desktop app is available for macOS, Windows and Linux (x64 and arm64). The web edition runs in a browser. iPhone/iPad and Android are covered in the install notes in the repository.</dd>
+<dt>Can a software waveform monitor replace a hardware scope?</dt>
+<dd>LZ Scopes measures the decoded picture in software, including unclipped Y′CbCr (sub-black and super-white) up to 16 bit, HDR (PQ/HLG in cd/m²) and log curves. What it shows depends on the source and the capture path, and not every input has been verified on real hardware. Check the tested status in docs/details.md before relying on it for a given signal chain.</dd>
+</dl>
+<h2 lang="de">Auf Deutsch</h2>
+<p lang="de">LZ Scopes ist ein kostenloses Software-Waveform-Monitor mit RGB-Parade, Vectorscope, Histogramm und CIE-Diagramm für Video. Es misst Kamera, Capture-Karte, Netzwerk-Stream, Datei oder Testbild, im Browser oder als Desktop-App für macOS, Windows und Linux. Die Lizenz ist proprietär, die Nutzung kostenlos. Mehr in der <a href="https://github.com/larszu/lz-scopes/blob/main/README.de.md">deutschen README</a>.</p>
+<h2>Links</h2>
+<ul>
+<li><a href="./">Web app</a></li>
+<li><a href="https://github.com/larszu/lz-scopes/releases/latest">Download</a></li>
+<li><a href="https://github.com/larszu/lz-scopes">GitHub repository</a></li>
+<li><a href="https://zumpelars.de">Lars Zumpe Medienproduktion</a> (maker)</li>
+</ul>
+</main>
+<footer>&copy; 2026 Lars Zumpe, Lars Zumpe Medienproduktion</footer>
+</body>
+</html>

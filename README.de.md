@@ -91,6 +91,20 @@ Jede Funktion im Einzelnen, mit dem, was an echter Hardware geprüft ist: **[doc
 
 Von **Lars Zumpe**, Lars Zumpe Medienproduktion.
 
+## Häufige Fragen
+
+**Ist LZ Scopes kostenlos?**  
+Ja. Die Nutzung der veröffentlichten Builds ist kostenlos. Die Lizenz ist proprietär, nicht Open Source: Der Quelltext ist öffentlich lesbar, Weiterverbreitung und abgeleitete Werke sind nicht erlaubt.
+
+**Welche Eingänge werden unterstützt?**  
+Kamera, Bildschirm, Videodateien und Ordner, RTSP, SRT, RTMP, NDI (mit installierter NDI-Runtime), Blackmagic-DeckLink-/UltraStudio- und AJA-Karten über native Helfer, ST 2110 und 2022-6/-7 als Software-Empfang, DaVinci Resolve und etwa 40 eingebaute Testbilder. Was an echter Hardware geprüft ist, steht in docs/details.de.md.
+
+**Läuft es im Browser?**  
+Ja. Die Web-Fassung unter https://larszu.github.io/lz-scopes/ arbeitet mit Testbildern, Kamera, Bildschirm und Dateien. RTSP, SRT und andere Netzwerk-Streams brauchen die Desktop-App, weil ein Browser sie nicht öffnen kann.
+
+**Kann ein Software-Waveform-Monitor ein Hardware-Scope ersetzen?**  
+LZ Scopes misst das dekodierte Bild in Software, auch unbeschnittenes Y′CbCr (Sub-Black, Super-White) bis 16 bit, HDR (PQ/HLG in cd/m²) und Log-Kurven. Was es zeigt, hängt von Quelle und Aufnahmeweg ab, und nicht jeder Eingang ist an echter Hardware bestätigt. Vor dem Einsatz an einer bestimmten Signalkette den Prüfstand in docs/details.de.md ansehen.
+
 ## Lizenz
 
 Proprietär, © 2026 Lars Zumpe, alle Rechte vorbehalten. Nutzung der veröffentlichten Builds ist kostenlos; Weiterverbreitung und abgeleitete Werke sind es nicht ([LICENSE](LICENSE)). Kein Open Source: der Code ist öffentlich zum Lesen. Fremdkomponenten behalten ihre Lizenzen ([THIRD_PARTY.md](THIRD_PARTY.md)), Logo und Signet sind Marke und nicht frei verwendbar.

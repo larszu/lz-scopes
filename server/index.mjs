@@ -1272,7 +1272,18 @@ export async function ndiStatus(extended = false) {
   if (!bin) return { available: false, helper: false, runtime: false, sources: [], ...field('error', bmsg('ndi.noHelper', 'NDI helper not built (npm run build:helpers)')) };
   const wait = extended ? 10000 : 1500;
   const r = await helperList(bin, ['--wait', String(wait)], wait + 6500);
-  return { available: !!r.ok, helper: true, runtime: !!r.runtime, version: r.version, sources: r.sources ?? [], ...(r.ok ? {} : field('error', { message: r.error ?? '', code: r.code })) };
+  return { available: !!r.ok, helper: true, runtime: !!r.runtime, version: r.version, sources: r.ok ? rememberNdi(r.sources ?? []) : [], ...(r.ok ? {} : field('error', { message: r.error ?? '', code: r.code })) };
+}
+
+/**
+ * Some NDI senders (unicast, discovery server, other subnets) answer later than the short search;
+ * a source seen in the last minute stays in the list, so a short search does not drop it again.
+ */
+const ndiSeen = new Map();
+export function rememberNdi(sources, now = Date.now(), keepMs = 60_000) {
+  for (const s of sources) if (s?.name) ndiSeen.set(s.name, { s, at: now });
+  for (const [k, v] of ndiSeen) if (now - v.at > keepMs) ndiSeen.delete(k);
+  return [...ndiSeen.values()].map((v) => v.s).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp, singlePanel, until } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, addMenu } from './app';
 
 // Colour chart against the reference values (#200): the maths is in test/chartref.test.ts –
 // here the panel itself, with the ColorChecker test pattern as the source.
@@ -25,7 +25,7 @@ test('Farbtafel gegen Sollwerte: Panel rechnet ohne Fehler und zeigt die Matrix'
   const { page } = a;
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.locator('#add button', { hasText: 'Testbild' }).click();
+  await addMenu(page, 'Testbild');
   await until(async () => (await a.state()).sources.some((s) => s.kind === 'pattern' && s.status === 'live'), 30_000, 'Testbild läuft');
   expectOk(await a.control({ cmd: 'pattern.select', pattern: 'macbeth' }));
   await singlePanel(a, 'chart');

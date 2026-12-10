@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
-import { type App, ROOT, launchApp } from './app';
+import { type App, ROOT, launchApp, addMenu } from './app';
 
 // Windows HDR screen capture (#204) through the bridge, with a stand-in for lz-wincap (HDR display
 // with 1000 cd/m², PQ pictures). Not checked on Windows with a real HDR display yet.
@@ -15,7 +15,7 @@ test.describe('Windows HDR screen capture', () => {
     const { page } = a;
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.locator('#add').getByRole('button', { name: 'Bildschirm (HDR, Windows)' }).click();
+    await addMenu(page, 'Bildschirm (HDR, Windows)');
     const dlg = page.locator('dialog');
     await expect(dlg.getByRole('button', { name: /DISPLAY1 · 3840×2160 · HDR · bis 1000 cd\/m²/ })).toBeVisible();
     await expect(dlg.getByRole('button', { name: /DISPLAY2 · 1920×1080 · SDR/ })).toBeVisible();

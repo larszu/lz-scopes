@@ -1,6 +1,6 @@
 import './vendor/dockview.css';
 import {
-  $, button, checkbox, chip, field, filePicker, groupedSelect, h, hint, iconButton, download, modal, numberInput, openModal, popover, row,
+  $, button, checkbox, chip, field, filePicker, groupedSelect, h, hint, iconButton, download, modal, numberInput, openModal, popover, placePopover, row,
   link, select, settingControl, picker, type PickItem, tabs, settingsForm, slider, statusDot, table, textInput, applySetting, describeSettings, kicker, type Kid, type Option, type PopoverEl, type Setting,
 } from './ui';
 import { groupSources, shortFormat, sourceGroup, type SourceGroup } from './sourceList';
@@ -261,9 +261,12 @@ const side = h('aside', { class: 'side', id: 'side' },
   h('div', { class: 'add', id: 'add' }),
   h('input', { type: 'search', class: 'src-search', id: 'source-search', hidden: true, placeholder: t('main.src.search'), 'aria-label': t('main.src.search'), autocomplete: 'off', oninput: (e: Event) => { srcFilter = (e.target as HTMLInputElement).value; renderSources(); } }),
   h('div', { id: 'source-list' }),
-  h('div', { class: 'resolve-live', id: 'resolve-live', hidden: true }),
-  h('details', { class: 'gen', id: 'gen-wrap' }, h('summary', {}, t('main.toneGen')), h('div', { id: 'gen' })),
-  h('details', { class: 'gen', id: 'opple-wrap' }, h('summary', {}, t('main.lightMeter')), h('div', { id: 'opple' })));
+  h('div', { class: 'resolve-live', id: 'resolve-live', hidden: true }));
+// tone generator and light meter: tools in the menu (Output, Scopes), not in the sidebar (12/2026).
+// Built once and kept in the DOM, so a running tone or a measurement goes on when the dialog closes.
+const genDialog = modal({ id: 'gen-wrap', cls: 'gen', title: t('main.toneGen'), size: 'md', sticky: true, body: [h('div', { id: 'gen' })] });
+const oppleDialog = modal({ id: 'opple-wrap', cls: 'gen', title: t('main.lightMeter'), size: 'lg', sticky: true, body: [h('div', { id: 'opple' })] });
+document.body.append(genDialog.dlg, oppleDialog.dlg);
 app.replaceChildren(
   h('header', { class: 'bar' },
     h('div', { class: 'brand', title: 'LZ Scopes · Lars Zumpe Medienproduktion' },
@@ -474,7 +477,7 @@ registerSettingsSection({ id: 'bridge', label: t('settings.bridge'), order: 70, 
 
 registerSettingsSection({ id: 'audio', label: t('settings.audio'), order: 80, render: () => [
   hint(t('settings.audio.hint')),
-  field('', button(t('settings.audio.showGen'), () => { toggleSidebar(true); const g = $<HTMLDetailsElement>('#gen-wrap'); g.open = true; g.scrollIntoView({ block: 'nearest' }); })),
+  field('', button(t('settings.audio.showGen'), () => genDialog.open())),
 ] });
 
 registerSettingsSection(recordSection(85, (window as unknown as { lzsDesktop?: { recordFolder?: () => Promise<{ name: string } | null> } }).lzsDesktop?.recordFolder));
@@ -1453,24 +1456,39 @@ const addClosed = () => { try { return !!localStorage.getItem(ADD_KEY); } catch 
 function renderAddMenu() {
   $('#add').classList.toggle('closed', addClosed());
   const b = (kind: string, label: string, title = '') => button(label, () => addSourceOfKind(kind), { title, small: true });
-  const group = (label: string, ...kids: HTMLElement[]) => h('div', { class: 'add-group' }, h('span', { class: 'add-label' }, label), h('div', { class: 'add-btns' }, ...kids));
+  // each group is a dropdown (Lars 12/2026): one row per group, the kinds in its menu. The menu
+  // items stay in the DOM (popover), a choice closes the menu.
+  const group = (id: string, label: string, ...kids: HTMLElement[]) => {
+    const pid = `add-menu-${id}`;
+    const trigger = h('button', { type: 'button', class: 'add-drop', popovertarget: pid, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-add-group': id },
+      h('span', { class: 'add-label' }, label), h('span', { class: 'add-caret', 'aria-hidden': 'true' }, '▾'));
+    const panel = h('div', { class: 'popover add-menu', id: pid, popover: 'auto', role: 'menu', 'aria-label': label }, h('div', { class: 'popover-body' }, ...kids));
+    panel.addEventListener('toggle', (e) => {
+      const open = (e as ToggleEvent).newState === 'open';
+      trigger.setAttribute('aria-expanded', String(open));
+      if (open) placePopover(panel, trigger.getBoundingClientRect());
+    });
+    panel.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
+    panel.addEventListener('click', (e) => { if ((e.target as Element).closest('button') && panel.matches(':popover-open')) panel.hidePopover(); });
+    return h('div', { class: 'add-group' }, trigger, panel);
+  };
   $('#add').replaceChildren(
     // the buttons fold away once the sources are set up (kept per user)
     h('button', { type: 'button', class: 'add-title', 'aria-expanded': String(!addClosed()), title: t('main.add.fold'), onclick: () => { try { localStorage.setItem(ADD_KEY, addClosed() ? '' : '1'); } catch { /* ignore */ } renderAddMenu(); } }, `${addClosed() ? '▸' : '▾'} ${t('main.add.source')}`),
-    group(t('main.add.gDevices'), b('decklink', 'Blackmagic DeckLink', t('main.add.decklinkTitle')), b('aja', 'AJA', t('main.add.ajaTitle')),
+    group('devices', t('main.add.gDevices'), b('decklink', 'Blackmagic DeckLink', t('main.add.decklinkTitle')), b('aja', 'AJA', t('main.add.ajaTitle')),
       b('device', t('main.add.device'), t('main.add.deviceTitle')), b('webcam', t('main.add.webcam'), t('main.add.webcamTitle'))),
-    group(t('main.add.gNetwork'), b('stream', t('main.add.stream'), t('menu.src.streamTitle')), b('ndi', 'NDI®', `${t('bridgeui.ndiTitle')} ${NDI_NOTICE}`),
+    group('network', t('main.add.gNetwork'), b('stream', t('main.add.stream'), t('menu.src.streamTitle')), b('ndi', 'NDI®', `${t('bridgeui.ndiTitle')} ${NDI_NOTICE}`),
       b('wincap', t('main.add.wincap'), t('bridgeui.wincapTitle')),
       b('st2110', 'ST 2110…', t('st2110.buttonTitle')), b('st2110gen', t('gen2110.button'), t('gen2110.buttonTitle')),
       b('resolve', 'DaVinci Resolve', t('main.add.resolveTitle'))),
-    group(t('main.add.gFiles'),
+    group('files', t('main.add.gFiles'),
       b('file', t('main.add.file')),
       // desktop app: the file goes through the bridge by default (full depth). The browser path
       // stays one click away – it is 8 bit, but it crops and brings the clip's own sound.
       ...(mediaFilePicker() ? [b('file-video', t('main.add.fileVideo'), t('main.add.fileVideoTitle'))] : []),
       b('folder', t('main.add.folder'), t('main.add.folderTitle')), b('screen', t('main.add.screen'), t('main.add.screenTitle')),
       button(t('playback.add'), () => openRecordingsDialog(), { title: t('playback.addTitle'), small: true })),
-    group(t('main.add.gTest'), b('pattern', t('main.pattern.title')), b('audio', 'Audio', t('main.add.audioTitle'))),
+    group('test', t('main.add.gTest'), b('pattern', t('main.pattern.title')), b('audio', 'Audio', t('main.add.audioTitle'))),
   );
 }
 
@@ -3631,6 +3649,8 @@ setInterval(followTick, 250);
 // tile pictures follow what is shown; the tile crops need the input's size, known after it connects
 setInterval(syncTiles, 1000);
 if (camFollow() !== 'off') ensureFollowLink();
+registerMenuCommand('output', { id: 'tonegen', label: `${t('main.toneGen')} …` }, () => genDialog.open());
+registerMenuCommand('scopes', { id: 'lightmeter', label: `${t('main.lightMeter')} …` }, () => oppleDialog.open());
 registerMenuCommand('scopes', { id: 'avclip', label: t('avclip.menu'), title: t('avclip.menuTitle') }, openAvClip);
 registerMenuCommand('scopes', { id: 'cameras', label: SHADING_T.camMenu, title: SHADING_T.camMenuTitle }, () => { void shading.openCameras(); });
 // event log of the bridge and explanation cards per measured value (#239, src/opsUi.ts)

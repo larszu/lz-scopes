@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp, singlePanel, until } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, addMenu } from './app';
 
 // Bildhistorie (#196): lückenloser Filmstreifen aus Standbildern im Abstand von 1 s (läuft fortlaufend
 // nach links), darunter Sekundenachse, Wellenform und Signalangaben. Testbild
@@ -43,7 +43,7 @@ async function tileLevels(): Promise<number[]> {
 
 test('Bildhistorie: Wechsel wandert von rechts nach links durch die Standbilder', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'Testbild' }).click();
+  await addMenu(page, 'Testbild');
   await until(async () => (await a.state()).sources.some((s) => s.kind === 'pattern' && s.status === 'live'), 30_000, 'Testbild läuft');
   expectOk(await a.control({ cmd: 'pattern.select', pattern: 'white' }));
   await singlePanel(a, 'strip');

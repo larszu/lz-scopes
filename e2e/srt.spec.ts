@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { type App, LISTEN_TIMEOUT_S, RW_TIMEOUT_S, SHIPPED_FFMPEG, freePort, launchApp, menuClick, own, singlePanel, startMediamtx, traceNear, until, waveProfile, which, lastCard } from './app';
+import { type App, LISTEN_TIMEOUT_S, RW_TIMEOUT_S, SHIPPED_FFMPEG, freePort, launchApp, menuClick, own, singlePanel, startMediamtx, traceNear, until, waveProfile, which, lastCard, addMenu } from './app';
 
 // SRT end to end, everything through the ffmpeg the app ships (npm run ffmpeg:fetch):
 //  - receive: shipped ffmpeg publishes SMPTE HD bars (H.264/MPEG-TS) to a local SRT listener
@@ -37,7 +37,7 @@ test('SRT-Empfang: mediamtx-Listener → Bridge (mitgeliefertes ffmpeg) → Wave
     '-f', 'mpegts', `srt://127.0.0.1:${mtx.srt}?streamid=publish:e2e&pkt_size=1316`], { stdio: 'ignore' }));
   await new Promise((r) => setTimeout(r, 1500));
   const { page } = a;
-  await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
+  await addMenu(page, 'RTSP / Netz');
   const url = (await lastCard(page)).locator('input.url');
   await url.fill(`srt://127.0.0.1:${mtx.srt}?streamid=read:e2e`);
   await url.press('Enter');

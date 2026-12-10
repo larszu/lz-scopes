@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp, singlePanel, until, pickSource } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, pickSource, addMenu } from './app';
 
 // Feedback from a broadcast engineer (11/2026): scope list in groups with the picture overlays as
 // entries of their own, diamond on a full black field with a magnifier, fixed vectorscope centre box.
@@ -12,7 +12,7 @@ const head = (a: App) => a.page.locator('.phead select').first();
 
 test('Scope-Liste in Gruppen, Falschfarben als eigener Eintrag unter Bild', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'Testbild' }).click();
+  await addMenu(page, 'Testbild');
   await until(async () => (await a.state()).sources.some((s) => s.kind === 'pattern' && s.status === 'live'), 30_000, 'Testbild läuft');
   await singlePanel(a, 'parade');
   const groups = await head(a).locator('optgroup').evaluateAll((g) => g.map((x) => (x as HTMLOptGroupElement).label));
@@ -55,7 +55,7 @@ test('Vectorscope: Mittenquadrat bleibt bei ×2 gleich groß', async () => {
 
 test('Quellenwahl im Panelkopf ändert nur dieses Panel; „Alle Panels“ schaltet alle', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'Testbild' }).click();
+  await addMenu(page, 'Testbild');
   await until(async () => (await a.state()).sources.filter((s) => s.kind === 'pattern').length >= 2, 30_000, 'zweites Testbild');
   expectOk(await a.control({ cmd: 'layout.preset', preset: 3 }));
   const st = await a.state();
@@ -108,6 +108,6 @@ test('Quelle: Verzögerung wählbar, gegliederte „+ Quelle“-Leiste', async (
   const { page } = a;
   const labels = await page.locator('#add .add-label').allTextContents();
   expect(labels).toEqual(['Geräte', 'Netz', 'Dateien & dieser Rechner', 'Test & Ton']);
-  await page.locator('#add button', { hasText: 'RTSP' }).first().click().catch(() => {});
+  await addMenu(page, 'RTSP').catch(() => {});
   await page.screenshot({ path: test.info().outputPath('quellen.png') });
 });

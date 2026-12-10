@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { cpus, loadavg } from 'node:os';
 import { startLatencySource } from '../scripts/latency-source.mjs';
-import { type App, expectOk, launchApp, startMediamtx, until, which, lastCard } from './app';
+import { type App, expectOk, launchApp, startMediamtx, until, which, lastCard, addMenu } from './app';
 
 // Low-latency mode (docs/research/low-latency.md): the same stamped RTSP source measured
 // in several configurations, alternating A B C … A B C … so drift of a busy machine spreads
@@ -98,7 +98,7 @@ async function apply(c: Conf) {
 test('Low-Latency-Modus: Stufen je Konfiguration', async () => {
   test.setTimeout(ROUNDS * CONFS.length * 60_000 + 120_000);
   const { page } = a;
-  await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
+  await addMenu(page, 'RTSP / Netz');
   const card = (await lastCard(page));
   await card.locator('input.url').fill(`rtsp://127.0.0.1:${mtx.rtsp}/lat`);
   await card.locator('input.url').press('Enter');

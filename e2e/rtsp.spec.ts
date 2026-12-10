@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { type App, expectOk, launchApp, own, singlePanel, startMediamtx, traceNear, until, waveProfile, which, lastCard } from './app';
+import { type App, expectOk, launchApp, own, singlePanel, startMediamtx, traceNear, until, waveProfile, which, lastCard, addMenu } from './app';
 
 // RTSP end to end: ffmpeg publishes SMPTE HD bars (H.264) to a local mediamtx, the bridge
 // pulls them over RTSP, the app shows them. Skipped when mediamtx or ffmpeg is missing
@@ -23,7 +23,7 @@ test.afterAll(async () => { await a?.close(); pub?.kill('SIGKILL'); mtx?.stop();
 
 test('RTSP über mediamtx → Bridge → Waveform', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
+  await addMenu(page, 'RTSP / Netz');
   const url = (await lastCard(page)).locator('input.url');
   await url.fill(`rtsp://127.0.0.1:${mtx.rtsp}/e2e`);
   await url.press('Enter');

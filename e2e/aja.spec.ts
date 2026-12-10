@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
-import { type App, ROOT, launchApp } from './app';
+import { type App, ROOT, launchApp, addMenu } from './app';
 
 // AJA cards through the AJA helper (helpers/aja). Both paths with stand-ins for the helper: no card
 // (setup steps) and one card with a live signal. Not checked with a real card yet.
@@ -14,7 +14,7 @@ test.describe('AJA without a card', () => {
     const { page } = a;
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.locator('#add').getByRole('button', { name: 'AJA', exact: true }).click();
+    await addMenu(page, 'AJA', true);
     const dlg = page.locator('dialog.dlsetup');
     await expect(dlg).toBeVisible();
     await expect(dlg.locator('.modal-title')).toHaveText('AJA-Karte einrichten');
@@ -38,7 +38,7 @@ test.describe('AJA card live', () => {
     const { page } = r;
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.locator('#add button', { hasText: /^AJA$/ }).click();
+    await addMenu(page, /^AJA$/);
     await expect.poll(async () => (await r.state()).sources.find((x) => x.kind === 'stream')?.status, { timeout: 30_000 }).toBe('live');
     const current = () => page.evaluate(() => {
       const w = window as unknown as { lzs: { sources: () => { id: string; name: string }[]; source: (id: string) => { url: string; settings: { depth: number; ajaInput?: string } } | null } };

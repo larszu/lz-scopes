@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, launchApp, singlePanel, until, openCard } from './app';
+import { type App, launchApp, singlePanel, until, openCard, addMenu } from './app';
 
 // CIE diagram (#181): the share of the picture outside the target gamut. The same bars are read
 // twice – tagged Rec.709 nothing is outside, tagged Rec.2020 the saturated bars are.
@@ -12,7 +12,7 @@ const outside = async () => ((await a.state()) as unknown as { outside: { gamut:
 
 test('Anteil außerhalb Rec.709: Balken als 709 nichts, als 2020 deutlich', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'Testbild' }).click();
+  await addMenu(page, 'Testbild');
   await until(async () => (await a.state()).sources.some((s) => s.kind === 'pattern' && s.status === 'live'), 30_000, 'Testbild läuft');
   await singlePanel(a, 'cie');
 

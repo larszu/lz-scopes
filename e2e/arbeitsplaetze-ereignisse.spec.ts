@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp, menuClick, until } from './app';
+import { type App, expectOk, launchApp, menuClick, until, addMenu } from './app';
 
 // Workspaces and events, second round (#238, #239, #232): source groups of panels, a second
 // window on the control API, sound and light blocks as widgets, source names in a share link, and
@@ -14,7 +14,7 @@ const settings = async () => (await (await fetch(`${a.base}/api/events/settings`
 test('Quellengruppe: Panels einer Gruppe teilen die Quelle', async () => {
   const { page } = a;
   expectOk(await a.control({ cmd: 'layout.preset', preset: '2×2' }));
-  await page.locator('#add button', { hasText: 'Testbild' }).click();
+  await addMenu(page, 'Testbild');
   await until(async () => (await a.state()).sources.length >= 2, 30_000, 'zweite Quelle');
   const [s1, s2] = (await a.state()).sources;
   expectOk(await a.control({ cmd: 'source.select', source: 1 }));

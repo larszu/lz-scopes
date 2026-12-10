@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type App, ROOT, SHIPPED_FFMPEG, launchApp, menuClick, until, which } from './app';
+import { type App, ROOT, SHIPPED_FFMPEG, launchApp, menuClick, until, which, addMenu } from './app';
 
 // CPU readback of browser-decoded video (#127, src/asyncReadback.ts): the picture goes GPU → GPU →
 // pixel pack buffer + fence and arrives without the main thread waiting. Checks that the picture is
@@ -37,7 +37,7 @@ const setMode = (mode: 'sync' | 'async') => a.page.evaluate((m) => localStorage.
 
 async function openClip(file: string) {
   const chooser = a.page.waitForEvent('filechooser');
-  await a.page.locator('#add button', { hasText: 'Datei im Browser' }).click();
+  await addMenu(a.page, 'Datei im Browser');
   await (await chooser).setFiles(file);
   await until(async () => { const s = (await a.state()).sources.find((x) => x.kind === 'file'); return s?.status === 'live' && s; }, 60_000, 'Video läuft');
 }

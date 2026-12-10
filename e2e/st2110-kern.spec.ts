@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, freePort, launchApp, singlePanel, until } from './app';
+import { type App, expectOk, freePort, launchApp, singlePanel, until, addMenu } from './app';
 
 // ST 2110 generator and packet timing end to end (#237, #229) over the loopback interface: the
 // bridge's own test signal generator (GLITS, ST 2110-30) is started through the control API, shows
@@ -25,13 +25,13 @@ test('2110 generator via control API and dialog → receive → packet timing pa
   expect(((await a.control({ cmd: 'st2110.gen.list' })).result as Gen[])[0]).toMatchObject({ id: gen.id, running: true });
 
   // the generator dialog lists it with a stop button
-  await page.locator('#add button', { hasText: '2110 test signal…' }).click();
+  await addMenu(page, '2110 test signal…');
   const dlg = page.locator('dialog.modal[open]');
   await expect(dlg.locator(`[data-gen2110-id="${gen.id}"] [data-gen2110="stop"]`)).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press('Escape');
 
   // receive it like any 2110-30 flow
-  await page.locator('#add button', { hasText: 'ST 2110…' }).click();
+  await addMenu(page, 'ST 2110…');
   const rx = page.locator('dialog.modal[open]');
   await rx.locator('[data-st2110="primary"]').fill(`127.0.0.1:${port}`);
   await rx.locator('[data-st2110="connect"]').click();

@@ -969,9 +969,9 @@ Gemeinsamer Hinweis: Der Opple misst einen Wert an einer Stelle, kein Bild. Die 
 - **whatFor:** Prüft, wie gleichmäßig eine Fläche ausgeleuchtet ist (Green Screen, Bühne, Ambi-Fläche für White Shading) und vergleicht zwei Lichter mit Mired und Grün/Magenta-Richtung.
 - **howToRead:**
   - Raster mit Messpunkten als Karte: Beleuchtungsstärke in % vom hellsten Punkt, Δu′v′ zum Mittel (Skala 0 … 0,01) oder CCT zum Mittel (±500 K); Kopfzeile mit Gleichmäßigkeit min/max in % und max Δu′v′.
-  - Rastergröße, Aufnahme und Vergleich zweier Lichter (Mired, Grün/Magenta mit Lee-Folienvorschlag) in der Seitenleiste → Lichtmesser.
+  - Rastergröße, Aufnahme und Vergleich zweier Lichter (Mired, Grün/Magenta mit Lee-Folienvorschlag) in der Scopes → Lichtmesser.
   - Gut: Gleichmäßigkeit nahe 100 %, Δu′v′ klein.
-- **tryIt:** Seitenleiste → Lichtmesser → Messfeld 3×3, die neun Punkte auf einer Wand nacheinander aufnehmen (blauer Rahmen = nächster Punkt). **Erfolg:** Kopfzeile „9/9 Punkte“ mit Gleichmäßigkeit und max Δu′v′.
+- **tryIt:** Scopes → Lichtmesser → Messfeld 3×3, die neun Punkte auf einer Wand nacheinander aufnehmen (blauer Rahmen = nächster Punkt). **Erfolg:** Kopfzeile „9/9 Punkte“ mit Gleichmäßigkeit und max Δu′v′.
 - **pitfall:** Für White Shading muss die Fläche sehr gleichmäßig sein; TEK nennt ±0,5 % als typisch, 1 % und mehr als häufig – Abweichungen der Fläche landen sonst als „Shading-Fehler“ in der Kamera.
 - **sources:** TEK PDF 3 (Leuchtdichte je Quadrant, ±0,5 %/1 %); TEK PDF 6 (ungleichmäßige Fläche verfälscht Shading).
 
@@ -981,9 +981,9 @@ Gemeinsamer Hinweis: Der Opple misst einen Wert an einer Stelle, kein Bild. Die 
 - **whatFor:** Checks how evenly a surface is lit (green screen, stage, light box for white shading) and compares two lights with mired and green/magenta direction.
 - **howToRead:**
   - Grid of points as a map: illuminance in % of the brightest point, Δu′v′ to the mean (scale 0 … 0.01) or CCT to the mean (±500 K); header with uniformity min/max in % and max Δu′v′.
-  - Grid size, capture and comparison of two lights (mired, green/magenta with a Lee gel suggestion) in the sidebar → light meter.
+  - Grid size, capture and comparison of two lights (mired, green/magenta with a Lee gel suggestion) in the Scopes menu → light meter.
   - Good: uniformity near 100 %, small Δu′v′.
-- **tryIt:** Sidebar → light meter → grid 3×3, capture the nine points on a wall one after another (blue frame = next point). **Success:** header "9/9 points" with uniformity and max Δu′v′.
+- **tryIt:** Scopes → Light meter → grid 3×3, capture the nine points on a wall one after another (blue frame = next point). **Success:** header "9/9 points" with uniformity and max Δu′v′.
 - **pitfall:** White shading needs a very even surface; TEK calls ±0.5 % typical and 1 % or more common – unevenness otherwise ends up as a "shading error" in the camera.
 - **sources:** as above.
 
@@ -996,7 +996,7 @@ Gemeinsamer Hinweis: Der Opple misst einen Wert an einer Stelle, kein Bild. Die 
 - **howToRead:**
   - Waagerecht: Wellenlänge 380–780 nm, senkrecht: relativer Wert (Spitze = 100 %).
   - Gut: möglichst lückenlose, gleichmäßige Kurve; tiefe Täler deuten auf schlechte Farbwiedergabe.
-- **tryIt:** Seitenleiste → Lichtmesser → Weitere Messgeräte → „Spektrum-Datei öffnen …“ (Argyll .sp oder CSV mit Wellenlänge, Wert). **Erfolg:** Kurve erscheint über der Wellenlängenachse, Kopfzeile mit Bereich und Spitze in nm.
+- **tryIt:** Scopes → Lichtmesser → Weitere Messgeräte → „Spektrum-Datei öffnen …“ (Argyll .sp oder CSV mit Wellenlänge, Wert). **Erfolg:** Kurve erscheint über der Wellenlängenachse, Kopfzeile mit Bereich und Spitze in nm.
 - **pitfall:** Mit dem Opple ist das kein Spektrum, nur Filterstützstellen; CRI/TLCI daraus nicht ableiten.
 - **sources:** SONY S. 7 (PDF 13, sichtbares Spektrum ~380–760 nm); BBC57 PDF 8 (Neutralität 400–700 nm); README.de.md „Weitere Messgeräte“; EBU Tech 3355 (TLCI, laut `ebu-video.md`).
 
@@ -1007,7 +1007,7 @@ Gemeinsamer Hinweis: Der Opple misst einen Wert an einer Stelle, kein Bild. Die 
 - **howToRead:**
   - Horizontal: wavelength 380–780 nm, vertical: relative value (peak = 100 %).
   - Good: a continuous, even curve; deep dips indicate poor colour rendering.
-- **tryIt:** Sidebar → light meter → more meters → "Open spectrum file …" (Argyll .sp or CSV with wavelength, value). **Success:** a curve appears over the wavelength axis, header with range and peak in nm.
+- **tryIt:** Scopes → Light meter → more meters → "Open spectrum file …" (Argyll .sp or CSV with wavelength, value). **Success:** a curve appears over the wavelength axis, header with range and peak in nm.
 - **pitfall:** With the Opple this is not a spectrum, only filter sample points; do not derive CRI/TLCI from it.
 - **sources:** as above.
 

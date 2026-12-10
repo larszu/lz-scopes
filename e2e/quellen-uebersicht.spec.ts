@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, lastCard, launchApp, until } from './app';
+import { type App, lastCard, launchApp, until, addMenu } from './app';
 
 // Source overview: one row per source in the sidebar (folded cards, groups, search from 8) and the
 // compact source picker in the panel head (groups, search, recent entries, keyboard).
@@ -32,11 +32,11 @@ test('Seitenleiste: eine Zeile je Quelle, Details erst per Aufklappen', async ()
 test('Gruppen, neue Quelle klappt auf, Suche ab 8 Quellen', async () => {
   const { page } = a;
   await expect(page.locator('#source-search')).toBeHidden();
-  await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
+  await addMenu(page, 'RTSP / Netz');
   // a new source starts unfolded: its URL field is there
   await expect((await lastCard(page)).locator('input.url')).toBeVisible();
   await expect(page.locator('.src-group')).toHaveCount(2);
-  for (let i = 0; i < 6; i++) await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
+  for (let i = 0; i < 6; i++) await addMenu(page, 'RTSP / Netz');
   await until(async () => (await a.state()).sources.length === 8, 30_000, '8 Quellen');
   await expect(page.locator('#source-search')).toBeVisible();
   // group folds in and out

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp, singlePanel, until, openCard } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, openCard, addMenu } from './app';
 
 // Surround luminance in the HLG system gamma (#201). The maths is in test/hlgsurround.test.ts;
 // here it is the wiring: the setting arrives through the control API, and the nits scale says
@@ -35,7 +35,7 @@ async function labelPixels(png = false): Promise<number | string> {
 
 test('Umfeldleuchtdichte: die nits-Skala sagt, welchen Raum sie annimmt', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'Testbild' }).click();
+  await addMenu(page, 'Testbild');
   await until(async () => (await a.state()).sources.some((s) => s.kind === 'pattern' && s.status === 'live'), 30_000, 'Testbild läuft');
   expectOk(await a.control({ cmd: 'pattern.select', pattern: 'gray50' }));
   await singlePanel(a, 'wf-luma');

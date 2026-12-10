@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp, singlePanel, until, waveProfile } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, waveProfile, addMenu } from './app';
 
 // Signal & display per panel (#179): the signal low-pass really measures differently. The zone
 // plate is a picture of pure high frequencies – smoothing it pulls the waveform trace together
@@ -26,7 +26,7 @@ async function spread() {
 
 test('Signal glätten: die Spur der Zonenplatte zieht sich zusammen, das Panel sagt es', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'Testbild' }).click();
+  await addMenu(page, 'Testbild');
   await until(async () => (await a.state()).sources.some((s) => s.kind === 'pattern' && s.status === 'live'), 30_000, 'Testbild läuft');
   expectOk(await a.control({ cmd: 'pattern.select', pattern: 'zoneplate' }));
   await singlePanel(a, 'wf-luma');

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import WebSocket from 'ws';
-import { type App, launchApp, menuClick, until } from './app';
+import { type App, launchApp, menuClick, until, addMenu } from './app';
 
 // Event log, explanation cards and /metrics (#239): a bridge stream of the test pattern shows up
 // in the event log and in /metrics; the cards of the test pattern carry the measured numbers.
@@ -27,7 +27,7 @@ test('Ereignisprotokoll, /metrics und Messwert-Karten', async () => {
   await expect(dlg.locator('td', { hasText: '1920x1080p25' }).first()).toBeVisible();
   await page.keyboard.press('Escape');
 
-  await page.locator('#add button', { hasText: 'Testbild' }).click();
+  await addMenu(page, 'Testbild');
   await until(async () => (await a.state()).sources.some((s) => s.kind === 'pattern' && s.status === 'live'), 30_000, 'Testbild läuft');
   await menuClick(a, 'valuecards');
   const card = page.locator('dialog.ops[open] details.ops-card[data-id="ymax"]');

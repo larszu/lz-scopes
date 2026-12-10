@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
-import { type App, expectOk, launchApp, singlePanel, until } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, addMenu } from './app';
 
 // Hectorscope (#178): the picture as a surface. With the 11-step grey scale and the height
 // colour ramp, the dark steps are blue and the bright ones red; both must be drawn, so the
@@ -30,7 +30,7 @@ async function colours(a: App) {
 
 test('Hectorscope: Graustufen als Treppe, dunkel blau, hell rot', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'Testbild' }).click();
+  await addMenu(page, 'Testbild');
   await until(async () => (await a.state()).sources.some((s) => s.kind === 'pattern' && s.status === 'live'), 30_000, 'Testbild läuft');
   expectOk(await a.control({ cmd: 'pattern.select', pattern: 'steps11' }));
   await singlePanel(a, 'surface');

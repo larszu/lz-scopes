@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp, singlePanel, until } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, addMenu } from './app';
 
 // Alarm frame per panel (#182): the panel gets a coloured frame – green while the signal is
 // clean, red while a QC condition holds, amber for the hold time after it. Checked by reading
@@ -27,7 +27,7 @@ async function frameColour(): Promise<[number, number, number]> {
 
 test('Alarmrahmen: grün bei sauberem Signal, rot bei Clipping, danach gelb', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'Testbild' }).click();
+  await addMenu(page, 'Testbild');
   await until(async () => (await a.state()).sources.some((s) => s.kind === 'pattern' && s.status === 'live'), 30_000, 'Testbild läuft');
   expectOk(await a.control({ cmd: 'pattern.select', pattern: 'gray50' }));
   await singlePanel(a, 'picture');

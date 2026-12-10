@@ -243,6 +243,17 @@ export async function startMediamtx(bin: string, opts: { srt?: boolean } = {}): 
 }
 
 /** Click an item of the native application menu by its command id (src/menu/appMenu.ts). */
+/**
+ * Click an item of the "+ Quelle" bar: its groups are dropdowns (popover menus), so the menu that
+ * holds the item is opened first. `name` as in hasText; `exact` for a whole-label match.
+ */
+export async function addMenu(page: Page, name: string | RegExp, exact = false) {
+  const has = exact && typeof name === 'string' ? new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) : name;
+  const item = page.locator('#add .add-menu button', { hasText: has }).first();
+  await item.evaluate((b) => { const m = b.closest<HTMLElement>('[popover]'); if (m && !m.matches(':popover-open')) m.showPopover(); });
+  await item.click();
+}
+
 export async function menuClick(a: App, id: string) {
   await until(() => a.app.evaluate(({ Menu }, id) => !!Menu.getApplicationMenu()?.getMenuItemById(id), id), 30_000, `Menüpunkt ${id}`);
   await a.app.evaluate(({ Menu }, id) => Menu.getApplicationMenu()!.getMenuItemById(id)!.click(), id);

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp, until } from './app';
+import { type App, expectOk, launchApp, until, addMenu } from './app';
 
 // Encoder confidence panel (src/encoderPanel.ts): two test pattern sources stand in for programme
 // and return (no encoder, no stream). Checks the path from both sources to the figures; the
@@ -14,7 +14,7 @@ test('programme against return: delay, blocking and banding appear', async () =>
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // second test pattern source = the "return"
-  await page.locator('#source-list').locator('..').getByRole('button', { name: 'Test pattern', exact: true }).first().click();
+  await addMenu(page, 'Test pattern', true);
   await until(async () => (await a.state()).sources.length >= 2, 30_000, 'second source');
   for (const source of [1, 2]) expectOk(await a.control({ cmd: 'pattern.select', pattern: 'led-scroll', source }));
   expectOk(await a.control({ cmd: 'layout.preset', preset: 1 }));

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type App, expectOk, launchApp, singlePanel, until, which } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, which, addMenu } from './app';
 
 // Statistics of a browser-decoded video file (#16): GPU reduction (src/gpuStats.ts) against
 // the CPU readback path (localStorage 'lz-scopes.debug' = {"stats":"cpu"}). Same values,
@@ -26,7 +26,7 @@ test('Statistik einer Videodatei: GPU = CPU, Kosten im Hauptthread', async () =>
   const { page } = a;
   const chooser = page.waitForEvent('filechooser');
   // the browser path on purpose: this test compares GPU and CPU statistics of a <video> element
-  await page.locator('#add button', { hasText: /^Datei im Browser$/ }).click();
+  await addMenu(page, /^Datei im Browser$/);
   await (await chooser).setFiles(file);
   const st = await until(async () => { const s = await a.state(); return s.sources.find((x) => x.kind === 'file' && x.status === 'live') ? s : false; }, 60_000, 'Video läuft');
   expectOk(await a.control({ cmd: 'source.select', source: st.sources.find((x) => x.kind === 'file')!.index }));

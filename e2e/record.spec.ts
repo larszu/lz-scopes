@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type App, SHIPPED_FFMPEG, launchApp, until, lastCard } from './app';
+import { type App, SHIPPED_FFMPEG, launchApp, until, lastCard, addMenu } from './app';
 
 // Local recording (#140 step 5) through the app: the record button of a source card writes a
 // take into the released folder (LZS_RECORD_DEFAULT stands in for Movies/LZ Scopes), the
@@ -28,7 +28,7 @@ const frames = (file: string) => Number(execFileSync(FFPROBE, ['-v', 'error', '-
 
 test('Aufnahme-Knopf der Quellenkarte und „alle aufnehmen“ über die Steuer-API', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
+  await addMenu(page, 'RTSP / Netz');
   const url = (await lastCard(page)).locator('input.url');
   await url.fill('test:bars');
   await url.press('Enter');
@@ -97,7 +97,7 @@ test('Ringpuffer: Ring in der Quellenkarte, Sichern über die Steuer-API, Kopfle
 
 test('Wiedergabe: Aufnahmen als Quellen öffnen, gemeinsame Uhr, Leertaste spielt', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'Aufnahme …' }).click();
+  await addMenu(page, 'Aufnahme …');
   const dlg = page.locator('dialog.modal[open]');
   await expect(dlg).toContainText('Aufnahme öffnen');
   // the first take of this run (newest first: the ring take and "record all" came later)

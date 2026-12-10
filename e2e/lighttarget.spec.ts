@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type App, launchApp, until } from './app';
+import { type App, launchApp, menuClick, until } from './app';
 
 // Light measurement as a source (#184): a measurement (here from a spectrum file, no meter on
 // the test machine) becomes the target with ★; the light meter shows it, and the control API
@@ -18,9 +18,9 @@ test('Lichtmessung: Punkt als Ziel, Ziel in der Steuer-Schnittstelle', async () 
   const dir = mkdtempSync(join(tmpdir(), 'lzs-light-'));
   const file = join(dir, 'gleich.csv');
   writeFileSync(file, Array.from({ length: 81 }, (_, i) => `${380 + i * 5},1`).join('\n'));
-  if (!await page.locator('#side').isVisible()) await page.locator('#toggle-side').click();
-  const lm = page.locator('#opple-wrap > summary');
-  await lm.scrollIntoViewIfNeeded(); await lm.click();
+  // light meter: a dialog from the Scopes menu
+  await menuClick(a, 'lightmeter');
+  await expect(page.locator('#opple-wrap')).toBeVisible();
   await page.locator('#opple details.hint > summary').click();
   await page.locator('#opple input[type=file]').setInputFiles(file);
   const star = page.locator('#opple table button[aria-label="Als Ziel merken"]').first();

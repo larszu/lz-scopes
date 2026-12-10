@@ -453,7 +453,7 @@ type AuditOpts = { touch: boolean; modal?: boolean; esc?: boolean; overlay?: boo
 /** Overlay audit: geometry, overflow, targets, focus on open, focus trap, Esc, focus return. */
 async function overlayAudit(page: Page, sel: string, where: string, f: Finding[], o: AuditOpts) {
   if (!await isOpen(page, sel)) { f.push({ check: 'open', where, detail: `${sel} nicht offen` }); return; }
-  // in-flow sections (light meter in the sidebar) scroll with the page: no viewport check
+  // in-flow sections scroll with the page: no viewport check
   if (o.overlay !== false) await geometry(page, sel, where, f);
   await truncation(page, sel, where, f);
   await targets(page, sel, where, o.touch, f);
@@ -489,7 +489,7 @@ type Surface = { sel: string; where: string; modal: boolean; esc: boolean; overl
 /** Open each tool surface in turn and hand it to `check` (which may close it). */
 async function eachTool(page: Page, lang: 'de' | 'en', check: (s: Surface) => Promise<void>, f: Finding[]) {
   const closeDialog = async () => { if (await isOpen(page, 'dialog[open]')) await page.locator('dialog[open] .modal-head button.icon').last().click().catch(() => {}); };
-  for (const cmd of ['led', 'calibration', 'output', `manual:${lang}`, 'testvideos', 'testimages', 'layouts']) {
+  for (const cmd of ['led', 'calibration', 'output', `manual:${lang}`, 'testvideos', 'testimages', 'layouts', 'tonegen', 'lightmeter']) {
     if (!await menuCmd(page, cmd)) { f.push({ check: 'missing', where: `dialog ${cmd}`, detail: 'Menüpunkt nicht gefunden' }); continue; }
     await check({ sel: 'dialog[open]', where: `dialog ${cmd}`, modal: true, esc: true });
     await closeDialog();
@@ -523,11 +523,6 @@ async function eachTool(page: Page, lang: 'de' | 'en', check: (s: Surface) => Pr
     }
     if (await isOpen(page, '.phead .popover:popover-open')) await page.keyboard.press('Escape');
   }
-  // light meter: a section of the sources sidebar
-  if (!await page.locator('#side').isVisible()) { await page.locator('#toggle-side').click(); await page.waitForTimeout(300); }
-  const lm = page.locator('#opple-wrap > summary');
-  await lm.scrollIntoViewIfNeeded(); await lm.click(); await page.waitForTimeout(300);
-  await check({ sel: '#opple-wrap', where: 'light meter', modal: false, esc: false, overlay: false });
 }
 
 for (const lang of ['de', 'en'] as const) {

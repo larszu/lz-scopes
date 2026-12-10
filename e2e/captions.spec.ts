@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { type App, ROOT, expectOk, launchApp, singlePanel } from './app';
+import { type App, ROOT, expectOk, launchApp, singlePanel, addMenu } from './app';
 
 // Per-frame ancillary data (#235) end to end without hardware: the simulated DeckLink helper
 // (test/fixtures/fake-decklink-live.mjs, LZS_FAKE_ANC=captions) sends CEA-608/708 captions,
@@ -19,7 +19,7 @@ test('captions on the picture (608, 708, teletext), decoder rows and ancillary s
   const { page } = a;
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.locator('#add button', { hasText: 'Blackmagic DeckLink' }).click();
+  await addMenu(page, 'Blackmagic DeckLink');
   await expect.poll(async () => (await a.state()).sources.find((x) => x.kind === 'stream')?.status, { timeout: 30_000 }).toBe('live');
   await singlePanel(a, 'picture');
   const overlay = page.locator('.panel').first().locator('canvas.overlay');

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type App, ROOT, expectOk, launchApp, menuClick, singlePanel, until, waveLevels, waveProfile } from './app';
+import { type App, ROOT, expectOk, launchApp, menuClick, singlePanel, until, waveLevels, waveProfile, addMenu } from './app';
 
 // v210 from DeckLink/AJA (#258): the bridge passes the card's packed words through, the shader
 // unpacks them (src/v210.ts V210_FETCH_GLSL) and the CPU readers decode them in place. Stand-in
@@ -67,7 +67,7 @@ test('v210: packed words on the GPU and CPU, same traces as unpacked in the work
   const { page } = a;
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.locator('#add button', { hasText: 'Blackmagic DeckLink' }).click();
+  await addMenu(page, 'Blackmagic DeckLink');
   await expect.poll(async () => (await a.state()).sources.find((x) => x.kind === 'stream')?.status, { timeout: 30_000 }).toBe('live');
   await expect.poll(async () => (await a.state()).sources.map((x) => x.kind), { timeout: 10_000 }).toEqual(['stream']);
 

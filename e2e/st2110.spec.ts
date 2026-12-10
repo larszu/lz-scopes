@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import dgram from 'node:dgram';
-import { type App, freePort, launchApp, until, lastCard } from './app';
+import { type App, freePort, launchApp, until, lastCard, addMenu } from './app';
 
 // ST 2110-30/-40 end to end (#226, #227, #232) over the loopback interface: this test sends
 // generated RTP (no real 2110 sender here) – L24 stereo, 1 kHz at −18 dBFS on both channels,
@@ -30,7 +30,7 @@ function l24(n: number): Buffer {
 test('ST 2110-30 aus dem Netz: Dialog → Bridge → Lautheit, Zähler, pcap', async () => {
   const port = await freePort();
   const { page } = a;
-  await page.locator('#add button', { hasText: 'ST 2110…' }).click();
+  await addMenu(page, 'ST 2110…');
   const dlg = page.locator('dialog.modal[open]');
   await dlg.locator('[data-st2110="primary"]').fill(`127.0.0.1:${port}`);
   await dlg.locator('[data-st2110="order"]').fill('SMPTE2110.(ST)');

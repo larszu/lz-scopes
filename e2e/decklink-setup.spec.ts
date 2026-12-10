@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
-import { type App, ROOT, launchApp, lastCard } from './app';
+import { type App, ROOT, launchApp, lastCard, addMenu } from './app';
 
 // "+ Quelle → Blackmagic DeckLink" without a usable device opens the setup steps (src/decklinkSetup.ts). The helper is a
 // stand-in that reports Desktop Video installed but no device, as on a Mac whose driver extension
@@ -15,7 +15,7 @@ test('+ Quelle → DeckLink ohne Gerät: Einrichtungsschritte mit Haken, Erneut 
   const { page } = a;
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.locator('#add').getByRole('button', { name: 'Blackmagic DeckLink', exact: true }).click();
+  await addMenu(page, 'Blackmagic DeckLink', true);
   const dlg = page.locator('dialog.dlsetup');
   await expect(dlg).toBeVisible();
   await expect(dlg.locator('.modal-title')).toHaveText('Blackmagic DeckLink / UltraStudio einrichten');
@@ -30,7 +30,7 @@ test('+ Quelle → DeckLink ohne Gerät: Einrichtungsschritte mit Haken, Erneut 
   await page.keyboard.press('Escape');
   await expect(dlg).toHaveCount(0);
   // one way per device (#221): the network card has no device buttons any more
-  await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
+  await addMenu(page, 'RTSP / Netz');
   const card = (await lastCard(page));
   await expect(card.locator('input.url')).toBeVisible();
   for (const name of ['DeckLink…', 'AJA…', 'NDI®…', 'Gerät…']) await expect(card.getByRole('button', { name, exact: true })).toHaveCount(0);
@@ -51,7 +51,7 @@ test.describe('DeckLink device live', () => {
     page.on('pageerror', (e) => errors.push(e.message));
     expect((await r.state()).sources.some((x) => x.kind === 'pattern')).toBe(true);
     // straight from "+ Quelle", without the stream card
-    await page.locator('#add button', { hasText: 'Blackmagic DeckLink' }).click();
+    await addMenu(page, 'Blackmagic DeckLink');
     await expect.poll(async () => (await r.state()).sources.find((x) => x.kind === 'stream')?.status, { timeout: 30_000 }).toBe('live');
     // the test pattern closes by itself, every panel shows the device
     await expect.poll(async () => (await r.state()).sources.map((x) => x.kind), { timeout: 10_000 }).toEqual(['stream']);

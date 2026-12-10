@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, launchApp, singlePanel, until } from './app';
+import { type App, launchApp, singlePanel, until, addMenu } from './app';
 
 // Vectorscope by tonal range (#180): three circles, each fed only with the pixels of its luma
 // range. Checked against the SMPTE bars: the saturated colours sit in the shadows and the mids,
@@ -48,7 +48,7 @@ async function circles(a: App) {
 
 test('Vectorscope nach Tonwert: gesättigte Balken unten und in der Mitte, Lichter neutral', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'Testbild' }).click();
+  await addMenu(page, 'Testbild');
   await until(async () => (await a.state()).sources.some((s) => s.kind === 'pattern' && s.status === 'live'), 30_000, 'Testbild läuft');
   await singlePanel(a, 'vector3');
   // The scopes need a moment after the layout switch: wait until the picture is settled, then

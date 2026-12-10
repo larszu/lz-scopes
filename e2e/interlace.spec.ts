@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { type App, expectOk, launchApp, own, singlePanel, startMediamtx, traceNear, until, waveProfile, which, lastCard } from './app';
+import { type App, expectOk, launchApp, own, singlePanel, startMediamtx, traceNear, until, waveProfile, which, lastCard, addMenu } from './app';
 
 // Interlaced per source (#219): an interlaced H.264 stream (1080i25, x264 PAFF/MBAFF with
 // upper field first) over a local mediamtx. The source card offers the field order and, once
@@ -22,7 +22,7 @@ test.afterAll(async () => { await a?.close(); pub?.kill('SIGKILL'); mtx?.stop();
 
 test('Halbbilder und Deinterlacing an der Quellkarte', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
+  await addMenu(page, 'RTSP / Netz');
   const card = (await lastCard(page));
   const url = card.locator('input.url');
   await url.fill(`rtsp://127.0.0.1:${mtx.rtsp}/i`);

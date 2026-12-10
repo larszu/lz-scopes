@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { startLatencySource } from '../scripts/latency-source.mjs';
-import { type App, expectOk, launchApp, singlePanel, startMediamtx, until, which, lastCard } from './app';
+import { type App, expectOk, launchApp, singlePanel, startMediamtx, until, which, lastCard, addMenu } from './app';
 
 // Latency (#16): stamped test source (scripts/latency-source.mjs) → x264 → mediamtx (RTSP)
 // → bridge → app. Measures three reception paths one after another and prints a table:
@@ -52,7 +52,7 @@ async function reconnectWith(flags: object) {
 
 test('Latenz roh (Hauptthread), roh (Worker), H.264 (Worker)', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
+  await addMenu(page, 'RTSP / Netz');
   const card = (await lastCard(page));
   await card.locator('input.url').fill(`rtsp://127.0.0.1:${mtx.rtsp}/lat`);
   await card.locator('input.url').press('Enter');

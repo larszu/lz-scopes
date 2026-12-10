@@ -93,6 +93,14 @@ body { background: var(--surface-0); overflow: hidden; }
 .add-group { display: grid; grid-template-columns: 7.5em 1fr; gap: 4px 8px; align-items: start; }
 .add-label { color: var(--text-muted); font-size: var(--fs-sm); padding-top: 4px; }
 .add-btns { display: flex; flex-wrap: wrap; gap: 4px; }
+.add .add-group { display: block; }
+.drop-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: var(--control-h); text-align: left; font-weight: 600; }
+.drop-trigger .drop-label { color: var(--text); font-size: var(--fs-sm); padding: 0; }
+.drop-trigger .drop-caret { color: var(--text-muted); }
+.drop-trigger[aria-expanded='true'] { border-color: var(--accent); }
+.drop-menu .popover-body { display: flex; flex-direction: column; gap: 2px; min-width: 220px; }
+.drop-menu .popover-body > button { justify-content: flex-start; text-align: left; width: 100%; background: transparent; border-color: transparent; }
+.drop-menu .popover-body > button:hover, .drop-menu .popover-body > button:focus-visible { background: var(--surface-2, rgba(255,255,255,0.06)); border-color: var(--line-1); }
 .add-group.found { padding: 8px; border-radius: var(--radius-m, 10px); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 .add-group.found[hidden] { display: none; }
 .side-scrim { display: none; }
@@ -391,7 +399,7 @@ dialog.lutlib table td.hint { margin: 0; }
 
 /* ---------------------------------------------------------------- feature areas */
 /* audio: tone generator, audio sources, self-test (src/audio/ui.ts) */
-.side details.gen .row { margin-top: 6px; color: var(--text-muted); }
+.gen .row { margin-top: 6px; color: var(--text-muted); }
 .gen .route { display: inline-flex; gap: 2px; align-items: center; margin-right: 8px; }
 .selftest table.st { border-collapse: collapse; font: 10px var(--mono); margin-top: 4px; }
 .selftest table.st td { padding: 1px 4px; border-bottom: 1px solid var(--line-1); vertical-align: top; }

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, lastCard, launchApp, singlePanel, until, waveLevels } from './app';
+import { type App, expectOk, lastCard, launchApp, singlePanel, until, waveLevels, addMenu } from './app';
 
 // Cameras of a bridge input (#217): the bridge cuts the tiles out before scaling (one ffmpeg,
 // `split` → crop,scale), the camera strip with keys and the control API, the overview with its
@@ -19,7 +19,7 @@ const cams = async () => (await a.state() as unknown as { cameras: Cams }).camer
 
 test('Bridge schneidet die Kacheln vor dem Skalieren, Leiste mit Tasten und Steuer-API', async () => {
   const { page } = a;
-  await page.locator('#add button', { hasText: 'RTSP / Netz' }).click();
+  await addMenu(page, 'RTSP / Netz');
   const url = (await lastCard(page)).locator('input.url');
   await url.fill('test:ramp');
   await url.press('Enter');

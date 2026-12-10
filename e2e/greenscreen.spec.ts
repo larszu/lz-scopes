@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
-import { type App, expectOk, launchApp, singlePanel, until } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, addMenu } from './app';
 
 // Green Screen panel (#283) and social safe zones with the phone page (#284), driven through the
 // control API and the panel ⚙. The test pattern "Greenscreen" is an unevenly lit screen with a
@@ -85,7 +85,7 @@ test('Green Screen: Live-Key ersetzt den Screen durch den Hintergrund, Blau nur 
 });
 
 test('Green Screen: Kameravergleich sortiert, Quelle ohne Screen steht grau dabei', async () => {
-  if ((await a.state()).sources.length < 2) await a.page.getByRole('button', { name: 'Testbild', exact: true }).click();
+  if ((await a.state()).sources.length < 2) await addMenu(a.page, 'Testbild', true);
   const st = await until(async () => { const s = await a.state(); return s.sources.length >= 2 ? s : false; }, 30_000, 'zweite Testbild-Quelle');
   const [s1, s2] = st.sources;
   expectOk(await a.control({ cmd: 'pattern.select', source: s1.id, pattern: 'greenscreen' }));

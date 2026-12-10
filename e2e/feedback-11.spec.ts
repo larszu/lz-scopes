@@ -106,7 +106,7 @@ test('Waveform: Flat rekonstruiert zeichnet eine Spur (#257)', async () => {
 
 test('Quelle: Verzögerung wählbar, gegliederte „+ Quelle“-Leiste', async () => {
   const { page } = a;
-  const labels = await page.locator('#add .add-label').allTextContents();
+  const labels = await page.locator('#add .drop-label').allTextContents();
   expect(labels).toEqual(['Geräte', 'Netz', 'Dateien & dieser Rechner', 'Test & Ton']);
   await addMenu(page, 'RTSP').catch(() => {});
   await page.screenshot({ path: test.info().outputPath('quellen.png') });

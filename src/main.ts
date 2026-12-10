@@ -1,6 +1,6 @@
 import './vendor/dockview.css';
 import {
-  $, button, checkbox, chip, field, filePicker, groupedSelect, h, hint, iconButton, download, modal, numberInput, openModal, popover, placePopover, row,
+  $, button, checkbox, chip, field, filePicker, groupedSelect, h, hint, iconButton, download, modal, numberInput, openModal, popover, dropMenu, row,
   link, select, settingControl, picker, type PickItem, tabs, settingsForm, slider, statusDot, table, textInput, applySetting, describeSettings, kicker, type Kid, type Option, type PopoverEl, type Setting,
 } from './ui';
 import { groupSources, shortFormat, sourceGroup, type SourceGroup } from './sourceList';
@@ -1456,22 +1456,9 @@ const addClosed = () => { try { return !!localStorage.getItem(ADD_KEY); } catch 
 function renderAddMenu() {
   $('#add').classList.toggle('closed', addClosed());
   const b = (kind: string, label: string, title = '') => button(label, () => addSourceOfKind(kind), { title, small: true });
-  // each group is a dropdown (Lars 12/2026): one row per group, the kinds in its menu. The menu
-  // items stay in the DOM (popover), a choice closes the menu.
-  const group = (id: string, label: string, ...kids: HTMLElement[]) => {
-    const pid = `add-menu-${id}`;
-    const trigger = h('button', { type: 'button', class: 'add-drop', popovertarget: pid, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-add-group': id },
-      h('span', { class: 'add-label' }, label), h('span', { class: 'add-caret', 'aria-hidden': 'true' }, '▾'));
-    const panel = h('div', { class: 'popover add-menu', id: pid, popover: 'auto', role: 'menu', 'aria-label': label }, h('div', { class: 'popover-body' }, ...kids));
-    panel.addEventListener('toggle', (e) => {
-      const open = (e as ToggleEvent).newState === 'open';
-      trigger.setAttribute('aria-expanded', String(open));
-      if (open) placePopover(panel, trigger.getBoundingClientRect());
-    });
-    panel.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
-    panel.addEventListener('click', (e) => { if ((e.target as Element).closest('button') && panel.matches(':popover-open')) panel.hidePopover(); });
-    return h('div', { class: 'add-group' }, trigger, panel);
-  };
+  // each group is a dropdown (Lars 12/2026): one row per group, the kinds in its menu
+  const group = (id: string, label: string, ...items: HTMLElement[]) =>
+    h('div', { class: 'add-group' }, dropMenu({ id: `add-${id}`, label, items, cls: 'add-menu', data: { 'data-add-group': id } }));
   $('#add').replaceChildren(
     // the buttons fold away once the sources are set up (kept per user)
     h('button', { type: 'button', class: 'add-title', 'aria-expanded': String(!addClosed()), title: t('main.add.fold'), onclick: () => { try { localStorage.setItem(ADD_KEY, addClosed() ? '' : '1'); } catch { /* ignore */ } renderAddMenu(); } }, `${addClosed() ? '▸' : '▾'} ${t('main.add.source')}`),

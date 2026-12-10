@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type App, expectOk, launchApp, singlePanel, until, WAVE_MAX, WAVE_MIN } from './app';
+import { type App, expectOk, launchApp, singlePanel, until, WAVE_MAX, WAVE_MIN, addMenu } from './app';
 import { TILE_HEAD, tileAspect, tileGrid } from '../src/tiles';
 
 // Camera comparison (src/ghost.ts and friends), driven through the control API and the panel ⚙.
@@ -73,7 +73,7 @@ async function tileLevel(i: number, n: number, level: number) {
 
 test('Kachelansicht: zwei Quellen, je eine Waveform-Kachel', async () => {
   expectOk(await a.control({ cmd: 'setting', key: 'refSource', value: '' }));
-  if ((await a.state()).sources.length < 2) await a.page.getByRole('button', { name: 'Testbild', exact: true }).click();
+  if ((await a.state()).sources.length < 2) await addMenu(a.page, 'Testbild', true);
   const st = await until(async () => { const s = await a.state(); return s.sources.length >= 2 ? s : false; }, 30_000, 'zweite Testbild-Quelle');
   expectOk(await a.control({ cmd: 'pattern.select', source: st.sources[0].id, pattern: 'white' }));
   expectOk(await a.control({ cmd: 'pattern.select', source: st.sources[1].id, pattern: 'black' }));
@@ -170,7 +170,7 @@ test('White-Shading-Karte: Grauverlauf links dunkler (blau), rechts heller (warm
 });
 
 test('Farbtafel-Match: zwei gleiche Tafeln grün, eine andere rot', async () => {
-  if ((await a.state()).sources.length < 2) await a.page.getByRole('button', { name: 'Testbild', exact: true }).click();
+  if ((await a.state()).sources.length < 2) await addMenu(a.page, 'Testbild', true);
   const st = await until(async () => { const s = await a.state(); return s.sources.length >= 2 ? s : false; }, 30_000, 'zweite Testbild-Quelle');
   const [s1, s2] = st.sources;
   for (const s of [s1, s2]) expectOk(await a.control({ cmd: 'pattern.select', source: s.id, pattern: 'macbeth' }));
@@ -196,7 +196,7 @@ test('Farbtafel-Match: zwei gleiche Tafeln grün, eine andere rot', async () => 
 });
 
 test('Drift-Wächter: gleiche Bilder grün, ein anderes Bild rot', async () => {
-  if ((await a.state()).sources.length < 2) await a.page.getByRole('button', { name: 'Testbild', exact: true }).click();
+  if ((await a.state()).sources.length < 2) await addMenu(a.page, 'Testbild', true);
   const st = await until(async () => { const s = await a.state(); return s.sources.length >= 2 ? s : false; }, 30_000, 'zweite Testbild-Quelle');
   const [s1, s2] = st.sources;
   for (const s of [s1, s2]) expectOk(await a.control({ cmd: 'pattern.select', source: s.id, pattern: 'macbeth' }));
@@ -222,7 +222,7 @@ test('Drift-Wächter: gleiche Bilder grün, ein anderes Bild rot', async () => {
 });
 
 test('Hautton aller Kameras: zwei Quellen als zwei farbige Wolken', async () => {
-  if ((await a.state()).sources.length < 2) await a.page.getByRole('button', { name: 'Testbild', exact: true }).click();
+  if ((await a.state()).sources.length < 2) await addMenu(a.page, 'Testbild', true);
   const st = await until(async () => { const s = await a.state(); return s.sources.length >= 2 ? s : false; }, 30_000, 'zweite Testbild-Quelle');
   for (const s of st.sources.slice(0, 2)) expectOk(await a.control({ cmd: 'pattern.select', source: s.id, pattern: 'macbeth' }));
   await singlePanel(a, 'skinall');

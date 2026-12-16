@@ -4,7 +4,7 @@
 
 The app is the same web app as in the browser and the desktop app, wrapped with [Capacitor](https://capacitorjs.com) (MIT) in `android/`. It is the counterpart of the [iPhone and iPad app](ios.md); the decision and its limits are in issue #176.
 
-**Status:** the `Android` workflow builds an unsigned debug APK and uploads it as an artefact (kept 7 days). **Nothing has been tested on a device or in an emulator:** WebGL2 scopes, Bluetooth (Opple), camera, USB capture, bridge over Wi-Fi, touch operation. The size and the permission list of the APK are in the log of the workflow run.
+**Status:** the `Android` workflow builds an unsigned debug APK and uploads it as an artefact (kept 7 days). **Nothing has been tested on a device or in an emulator:** WebGL2 scopes, camera, USB capture, bridge over Wi-Fi, touch operation. The size and the permission list of the APK are in the log of the workflow run.
 
 ## What the app can do
 
@@ -13,7 +13,6 @@ The app is the same web app as in the browser and the desktop app, wrapped with 
 | Test patterns, files, photos | as in the browser |
 | Built-in camera, microphone | getUserMedia (the app asks for CAMERA and RECORD_AUDIO) |
 | USB capture stick (UVC) | only where the device lists it as a camera (Android 14 and later, device dependent); sticks deliver 8 bit |
-| Opple Light Master | Bluetooth LE (@capacitor-community/bluetooth-le); Android 12 and later ask for “Nearby devices” (BLUETOOTH_SCAN/BLUETOOTH_CONNECT), Android 11 and earlier for location |
 | RTSP, SRT, HLS, NDI, DeckLink, Resolve | via the bridge on a computer in the same network (`npm start -- --host 0.0.0.0`) |
 | Screen/window, watch folder | not available in the WebView |
 
@@ -50,6 +49,6 @@ This costs money and effort and is the owner's decision.
 2. **Upload key**: create a keystore (`keytool -genkeypair …`), keep it outside the repo; Play App Signing holds the real signing key. Secrets for CI would be `ANDROID_KEYSTORE` (Base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
 3. **Bundle instead of APK**: `./gradlew bundleRelease` gives the `.aab` that Play requires. Raise `versionCode` in `android/app/build.gradle` for every upload.
 4. **Target SDK upkeep**: Play requires the newest target SDK within a year of each Android release; `targetSdkVersion` is in `android/variables.gradle` and moves with Capacitor.
-5. Store listing: privacy policy URL, data safety form (camera, microphone, Bluetooth, local network; no data is collected), screenshots from real devices.
+5. Store listing: privacy policy URL, data safety form (camera, microphone, local network; no data is collected), screenshots from real devices.
 
 The signed release workflow has not been built, because without a keystore and a Play account there is nothing to test. It can follow the pattern of `release.yml`, triggered by an `android-v*` tag.

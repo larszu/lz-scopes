@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module
 import { LightAccumulator, spotreadArgs } from '../server/meter.mjs';
-import { parseArgyllSp, parseSpectrumCsv, spectrumToXyz, AS7341_BANDS, type Spectrum } from '../src/opple/spectrum';
+import { parseArgyllSp, parseSpectrumCsv, spectrumToXyz, type Spectrum } from '../src/opple/spectrum';
 import { readingFromSpectrum, readingFromXyz } from '../src/opple/drivers';
 import { displayColour, greenGelShift, GREEN_GELS, GELS, suggestGreenGel, planckXy } from '../src/opple/lightScience';
 import { xyzToXy } from '../src/opple/photometry';
@@ -40,10 +40,6 @@ describe('spectrum files', () => {
     const r = readingFromSpectrum(flat('mW/(m²·nm)'), 'datei');
     expect(r.lux).toBeCloseTo(73, 0); expect(r.spectrum?.values).toHaveLength(81); expect(r.quantity).toBe('lx');
     expect(readingFromXyz([95.047, 100, 108.883], 'argyll').cct).toBeCloseTo(6504, -1);
-  });
-  it('AS7341 channels from the datasheet', () => {
-    expect(AS7341_BANDS.map((b) => b.nm)).toEqual([415, 445, 480, 515, 555, 590, 630, 680]);
-    expect(AS7341_BANDS[6].fwhm).toBe(50);
   });
 });
 

@@ -29,7 +29,7 @@ const HIDDEN = process.env.LZS_HIDDEN === '1';
 // no-op under X11 (docs/research/linux.md).
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('enable-features', 'WebRTCPipeWireCapturer');
-  // Web Bluetooth (Opple) is "experimental" on Linux in Chromium (runtime_enabled_features.json5,
+  // Web Bluetooth is "experimental" on Linux in Chromium (runtime_enabled_features.json5,
   // WebBluetoothCG implementation-status.md: partial, BlueZ 5.41+); enable only that feature.
   // Untested on Linux.
   app.commandLine.appendSwitch('enable-blink-features', 'WebBluetooth');
@@ -146,11 +146,11 @@ async function createWindow() {
     const list = await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 320, height: 180 }, fetchWindowIcons: false });
     return list.map((s) => ({ id: s.id, name: s.name, thumb: s.thumbnail.toDataURL() }));
   });
-  // Web Bluetooth (Opple Light Master, #11): without this handler Electron cancels every
+  // Web Bluetooth light meters (#11): without this handler Electron cancels every
   // requestDevice(). Chromium fires the event again whenever the scan finds more devices; the
   // list goes to the page (lzs:bt-devices), where the user picks one (lzs:bt-select). A
   // remembered device can be picked in advance (lzs:bt-prefer): it is taken as soon as the scan
-  // sees it. The scan is cancelled after 60 s. Checked with a Light Master 3 (30.09.2026).
+  // sees it. The scan is cancelled after 60 s. No meter uses it at present.
   // Chromium cancels requestDevice() at once when the window is not focused.
   let bt = null;
   let btPrefer = null;

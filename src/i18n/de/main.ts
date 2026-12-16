@@ -75,7 +75,7 @@ export default {
   'main.srcg.cameras': 'Kameras',
   'main.srcg.toggle': 'Gruppe {name} ein- oder ausklappen',
   'main.toneGen': 'Tongenerator',
-  'main.lightMeter': 'Lichtmesser (Opple)',
+  'main.lightMeter': 'Lichtmesser',
   'main.layoutTitle': 'Layout {name} ({n}) – danach frei per Drag & Drop',
   'main.addPanelBtn': '+ Panel',
   'settings.ui': 'Oberfläche',

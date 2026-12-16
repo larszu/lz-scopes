@@ -1,5 +1,7 @@
 # Opple Light Master per Bluetooth – Umsetzung (#11)
 
+> **Entfernt am 16.12.2026.** Die Anbindung (Protokoll, Matrizen, Flicker-Konstanten, Referenzdaten) stammte aus der dekompilierten OPPLE-Smart-App und ist aus dem Repo genommen (Entscheidung Lars Zumpe). Sicherung: Tag `archiv/opple-vor-entfernung` und das private Repo `larszu/lz-scopes-opple-archiv`. Dieses Dokument bleibt als Recherche-Stand; der beschriebene Code existiert nicht mehr.
+
 Stand: 30.09.2026. Ergänzt Teil B von [led-wall-und-messgeraete.md](led-wall-und-messgeraete.md). Nur geöffnete Quellen.
 
 ## Quellen und Lizenzen (am 30.09. geklont bzw. geöffnet)

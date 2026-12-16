@@ -4,9 +4,6 @@ import { D65, GAMUTS, mul3, rgbToXyzMatrix, xyToUv, type XY } from '../src/color
 import { cctDuv } from '../src/calib/colorimetry';
 import { buildPlan, evaluatePoints, meterCsv, planckXy, summarize, whiteCorrection, xyOf, type MeterResults, type XYZ } from '../src/led/oppleCheck';
 import { sanitizeWall } from '../src/led/wall';
-import {
-  FlickerAssembler, MessageAssembler, buildFlickerChunk, encapsulate, flickerMetrics, flickerRequestBody, flickerSampleRate, opcodeOf, parseFlickerChunk,
-} from '../src/opple/protocol';
 
 // runtime texts (warnings) in German, as the expectations below
 beforeAll(() => setLang('de'));
@@ -95,41 +92,8 @@ describe('white point correction', () => {
   it('CSV report contains points, delta and gains', () => {
     const res: MeterResults = new Map([['C1-R1', { W, R: col(0), G: col(1), B: col(2) }], ['C2-R1', { W: W.map((v) => v * 0.9) as XYZ }]]);
     const s = evaluatePoints(res, 'C1-R1');
-    const csv = meterCsv(wall, res, 'C1-R1', s, whiteCorrection(W, D65, { measured: [col(0), col(1), col(2)] }), '', '5 cm');
+    const csv = meterCsv(wall, res, 'C1-R1', s, whiteCorrection(W, D65, { measured: [col(0), col(1), col(2)] }), '5 cm');
     expect(csv).toMatch(/^C2-R1,.*,-10\.00,/m);
     expect(csv).toMatch(/^gains_percent_rgb,90\.0,100\.0,85\.7/m);
-  });
-});
-
-describe('flicker (LM4 format after opple-bridge)', () => {
-  const N = 1024, dc = 13.8447265625; // data_type 2 baseline
-  // square wave, 50 % duty, bin 100 → 100·fs/1024 Hz
-  const k = 100, lo = 100, hi = 1100;
-  const wave = Array.from({ length: N }, (_, t) => Math.round((Math.floor((2 * k * t) / N) % 2 ? lo : hi)));
-  const pages = [0, 1, 2, 3].map((p) => buildFlickerChunk(p, 2, wave.slice(p * 260, p * 260 + (p === 3 ? 244 : 260))));
-
-  it('request body and sample rates', () => {
-    expect([...flickerRequestBody(146)]).toEqual([0, 0, 146]);
-    expect(flickerSampleRate(25)).toBeCloseTo(1048576 / 26, 6);
-  });
-  it('packs, fragments, reassembles and parses 4 pages', () => {
-    const asm = new MessageAssembler(), fl = new FlickerAssembler();
-    let out: number[] | null = null;
-    for (const msg of pages) {
-      let whole: Uint8Array | null = null;
-      for (const f of encapsulate(msg)) whole = asm.feed(f) ?? whole;
-      expect(opcodeOf(whole)).toBe(0x0a0b);
-      out = fl.feed(parseFlickerChunk(whole)!) ?? out;
-    }
-    expect(out).toEqual(wave);
-  });
-  it('percent flicker, flicker index (ENERGY STAR Eq. 1, 2) and frequency', () => {
-    const m = flickerMetrics(wave, 2, 25);
-    const a = lo - dc, b = hi - dc, mean = (a + b) / 2;
-    expect(m.percent).toBeCloseTo(((b - a) / (b + a)) * 100, 9);
-    expect(m.index).toBeCloseTo(((b - mean) / 2) / mean, 9); // half the samples above the mean
-    expect(m.frequency).toBeCloseTo((k * flickerSampleRate(25)) / N, 6);
-    const flat = flickerMetrics(Array(N).fill(500), 2, 25);
-    expect(flat.percent).toBe(0); expect(flat.index).toBe(0);
   });
 });

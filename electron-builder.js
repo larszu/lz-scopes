@@ -89,12 +89,12 @@ export default {
       CFBundleDevelopmentRegion: 'en',
       NSCameraUsageDescription: 'LZ Scopes measures the picture of a connected camera or capture card.',
       // required when the app uses Bluetooth (Apple: NSBluetoothAlwaysUsageDescription, macOS 11+)
-      NSBluetoothAlwaysUsageDescription: 'LZ Scopes connects to a light meter (Opple Light Master) over Bluetooth.',
+      NSBluetoothAlwaysUsageDescription: 'LZ Scopes connects to a Bluetooth light meter.',
       // audio devices (getUserMedia and the bridge's ffmpeg avfoundation input)
       NSMicrophoneUsageDescription: 'LZ Scopes measures the sound of an audio device, a capture card or a microphone.',
       // Electron sets generic English defaults ("This app needs access to …") for these two; replaced
       NSAudioCaptureUsageDescription: 'LZ Scopes measures captured sound (levels, loudness, phase).',
-      NSBluetoothPeripheralUsageDescription: 'LZ Scopes connects to a light meter (Opple Light Master) over Bluetooth.',
+      NSBluetoothPeripheralUsageDescription: 'LZ Scopes connects to a Bluetooth light meter.',
     },
   },
   win: {

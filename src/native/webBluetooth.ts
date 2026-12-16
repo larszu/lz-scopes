@@ -1,13 +1,13 @@
 // navigator.bluetooth for the iOS/iPadOS app (docs/ios.md). WebKit has no Web Bluetooth (WebKit
 // standards position "oppose", docs/research/ios-app.md), so the app maps the small part that
-// src/opple/meter.ts uses onto CoreBluetooth through @capacitor-community/bluetooth-le (MIT):
+// a Web Bluetooth client uses onto CoreBluetooth through @capacitor-community/bluetooth-le (MIT):
 // requestDevice → LE scan filtered by name prefix, gatt.connect, getPrimaryService,
 // getCharacteristic, startNotifications ('characteristicvaluechanged'), writeValue*,
-// 'gattserverdisconnected'. meter.ts stays unchanged.
+// 'gattserverdisconnected'.
 //
 // Device choice: CoreBluetooth gives no system chooser, so requestDevice scans `scanMs` and takes
-// the meter with the strongest signal (the one lying next to the iPad). Ungeprüft mit echtem
-// Light Master am iPhone/iPad: the Simulator has no Bluetooth.
+// the meter with the strongest signal (the one lying next to the iPad). Untested on a real
+// device (iPhone/iPad): the Simulator has no Bluetooth.
 
 import type { BleClientInterface, BleService } from '@capacitor-community/bluetooth-le';
 import { t } from '../i18n';

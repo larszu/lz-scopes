@@ -50,7 +50,7 @@ export function densityTicks(ticks: { level: number; label: string; major: boole
 const SCOPE_IDS: ScopeType[] = [
   'picture', 'wf-luma', 'wf-color', 'wf-skin', 'wf-green', 'wf-rgb', 'parade', 'yrgb', 'ycbcr', 'vector', 'vector3', 'hls', 'cie', 'diamond', 'cube', 'surface', 'satlum', 'chplot', 'minmax', 'qclog', 'timeline', 'strip', 'hist', 'stats', 'match', 'simulcast', 'encoder', 'lens', 'sdi', 'ipnet', 'tiles', 'noise', 'wshading', 'skinall', 'chart', 'drift', 'shguide', 'greenscreen',
   'audio-meter', 'audio-loudness', 'audio-spectrum', 'audio-phase', 'audio-check', 'audio-surround', 'audio-field', 'audio-spl', 'audio-rta', 'audio-room', 'clock', 'genlock',
-  // Opple Light Master (src/opple/scopes.ts, LIGHT_LABELS)
+  // Light meter (src/opple/scopes.ts, LIGHT_LABELS)
   'light-cie', 'light-vector', 'light-bands', 'light-trend', 'light-map', 'light-spectrum', 'light-swatch',
 ];
 /** Panel names in the UI language (keys scope.name.<id>); the order is the order of the menus. */

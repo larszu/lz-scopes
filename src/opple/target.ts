@@ -6,7 +6,7 @@
 // for a flat receptor (illuminance in lx), "a value of 250 is commonly used"; 320…540 for a
 // hemispherical one (Minolta 320, Sekonic 340). Source: Wikipedia "Light meter", sections
 // "Exposure meter calibration" and "Calibration constants" (opened 24.11.2026, cites ISO 2720).
-// The Light Master's diffuser is flat, so C = 250 at S = ISO 100: EV 0 = 2.5 lx.
+// A light meter's diffuser is flat, so C = 250 at S = ISO 100: EV 0 = 2.5 lx.
 
 import type { Reading } from './photometry';
 import { deltaUvPrime, xyToUvPrime } from './lightScience';

@@ -1,11 +1,13 @@
 // iOS/iPadOS app (docs/ios.md): bridge discovery, the Web Bluetooth shim over CoreBluetooth
-// (driven with a fake BleClient through the same calls src/opple/meter.ts makes) and the
+// (driven with a fake BleClient) and the
 // Bonjour announcement rules of the bridge.
 import { describe, expect, it } from 'vitest';
 import { bridgeAddress, normaliseBridgeInput, uniqueBridges } from '../src/native/discovery';
 import { createBluetooth, matchesFilters, strongest } from '../src/native/webBluetooth';
-import { REQUEST_OPTIONS } from '../src/opple/meter';
-import { NUS_RX, NUS_SERVICE, NUS_TX } from '../src/opple/protocol';
+
+// Generic test device: Nordic UART service (public UUIDs), name prefixes of a made-up meter.
+const NUS_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e', NUS_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e', NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+const REQUEST_OPTIONS = { filters: ['TestMeter', 'Probe'].map((namePrefix) => ({ namePrefix })), optionalServices: [NUS_SERVICE] };
 import { PRESETS } from '../src/dock';
 import { instanceName, shouldAnnounce, srvHost } from '../server/bonjour.mjs';
 
@@ -51,9 +53,9 @@ describe('Bonjour announcement of the bridge', () => {
 });
 
 describe('Web Bluetooth shim (CoreBluetooth via bluetooth-le)', () => {
-  it('matches the Opple name prefixes of meter.ts', () => {
-    expect(matchesFilters('LMaster_12AB', REQUEST_OPTIONS.filters)).toBe(true);
-    expect(matchesFilters('SigMesh', REQUEST_OPTIONS.filters)).toBe(true);
+  it('matches the name prefixes of the request', () => {
+    expect(matchesFilters('TestMeter_12AB', REQUEST_OPTIONS.filters)).toBe(true);
+    expect(matchesFilters('Probe', REQUEST_OPTIONS.filters)).toBe(true);
     expect(matchesFilters('AirPods', REQUEST_OPTIONS.filters)).toBe(false);
     expect(matchesFilters(undefined, REQUEST_OPTIONS.filters)).toBe(false);
     expect(strongest([{ name: 'a', rssi: -80 }, { name: 'b', rssi: -40 }])?.name).toBe('b');
@@ -67,8 +69,8 @@ describe('Web Bluetooth shim (CoreBluetooth via bluetooth-le)', () => {
       initialize: async () => { calls.push('init'); },
       requestLEScan: async (_o: unknown, cb: (r: unknown) => void) => {
         calls.push('scan');
-        cb({ device: { deviceId: 'far' }, localName: 'LMaster_far', rssi: -90 });
-        cb({ device: { deviceId: 'near' }, localName: 'LightMaster', rssi: -45 });
+        cb({ device: { deviceId: 'far' }, localName: 'TestMeter_far', rssi: -90 });
+        cb({ device: { deviceId: 'near' }, localName: 'TestMeter', rssi: -45 });
         cb({ device: { deviceId: 'phone' }, localName: 'iPhone', rssi: -30 });
       },
       stopLEScan: async () => { calls.push('stop'); },
@@ -85,7 +87,7 @@ describe('Web Bluetooth shim (CoreBluetooth via bluetooth-le)', () => {
     const bt = createBluetooth(ble as never, 0);
     const dev = await bt.requestDevice(REQUEST_OPTIONS);
     expect(dev.id).toBe('near');
-    expect(dev.name).toBe('LightMaster');
+    expect(dev.name).toBe('TestMeter');
     const server = await dev.gatt.connect();
     expect(dev.gatt.connected).toBe(true);
     const svc = await server.getPrimaryService(NUS_SERVICE);

@@ -154,7 +154,7 @@ export interface PanelState {
   fpsOverlay?: boolean;
   /** picture: captions of the per-frame ancillary stream on the picture (#235): 608 CC1–4, 708 service 1–6, teletext */
   captions?: CaptionPick;
-  /** light scopes (Opple Light Master, src/opple/scopes.ts) */
+  /** light scopes (light meter, src/opple/scopes.ts) */
   light?: Partial<LightPanelOptions>;
   /** simulcast deviation map (simulcastPanel.ts): stages compared, colour scale */
   simulcast?: SimulcastSettings;

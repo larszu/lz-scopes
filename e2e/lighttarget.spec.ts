@@ -21,7 +21,6 @@ test('Lichtmessung: Punkt als Ziel, Ziel in der Steuer-Schnittstelle', async () 
   // light meter: a dialog from the Scopes menu
   await menuClick(a, 'lightmeter');
   await expect(page.locator('#opple-wrap')).toBeVisible();
-  await page.locator('#opple details.hint > summary').click();
   await page.locator('#opple input[type=file]').setInputFiles(file);
   const star = page.locator('#opple table button[aria-label="Als Ziel merken"]').first();
   await expect(star).toBeVisible();

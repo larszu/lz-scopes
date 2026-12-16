@@ -10,7 +10,7 @@
 //   - RTSP cameras directly, without a bridge (#90): the LzRtsp package (ios/LzRtsp) receives
 //     RTP itself and serves the frame protocol on a loopback WebSocket; camera credentials
 //     live in the Keychain, never in the web side's storage.
-// Bluetooth for the Opple Light Master comes from @capacitor-community/bluetooth-le (MIT).
+// Bluetooth for light meters comes from @capacitor-community/bluetooth-le (MIT).
 //
 // Registered as a local plugin as described in https://capacitorjs.com/docs/ios/custom-code.
 

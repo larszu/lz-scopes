@@ -4,7 +4,7 @@
 
 The app is the same web app as in the browser and the desktop app, wrapped with [Capacitor](https://capacitorjs.com) (MIT) in `ios/`. Background and sources are in [research/ios-app.md](research/ios-app.md) (German).
 
-**Status:** builds in CI and starts in the iOS Simulator (iPhone and iPad; screenshots are an artefact of the `iOS` workflow). **Nothing has been tested on real devices:** Bluetooth (Opple), USB capture, camera, Bonjour over Wi-Fi, scope performance and Stage Manager.
+**Status:** builds in CI and starts in the iOS Simulator (iPhone and iPad; screenshots are an artefact of the `iOS` workflow). **Nothing has been tested on real devices:** USB capture, camera, Bonjour over Wi-Fi, scope performance and Stage Manager.
 
 ## What the app can do
 
@@ -15,7 +15,6 @@ The app is the same web app as in the browser and the desktop app, wrapped with 
 | USB-C capture card (UVC) | no | iPadOS 17 and later | getUserMedia; the system camera list is under “iPad: Kameras und USB-Capture” (iPad: cameras and USB capture) |
 | RTSP camera (`rtsp://`, H.264/HEVC) | yes, directly | yes, directly | own RTSP/RTP reception in the app, no bridge (see “RTSP direct”) |
 | SRT, `rtsps://`, HLS, NDI, DeckLink, Resolve | via the bridge | via the bridge | bridge on a computer in the same network |
-| Opple Light Master | yes | yes | CoreBluetooth (@capacitor-community/bluetooth-le); picks the Light Master with the strongest signal |
 | Screen/window, watch folder | no | no | not available in WKWebView, buttons disabled |
 
 Operation: on the iPad the normal layout with sidebar applies. Split View, Slide Over and Stage Manager are supported (all orientations, no forced full screen). Below 700 px width the header bar scrolls horizontally. On the iPhone the app starts the first time with the picture above the waveform (layout “1/1”) and the sidebar closed. Scopes take all touches; the page itself does not scroll. Apple Pencil and trackpad work through the normal pointer events.

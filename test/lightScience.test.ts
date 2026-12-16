@@ -7,7 +7,7 @@ import type { Reading } from '../src/opple/photometry';
 
 const reading = (x: number, y: number, lux: number): Reading => {
   const Y = lux, X = (x * Y) / y, Z = ((1 - x - y) * Y) / y;
-  return { model: 'lm3', lux, X, Y, Z, x, y, u: 0, v: 0, cct: 0, duv: 0, mode: 3, bands: [], wavelengths: [], raw: [], calibrated: true, battery: null, temperature: null, ts: 0 };
+  return { model: 'argyll', lux, X, Y, Z, x, y, u: 0, v: 0, cct: 0, duv: 0, mode: 3, bands: [], wavelengths: [], raw: [], calibrated: true, battery: null, temperature: null, ts: 0 };
 };
 
 describe('CIE 1976 u′v′', () => {

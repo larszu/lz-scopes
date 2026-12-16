@@ -1,54 +1,25 @@
-// Light meter panel in the sidebar (#11): find and connect one or more Opple Light Masters over
-// Web Bluetooth, name them, show lux / CCT / Duv / xy, take measuring points (grid, comparison
-// with gel suggestion), export CSV, open the light scopes in the dock.
+// Light meter panel (#11): connect ArgyllCMS instruments or load spectrum files, name the
+// devices, show lux / CCT / Duv / xy, take measuring points (grid, comparison with gel
+// suggestion), export CSV, open the light scopes in the dock.
 
-import { bluetoothSupport } from './meter';
-import { LM3_MODE_NAMES, readingsCsv, type Reading } from './photometry';
+import { readingsCsv, type Reading } from './photometry';
 import { compareLights, greenMagentaHint } from './lightScience';
 import { evFromLux, lightDelta, matchesSearch, targetRecord } from './target';
-import { desktopBluetooth, lightStore, oppleMeter, type LightStore } from './store';
+import { lightStore, type LightStore } from './store';
 import { ArgyllLightMeter, DRIVER_LABELS } from './drivers';
 import type { SpectrumUnit } from './spectrum';
 import { num, t } from '../i18n';
 import { button, download as save, filePicker, h, hint, iconButton, kicker, numberInput, row, select, statusDot, textInput } from '../ui';
-
-export { oppleMeter };
 
 const de = (v: number, d: number) => (Number.isFinite(v) ? num(v, d).replace('-', '−') : '–');
 const sgn = (v: number, d: number) => (Number.isFinite(v) ? (v >= 0 ? '+' : '−') + num(Math.abs(v), d) : '–');
 const download = (name: string, text: string) => save(name, text, 'text/csv');
 const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
 
-export const NO_PAIRING_HINT = t('opple.ui.noPairing');
-
-/**
- * Device list of the Electron app while a scan runs (Chrome shows its own chooser). Also used by
- * the LED-wall dialog.
- */
-export function pickerBox(s: LightStore = lightStore()): HTMLElement {
-  const box = h('div');
-  const render = () => {
-    if (!s.picker) { box.replaceChildren(); return; }
-    const p = s.picker;
-    box.replaceChildren(h('div', { class: 'picker' },
-      hint(p.devices.length ? t('opple.ui.found') : t('opple.ui.searching')),
-      ...p.devices.map((d) => {
-        const known = s.known.find((k) => k.nativeId === d.id);
-        const busy = [...s.meters.keys()].includes(known?.key ?? '-');
-        return button(`${known ? `${known.alias} · ` : ''}${d.name || 'Light Master'}${busy ? ` ${t('opple.ui.alreadyConnected')}` : known ? '' : ` ${t('opple.ui.new')}`}`, () => s.pick(d.id), { disabled: busy, attrs: { class: 'btn pick' } });
-      }),
-      row(button(t('opple.ui.cancel'), () => s.cancelPick()), p.scanning && h('span', { class: 'hint' }, t('opple.ui.scanning')))));
-  };
-  s.addEventListener('change', render);
-  render();
-  return box;
-}
-
 export function mountOpple(root: HTMLElement, hooks: { openScopes?: () => void; bridgeWs?: () => string } = {}) {
   root.classList.add('opple');
   const s = lightStore();
   if (hooks.bridgeWs) s.bridgeWs = hooks.bridgeWs;
-  const sup = bluetoothSupport();
 
   const status = hint();
   const devices = h('div');
@@ -71,11 +42,11 @@ export function mountOpple(root: HTMLElement, hooks: { openScopes?: () => void; 
         alias,
         st === 'connected'
           ? button(t('opple.ui.disconnect'), () => s.disconnect(k.key), { small: true })
-          : button(t('opple.ui.connect'), () => connect(s.reconnect(k)), { small: true, disabled: (k.driver !== 'argyll' && !sup.ok) || (st !== 'idle' && st !== 'error'), title: t('opple.ui.connectTitle') }),
+          : button(t('opple.ui.connect'), () => connect(s.reconnect(k)), { small: true, disabled: st !== 'idle' && st !== 'error', title: t('opple.ui.connectTitle') }),
         m instanceof ArgyllLightMeter && st !== 'idle' && button(t('opple.ui.calibrate'), () => m.key('k'), { small: true, title: t('opple.ui.calTitle') }),
         st === 'connected' && s.active !== k.key && button(t('opple.ui.active'), () => { s.active = k.key; s.changed(); }, { small: true, title: t('opple.ui.activeTitle') }),
         iconButton('✕', t('opple.ui.forget'), () => s.forget(k.key), { small: true }),
-        h('div', { class: 'val' }, st === 'connected' && r ? `${de(r.lux, r.lux < 10 ? 1 : 0)} ${r.quantity ?? 'lx'} · ${de(r.cct, 0)} K · Duv ${sgn(r.duv, 4)}` : `${k.driver === 'argyll' ? `${DRIVER_LABELS.argyll} ${t('opple.ui.unverified')}` : `${k.name}${k.model ? ` · ${k.model === 'lm4' ? 'LM4' : 'LM3'}` : ''}`}${m?.message && st !== 'connected' ? ` · ${m.message}` : ''}`));
+        h('div', { class: 'val' }, st === 'connected' && r ? `${de(r.lux, r.lux < 10 ? 1 : 0)} ${r.quantity ?? 'lx'} · ${de(r.cct, 0)} K · Duv ${sgn(r.duv, 4)}` : `${DRIVER_LABELS.argyll} ${t('opple.ui.unverified')}${m?.message && st !== 'connected' ? ` · ${m.message}` : ''}`));
     });
     devices.replaceChildren(...(rows.length ? [kicker(t('opple.ui.devices')), ...rows] : []));
   }
@@ -93,22 +64,19 @@ export function mountOpple(root: HTMLElement, hooks: { openScopes?: () => void; 
       cell(t('opple.ui.toTarget'), r && s.target && s.target.reading !== r ? de(lightDelta(s.target.reading, r).duv, 4) : '–'),
     );
     info.textContent = r
-      ? `${s.label(r.device ?? '')} · ${r.model === 'argyll' ? 'ArgyllCMS' : r.model === 'datei' /* lang-ok: driver id */ ? t('opple.ui.fromFile') : r.model === 'lm4' ? 'Light Master 4' : `Light Master 3${r.mode ? `, Matrix ${LM3_MODE_NAMES[r.mode]}` : ''}`}${r.spectrum ? ` · ${t('opple.ui.spectrumN', { n: r.spectrum.values.length })}` : ''}${r.cri ? ` · Ra ${de(r.cri.ra, 1)}` : ''} · ${r.model === 'lm3' || r.model === 'lm4' ? (r.calibrated ? t('opple.ui.withCal') : t('opple.ui.withoutCal')) : t('opple.ui.deviceValues')}${r.temperature != null ? ` · ${de(r.temperature, 1)} °C` : ''} · ${t('opple.ui.historyN', { n: s.history.length })}`
+      ? `${s.label(r.device ?? '')} · ${r.model === 'argyll' ? 'ArgyllCMS' : t('opple.ui.fromFile')}${r.spectrum ? ` · ${t('opple.ui.spectrumN', { n: r.spectrum.values.length })}` : ''}${r.cri ? ` · Ra ${de(r.cri.ra, 1)}` : ''} · ${t('opple.ui.deviceValues')}${r.temperature != null ? ` · ${de(r.temperature, 1)} °C` : ''} · ${t('opple.ui.historyN', { n: s.history.length })}`
       : '';
     const anyConnected = s.connected.length > 0;
-    const scanning = [...s.meters.values()].some((m) => m.state === 'requesting' || m.state === 'connecting' || m.state === 'calibrating');
     buttons.replaceChildren(
       ...[
-        button(anyConnected ? t('opple.ui.searchMore') : t('opple.ui.search'), () => connect(s.connectNew()), { variant: 'primary', disabled: !sup.ok || scanning, title: NO_PAIRING_HINT }),
         anyConnected && button(s.running ? t('opple.ui.pause') : t('opple.ui.run'), () => s.setRunning(!s.running)),
         hooks.openScopes && button(t('opple.ui.scopes'), () => hooks.openScopes!(), { title: t('opple.ui.scopesTitle') }),
         s.history.length > 0 && button('⤓ CSV', () => download(`${t('opple.file.prefix')}-${stamp()}.csv`, readingsCsv(s.history)), { title: t('opple.ui.csvTitle') }),
         s.history.length > 0 && button(t('opple.ui.clearHistory'), () => { s.history.length = 0; s.changed(); }),
-        !!act?.frames.length && button(t('opple.ui.raw'), () => navigator.clipboard?.writeText(act.frames.join('\n')), { title: t('opple.ui.rawTitle') }),
       ].filter((b): b is HTMLButtonElement => !!b),
     );
     const msg = s.message || act?.message || '';
-    status.textContent = msg || (sup.ok ? (anyConnected ? '' : [NO_PAIRING_HINT, sup.reason].filter(Boolean).join(' ')) : sup.reason);
+    status.textContent = msg || (anyConnected ? '' : t('opple.ui.noMeter'));
     status.classList.toggle('bad', act?.state === 'error' || !!s.message);
     renderPoints();
   }
@@ -236,8 +204,8 @@ export function mountOpple(root: HTMLElement, hooks: { openScopes?: () => void; 
 
   root.replaceChildren(
     h('p', { class: 'warnbox' }, t('opple.ui.tested')),
-    buttons, pickerBox(s), status, devices, vals, chart, info, points, otherMeters(s, () => render()),
-    hint(`${t('opple.ui.footer')}${desktopBluetooth() ? '' : ` ${t('opple.ui.footerBrowser')}`}`),
+    buttons, status, devices, vals, chart, info, points, otherMeters(s, () => render()),
+    hint(t('opple.ui.footer')),
   );
   render();
 }
@@ -262,7 +230,7 @@ export function pointsCsv(s: LightStore) {
 
 /** Other light meters: ArgyllCMS spectrometers/colorimeters (bridge) and spectrum files. */
 function otherMeters(s: LightStore, done: () => void): HTMLElement {
-  const box = h('details', { class: 'hint' });
+  const box = h('details', { class: 'hint', open: true });
   let unit: SpectrumUnit = 'relativ';
   let ports: { port: number; name: string }[] = [];
   let info = '';

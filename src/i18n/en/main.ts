@@ -265,6 +265,7 @@ export default {
   'main.out.sceneNew': '+ New',
   'main.out.sceneCopyTitle': 'Copy the selected scene',
   'main.out.sceneCopy': 'Copy',
+  'main.out.float': 'Floating', 'main.out.floatText': 'above other programs', 'main.out.floatTitle': 'Frameless, always on top, opacity on the right. Ctrl/Cmd+Alt+O hides and shows, Ctrl/Cmd+Alt+P lets the mouse pass through. Position and size are remembered per screen.',
   'main.out.bg': 'Overlay background',
   'main.out.bgPicture': 'Picture',
   'main.out.bgBlack': 'Black (for a luma key on the switcher)',

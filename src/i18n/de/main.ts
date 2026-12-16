@@ -266,6 +266,7 @@ export default {
   'main.out.sceneNew': '+ Neu',
   'main.out.sceneCopyTitle': 'Gewählte Szene kopieren',
   'main.out.sceneCopy': 'Kopie',
+  'main.out.float': 'Schwebend', 'main.out.floatText': 'über anderen Programmen', 'main.out.floatTitle': 'Rahmenlos, immer im Vordergrund, Deckkraft rechts. Strg/Cmd+Alt+O blendet aus und ein, Strg/Cmd+Alt+P lässt die Maus hindurch. Position und Größe werden je Bildschirm gemerkt.',
   'main.out.bg': 'Overlay-Hintergrund',
   'main.out.bgPicture': 'Bild',
   'main.out.bgBlack': 'Schwarz (für Luma-Key am Mischer)',

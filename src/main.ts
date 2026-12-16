@@ -3036,7 +3036,7 @@ const resolvePlayback = attachResolvePlayback({
   changed: () => renderSources(),
 });
 
-interface OutputOptions { name: string; view: string; idx: string; src: string; scene: string; bg: string; display: string; fs: boolean; stream: string; target: string; codec?: string }
+interface OutputOptions { name: string; view: string; idx: string; src: string; scene: string; bg: string; display: string; fs: boolean; stream: string; target: string; codec?: string; float?: boolean; opacity?: number }
 /** Open output windows by name (control API: output.close, scene.select, stream.*). */
 const outWins = new Map<string, { win: Window; view: string; scene: string }>();
 const liveOutputs = () => { for (const [n, o] of outWins) if (o.win.closed) outWins.delete(n); return outWins; };
@@ -3079,6 +3079,8 @@ async function renderOutputMenu() {
     row('', sceneName, button(t('main.out.sceneNew'), () => newScene(false), { small: true, title: t('main.out.sceneNewTitle') }), button(t('main.out.sceneCopy'), () => newScene(true), { small: true, title: t('main.out.sceneCopyTitle') })),
     row(t('main.out.bg'), select(out.bg, [['picture', t('main.out.bgPicture')], ['black', t('main.out.bgBlack')]], (v) => (out.bg = v))),
     row(t('main.out.target'), select('', screens, (v) => (out.display = v)), checkbox(true, t('main.full'), (v) => (out.fs = v))),
+    ...(desktop ? [row(t('main.out.float'), checkbox(false, t('main.out.floatText'), (v) => (out.float = v), t('main.out.floatTitle')),
+      numberInput(85, (v) => (out.opacity = v), { min: 20, max: 100, size: 's' }), '%')] : []),
     row(t('main.out.nameRow'), txt('name', t('main.out.name'))),
     row(t('main.out.streamName'), txt('stream', t('main.out.streamPh'))),
     row(t('main.out.push'), targetIn),
@@ -3101,7 +3103,7 @@ function openOutputView(o: OutputOptions): string {
   if (o.view === 'overlay') { q.set('scene', o.scene); q.set('bg', o.bg); }
   if (o.stream) { q.set('stream', o.stream.replace(/[^\w-]/g, '')); if (o.target) q.set('target', o.target); if (o.codec) q.set('codec', o.codec); }
   if (o.display) q.set('display', o.display);
-  if (o.fs) q.set('fs', '1');
+  if (o.float && desktop) { q.set('float', '1'); q.set('op', String(Math.round(o.opacity ?? 85))); } else if (o.fs) q.set('fs', '1');
   const win = window.open(`${location.pathname}?${q}`, `lzs-out-${name}`, 'popup,width=1280,height=720');
   if (!win) throw new Error(t('main.out.blocked'));
   outWins.set(name, { win, view: o.view, scene: o.view === 'overlay' ? o.scene : '' });

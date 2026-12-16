@@ -72,6 +72,13 @@ export function runOutputView() {
   const root = h('div', { style: 'position:fixed;inset:0;display:grid;gap:2px;background:#000' }, glCanvas);
   document.body.replaceChildren(root);
   const renderer = new Renderer(glCanvas, { deep: true });
+  if (q.get('float') === '1') {
+    // frameless floating window (#302): a strip at the top to move it, shown while the mouse is over it
+    const grip = h('div', { style: 'position:fixed;left:0;right:0;top:0;height:22px;z-index:9;-webkit-app-region:drag;background:rgba(0,0,0,.55);opacity:0;transition:opacity .15s;color:#ddd;font:11px system-ui;line-height:22px;padding-left:8px', title: t('output.floatGrip') }, t('output.floatGrip'));
+    grip.addEventListener('mouseenter', () => { grip.style.opacity = '1'; });
+    grip.addEventListener('mouseleave', () => { grip.style.opacity = '0'; });
+    document.body.append(grip);
+  }
 
   const cells: Cell[] = [];
   const sigs = new Map<number, string>();

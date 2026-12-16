@@ -37,6 +37,8 @@ export default {
   'tools.qc.tout': 'Ausreißer in der Zeit (TOUT)',
   'tools.qc.vrep': 'Wiederholte Zeilen (VREP)',
   'tools.qc.brng': 'Außerhalb 16–235 (BRNG)',
+  'tools.qc.bars': 'Unerwartete Schwarzbalken',
+  'tools.qc.barsExpect': 'Erwarteter Rand', 'tools.qc.barsTol': 'Toleranz Schwarzrand', 'tools.qc.barsFrames': 'Schwarzrand muss halten', 'tools.qc.barsFramesUnit': 'Prüfungen (4 pro s)',
   'tools.qc.ofLines': '{v} der Zeilen',
   'tools.qc.signal': 'Brücken-Metriken',
   'tools.qc.signalText': 'TOUT, VREP und Broadcast-Range von der Brücke holen',

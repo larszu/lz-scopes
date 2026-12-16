@@ -7,6 +7,7 @@ Das README sagt, was LZ Scopes ist. Hier steht, was es im Einzelnen kann: jede Q
 ## Inhalt
 
 - [Download und Installation](#download-und-installation)
+- [Systemanforderungen](#systemanforderungen)
 - [Schnellstart](#schnellstart)
 - [Aus dem Quelltext](#aus-dem-quelltext)
 - [Quellen](#quellen)
@@ -25,6 +26,7 @@ Das README sagt, was LZ Scopes ist. Hier steht, was es im Einzelnen kann: jede Q
 - [Scope-Hilfe](#scope-hilfe)
 - [Feedback](#feedback)
 - [Offene Punkte](#offene-punkte)
+- [Updates, Abstürze, Lizenz](#updates-abstürze-lizenz)
 - [Grenzen](#grenzen)
 - [Tests](#tests)
 
@@ -45,6 +47,29 @@ Installer im [neuesten Release](https://github.com/larszu/lz-scopes/releases/lat
 **iPhone und iPad** (`ios/`, Capacitor): dieselbe App in einer nativen Hülle. Die CI baut sie und startet sie im iOS-Simulator; auf echten Geräten ist sie noch ungeprüft, im App Store oder per TestFlight gibt es sie noch nicht (dafür ist ein Apple-Developer-Konto nötig). Möglich sind Kamera, USB-C-Capture-Karten ab iPadOS 17, Dateien und der Opple über CoreBluetooth. RTSP-Kameras empfängt die App direkt (eigener RTSP/RTP-Empfang, WebCodecs/VideoToolbox, Zugangsdaten im Schlüsselbund); andere Netzwerkstreams kommen von einer Bridge auf einem Rechner im selben Netz (`npm start -- --host 0.0.0.0`), die App findet sie per Bonjour. Siehe [docs/ios.de.md](ios.de.md).
 
 **Android** (`android/`, Capacitor): dieselbe App als APK; die CI baut eine unsignierte Debug-APK, auf einem Gerät ist noch nichts geprüft. Kamera, Dateien; Netzwerkstreams kommen von einer Bridge im selben Netz. Siehe [docs/android.de.md](android.de.md).
+
+## Systemanforderungen
+
+| | Anforderung |
+|---|---|
+| macOS | 13 Ventura oder neuer, Apple Silicon oder Intel (eine Universal-App). Electron 44, auf dem die App läuft, braucht macOS 13. |
+| Windows | 10 oder 11, x64. Für Windows auf ARM gibt es keinen Build. |
+| Linux x64 | glibc 2.38 oder neuer (Ubuntu 24.04, Debian 13, Fedora 39 oder neuer), wegen des mitgelieferten ffmpeg |
+| Linux arm64 | glibc 2.35 oder neuer (Raspberry Pi 5 mit 64-Bit-Raspberry-Pi-OS 12, Jetson mit JetPack 6, Ubuntu 22.04 oder neuer) |
+| Grafik | WebGL2 mit Float-Render-Targets (`EXT_color_buffer_float` oder `EXT_color_buffer_half_float`); fehlen sie, meldet die App das, statt Scopes zu zeichnen |
+| Prozessor, Arbeitsspeicher | Ein Minimum ist nicht gemessen. *Hilfe → Leistungstest* prüft Anzeige, Grafikkarte, Prozessor und ffmpeg auf dem eigenen Rechner und gibt ein Urteil. |
+| Web-Fassung | Ein aktueller Browser mit WebGL2 (Testbilder, Kamera, Bildschirm, Dateien) |
+
+Optionale Hardware und die Software, die sie braucht (nicht mitgeliefert, selbst zu installieren):
+
+| Gerät | Braucht | Geprüft |
+|---|---|---|
+| Blackmagic DeckLink / UltraStudio | Blackmagic Desktop Video | mit Hardware nicht geprüft; der Windows-Helfer ist nur kompiliert |
+| AJA KONA, Io, U-TAP | AJA-Treiber | mit Hardware nicht geprüft |
+| NDI®-Quellen | NDI-Runtime 6 | mit echten Quellen im Netz nicht geprüft |
+| Kameras, Capture-Karten (UVC, V4L2), Bildschirme | die Treiber des Systems | Windows und Linux auf echter Hardware: nicht geprüft |
+
+Die CI baut die App für macOS, Windows und Linux (x64 und arm64) und führt unter Linux die End-to-End-Tests und einen Starttest aus. Die offenen Hardware-Prüfungen sammelt [Issue #116](https://github.com/larszu/lz-scopes/issues/116).
 
 ## Schnellstart
 
@@ -346,12 +371,20 @@ Konfiguration: `--port`/`PORT` (4192; nicht 4190 – steht auf der Sperrliste de
 
 Siehe [Issues](https://github.com/larszu/lz-scopes/issues) und die Recherchen in [docs/research](research). Zum Online-Stellen: [docs/PUBLISHING.md](PUBLISHING.md).
 
+## Updates, Abstürze, Lizenz
+
+**Updates.** Das Linux-AppImage aktualisiert sich selbst: Nach dem Start fragt es das GitHub-Release ab (`latest-linux.yml`), lädt eine neuere Version im Hintergrund, meldet das in einer Systembenachrichtigung und installiert sie beim Beenden. deb, macOS und Windows haben kein automatisches Update: den neueren Installer von der [Release-Seite](https://github.com/larszu/lz-scopes/releases/latest) laden und über die alte Fassung installieren (deb: `sudo apt install ./lz-scopes-<version>-amd64.deb`). `LZS_NO_UPDATE=1` schaltet das AppImage-Update ab.
+
+**Abstürze.** Bricht die Seite im Fenster ab (Grafiktreiber, Speicher voll, Prozess beendet), nennt ein Dialog den Grund und bietet *Neu laden* oder *Beenden* an. Startet die Seite gar nicht, zeigt das Fenster den Fehler und eine Schaltfläche *Neu laden*. Ein unerwarteter Fehler im Hintergrundteil der App (Bridge, ffmpeg-Steuerung) zeigt Electrons Fehlerfenster; die App läuft weiter. Warnungen und Fehler landen im Bericht von *Hilfe → Feedback senden …*. Ein von der App umgeschaltetes Display-Profil wird nach einem Absturz beim nächsten Start zurückgesetzt.
+
+**Lizenz.** LZ Scopes ist proprietär ([LICENSE](../LICENSE)). Diese Version enthält keine Lizenzprüfung; jede Funktion läuft ohne Freischaltung. Jeder Installer enthält `THIRD_PARTY_NOTICES.md` im Ressourcenordner (macOS: *LZ Scopes.app/Contents/Resources*, Windows und Linux: `resources/` im Programmordner) mit allen Fremdkomponenten und ihren Lizenzen; ffmpeg läuft als eigenes Programm unter GPL-3.0-or-later, sein Quelltext hängt an jedem Release. Der Windows-Installer (geführt, mit Ordnerwahl) zeigt eine Lizenzseite mit dem **Entwurf** der künftigen Lizenzbedingungen (Fassung 0.1, Deutsch und Englisch, als Entwurf gekennzeichnet); DMG unter macOS, AppImage und deb zeigen keine Lizenzseite.
+
 ## Grenzen
 
 - Sub-Black und Super-White bleiben nur im Bridge-Modus *16 bit Y′CbCr* und bei den 16-bit-Testbildern erhalten. R′G′B′-Streams (8/16 bit) und Browser-Quellen sind auf 0–100 % beschnitten; die R-103-Prüfung weist dann darauf hin.
 - Die R-103-Prüfung misst am Analysebild. Bei skalierter Analysebreite ist sie nicht normgerecht (Breite „nativ“ wählen).
 - Die Ausgabefenster rechnen über 8 bit, wo der Browser es erlaubt (Testbilder: float16-Canvas mit exakten 10-bit-Codes, `R` wechselt zwischen Pegel 0–100 % und Codes 1:1 für einen Monitor in Limited Range; Scope-Fenster: WebGL-Puffer RGBA16F). Das Fenster zeigt, was die Pipeline liefert; ob die Verbindung zum Monitor 10 bit trägt, ist unbekannt – Prüfmuster *10-bit-Rampe* oder Capture-Karte. Ein 10-bit-Stream (`codec=hevc10|hevc422|v210|prores`, v210 bit-exakt) läuft über die Bridge. Siehe [docs/research/10bit-ausgabe.md](research/10bit-ausgabe.md).
-- Kein AJA. NDI nur mit installierter NDI-Runtime, ohne Ton, mit echten Quellen im Netz ungeprüft. DeckLink nur über den eigenen Helfer (ffmpegs eigener DeckLink-Weg ist „nonfree“ und nicht weitergebbar); der Helfer ist in der Desktop-App enthalten, lief aber noch nie mit Hardware, der Windows-Helfer ist nur kompiliert.
+- AJA nur über den eigenen Helfer; er ist in der Desktop-App enthalten, lief aber noch nicht mit Hardware. NDI nur mit installierter NDI-Runtime, ohne Ton, mit echten Quellen im Netz ungeprüft. DeckLink nur über den eigenen Helfer (ffmpegs eigener DeckLink-Weg ist „nonfree“ und nicht weitergebbar); der Helfer ist in der Desktop-App enthalten, lief aber noch nie mit Hardware, der Windows-Helfer ist nur kompiliert.
 - Audio: Browser liefern über `getUserMedia` höchstens 2 Kanäle; Mehrkanal kommt nur über die Bridge. Ungeprüft: Mehrkanal-Interfaces und Dante mit echter Hardware, die Bridge unter Windows (Ersatzweg für `pipe:3`, DirectShow-Ton), der A/V-Versatz gegen eine echte Kamera.
 - Browser-Quellen (Kamera, Bildschirm, Datei auf dem Browser-Weg) liefern immer 8 bit und durchlaufen das Farbmanagement des Browsers. Eine Datei über die Bridge (`file:<Name>`, Desktop-App) kommt dagegen in ihrer eigenen Tiefe an; sie spielt, hält an und geht bildweise wie der Browser-Weg, rückwärts aber nur so schnell, wie sie sich decodieren lässt (Einzelbild-Codecs sofort, Langzeit-GOP ein Decoder-Anlauf pro Bild).
 - Aufzeichnung: geprüft mit lavfi-Testbildern (ProRes, HEVC über VideoToolbox), Netzwerk-Kopie über UDP/MPEG-TS und MediaRecorder in der Desktop-App. Ungeprüft: NVENC, Quick Sync und VAAPI, DeckLink- und NDI-Aufnahme mit echter Hardware, die Bridge unter Windows (Segmentliste per Datei, Stopp ohne SIGINT). NDI kommt über den Helfer dekodiert an und wird daher neu kodiert, nicht kopiert. Im RTP-Eigenempfang und mit getrenntem Tonprozess zeichnet die Bridge nur das Bild auf. Den Ringpuffer gibt es nur für Bridge-Quellen. Die Wiedergabe zeigt nur das Bild; Browser-Aufnahmen (WebM ohne feste Bildrate) laufen mit angenommenen 30 fps.

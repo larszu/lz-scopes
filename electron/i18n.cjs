@@ -33,6 +33,10 @@ const TEXT = {
     zipCrc: 'CRC-32 does not match',
     updateReady: (v) => `LZ Scopes ${v} downloaded`,
     updateReadyBody: 'The update is installed when you quit the app.',
+    rendererGone: 'The LZ Scopes window stopped unexpectedly.',
+    rendererGoneDetail: (reason, code) => `Reason: ${reason} (exit code ${code}). Reload opens the page again. If it happens again, Help → Send Feedback … helps to find the cause.`,
+    reload: 'Reload',
+    quitApp: 'Quit',
   },
   de: {
     about: (n) => `Über ${n}`,
@@ -61,6 +65,10 @@ const TEXT = {
     zipCrc: 'CRC-32 stimmt nicht',
     updateReady: (v) => `LZ Scopes ${v} geladen`,
     updateReadyBody: 'Das Update wird beim Beenden der App installiert.',
+    rendererGone: 'Das Fenster von LZ Scopes wurde unerwartet beendet.',
+    rendererGoneDetail: (reason, code) => `Grund: ${reason} (Exit-Code ${code}). Neu laden öffnet die Seite wieder. Passiert es erneut, hilft Hilfe → Feedback senden … bei der Ursachensuche.`,
+    reload: 'Neu laden',
+    quitApp: 'Beenden',
   },
 };
 

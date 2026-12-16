@@ -8,6 +8,7 @@ export interface FfmpegInfo {
   version: string | null;
   license: string | null;
   srt: boolean;
+  inputRist?: boolean;
   inputSrt: boolean;
   /** broadcast formats this ffmpeg can read (#233; server/ffmpeg.mjs BROADCAST_FORMATS); missing on old bridges */
   formats?: Partial<Record<BroadcastFormat, boolean>>;
@@ -24,7 +25,7 @@ export function formatsLine(i: FfmpegInfo | null | undefined): string {
   const yes = FORMAT_NAMES.filter(([k]) => f[k]).map(([, n]) => n), no = FORMAT_NAMES.filter(([k]) => f[k] === false).map(([, n]) => n);
   return t('source.ffmpeg.formats', { yes: yes.join(', ') || '–', no: no.join(', ') || '–' });
 }
-export interface BridgeHealth { ok: boolean; ffmpeg?: FfmpegInfo | null; ffmpegSrt?: FfmpegInfo | null }
+export interface BridgeHealth { ok: boolean; ffmpeg?: FfmpegInfo | null; ffmpegSrt?: FfmpegInfo | null; ffmpegRist?: FfmpegInfo | null }
 
 const ORIGIN: Record<FfmpegInfo['origin'], Key> = {
   bundled: 'source.ffmpeg.bundled',
@@ -61,6 +62,7 @@ export function pushFfmpegText(target: string, h: BridgeHealth | null): string {
 
 /** Hint in a source card for srt:// inputs: which ffmpeg receives, or that none can. '' otherwise. */
 export function sourceFfmpegText(url: string, h: BridgeHealth | null): string {
+  if (/^rist:/i.test(url)) return !h ? t('source.ffmpeg.ristUnknown') : h.ffmpegRist ? t('source.ffmpeg.ristReceiveWith', { line: ffmpegLine(h.ffmpegRist) }) : t('source.ffmpeg.noRistInput');
   if (!/^srt:/i.test(url)) return '';
   if (!h) return t('source.ffmpeg.srtUnknown');
   const used = h.ffmpegSrt ?? (h.ffmpeg?.srt && h.ffmpeg.inputSrt ? h.ffmpeg : null);

@@ -131,3 +131,31 @@ describe('ffmpeg: broadcast formats (#233)', () => {
     expect(formatsLine({ path: 'x', origin: 'vendor', version: '9', license: null, srt: true, inputSrt: true })).toBe('');
   });
 });
+
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+// @ts-expect-error plain JS module
+import { validateInput } from '../server/index.mjs';
+
+describe('rist:// input (#304)', () => {
+  /** a stand-in "ffmpeg" that lists the given input protocols */
+  const fake = (name: string, inputs: string[]) => {
+    const f = join(mkdtempSync(join(tmpdir(), 'rist-')), name);
+    writeFileSync(f, `#!/bin/sh\ncase "$*" in\n *-protocols*) printf 'Supported file protocols:\\nInput:\\n${inputs.map((i) => `  ${i}\\n`).join('')}Output:\\n  file\\n';;\n *-version*) echo "ffmpeg version 9.9";;\nesac\n`);
+    chmodSync(f, 0o755);
+    return f;
+  };
+  it('is an accepted source scheme', () => {
+    expect(validateInput('rist://@:8193?listen=1')).toBeNull();
+    expect(validateInput('ftp://x')).not.toBeNull();
+  });
+  it('picks the first ffmpeg with librist, none otherwise', async () => {
+    if (process.platform === 'win32') return;
+    const plain = fake('ffmpeg-a', ['file', 'srt']), withRist = fake('ffmpeg-b', ['file', 'rist']);
+    expect(await ffmpegFor('rist://h:1', [plain, withRist])).toBe(withRist);
+    expect(await ffmpegFor('rist://h:1', [plain])).toBeNull();
+    expect(await ffmpegFor('rtsp://h/x', [plain, withRist])).toBe(plain);
+    expect(noFfmpegMessage('rist://h:1', [plain]).code).toBe('ffmpeg.noRist');
+  });
+});

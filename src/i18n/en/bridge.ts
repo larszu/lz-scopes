@@ -7,11 +7,12 @@ export default {
   'bridge.input.missing': 'No source given',
   'bridge.input.badDevice': 'Invalid device (device:<api>:<name>[#audio=<name>] or audio:<api>:<name>[#ch=<n>])',
   'bridge.input.invalid': 'Invalid source',
-  'bridge.input.scheme': 'Only rtsp://, rtsps://, rtmp://, rtp://, udp://, srt://, tcp://, http(s)://, resolve: or test:*',
+  'bridge.input.scheme': 'Only rtsp://, rtsps://, rtmp://, rtp://, udp://, srt://, rist://, tcp://, http(s)://, resolve: or test:*',
   'bridge.input.deviceUrl': 'device: URL expected',
 
   'bridge.ffmpeg.missing': 'ffmpeg not found',
   'bridge.ffmpeg.none': 'ffmpeg not found – use the desktop app, run npm run ffmpeg:fetch or set FFMPEG',
+  'bridge.ffmpeg.noRist': 'no ffmpeg with RIST (librist) found – point FFMPEG to an ffmpeg built with --enable-librist',
   'bridge.ffmpeg.noSrt': 'no ffmpeg with SRT found – run npm run ffmpeg:fetch or point FFMPEG to an ffmpeg with libsrt',
   'bridge.ffmpeg.exit': 'ffmpeg exited ({code})',
   'bridge.ffmpeg.spawn': 'ffmpeg cannot be started: {reason}',

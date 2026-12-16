@@ -93,7 +93,7 @@ export function ffprobeCandidates(ffmpegs, env = process.env) {
 
 // Only network inputs plus the built-in test pattern. No local files, no ffmpeg
 // option injection: the URL is passed as a single argv element, never via a shell.
-const ALLOWED = /^(rtsps?|rtmps?|rtp|udp|srt|http|https|tcp):\/\//i;
+const ALLOWED = /^(rtsps?|rtmps?|rtp|udp|srt|rist|http|https|tcp):\/\//i;
 const TEST_PATTERNS = {
   'test:bars': 'smptehdbars=size=1920x1080:rate=25',
   'test:ramp': 'gradients=size=1920x1080:rate=25:c0=black:c1=white:x0=0:y0=0:x1=1919:y1=0:type=linear',
@@ -135,7 +135,7 @@ export function validateInput(url) {
   if (url.startsWith('st2110:')) return parseSt2110Url(url) ? null : bmsg('st2110.badUrl', 'Invalid st2110: source (SDP or audio=/anc= with address:port)');
   if (MEDIA_URL.test(url)) return mediaFile(url) ? null : bmsg('media.notReleased', 'File no longer released – open it again');
   if (url.startsWith('-')) return bmsg('input.invalid', 'Invalid source');
-  if (!ALLOWED.test(url)) return bmsg('input.scheme', 'Only rtsp://, rtsps://, rtmp://, rtp://, udp://, srt://, tcp://, http(s)://, resolve: or test:*');
+  if (!ALLOWED.test(url)) return bmsg('input.scheme', 'Only rtsp://, rtsps://, rtmp://, rtp://, udp://, srt://, rist://, tcp://, http(s)://, resolve: or test:*');
   return null;
 }
 
@@ -221,7 +221,7 @@ export function recordAudioMap(url, { soundInProcess }) {
   if (url in TEST_PATTERNS) return soundInProcess ? '1:a:0' : null;
   const d = parseDevice(url);
   if (d) return soundInProcess && d.audio !== null ? audioMap(url) : null;
-  return /^(rtsps?|rtmps?|rtp|udp|srt|http|https|tcp):\/\//i.test(url) ? '0:a:0?' : null;
+  return /^(rtsps?|rtmps?|rtp|udp|srt|rist|http|https|tcp):\/\//i.test(url) ? '0:a:0?' : null;
 }
 
 function inputArgs(url, transport, { audio = false, video = true, device = {}, clip = null } = {}) {
@@ -679,7 +679,7 @@ async function startStream(ws, params) {
   // 1080p frame, therefore only on request.
   const wantSignal = video && params.get('signal') === '1';
   if (wantSignal) vf.unshift(SIGNALSTATS_VF);
-  // srt:// needs an ffmpeg with libsrt (the shipped one has it)
+  // srt:// needs an ffmpeg with libsrt (the shipped one has it), rist:// one with librist (#304)
   const ffmpeg = await ffmpegFor(url);
   if (!ffmpeg) return fail(ws, noFfmpegMessage(url));
 
@@ -1557,10 +1557,10 @@ const server = createServer((req, res) => {
   if (path === '/api/health') {
     // which ffmpeg runs, read from the binary: origin, version, licence, SRT (UI: Bridge, output menu)
     const cands = ffmpegCandidates();
-    return Promise.all([ffmpegInfo(cands[0]), ffmpegFor('srt://x', cands)]).then(async ([ffmpeg, srtBin]) => {
+    return Promise.all([ffmpegInfo(cands[0]), ffmpegFor('srt://x', cands), ffmpegFor('rist://x', cands)]).then(async ([ffmpeg, srtBin, ristBin]) => {
       res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
       const srt = srtBin && srtBin !== ffmpeg?.path ? await ffmpegInfo(srtBin) : null;
-      res.end(JSON.stringify({ ok: true, name: 'lz-scopes-bridge', patterns: Object.keys(TEST_PATTERNS), ffmpeg, ...(srt ? { ffmpegSrt: srt } : {}) }));
+      res.end(JSON.stringify({ ok: true, name: 'lz-scopes-bridge', patterns: Object.keys(TEST_PATTERNS), ffmpeg, ...(srt ? { ffmpegSrt: srt } : {}), ...(ristBin ? { ffmpegRist: await ffmpegInfo(ristBin) } : {}) }));
     });
   }
   const mj = /^\/out\/([\w-]+)\.mjpeg$/.exec(path);

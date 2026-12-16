@@ -55,7 +55,7 @@
     "@types/ws": "^8.18.2",
     "atem-connection": "^3.10.3",
     "concurrently": "^10.0.5",
-    "electron": "^44.4.5",
+    "electron": "^44.9.1",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.28.2",
     "qrcode-generator": "^1.4.4",

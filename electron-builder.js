@@ -24,7 +24,7 @@ const ffmpegResources = (os, filter) => [
 // (docs/research/display-kalibrierung.md). Guard against a stray copy in helpers/bin or dist.
 export const ARGYLL_EXCLUDE = ['!**/spotread*', '!**/dispcal*', '!**/dispread*', '!**/colprof*', '!**/collink*', '!**/*[Aa]rgyll*', '!**/*.ccmx', '!**/*.ccss']
 
-export default {
+const basis = {
   appId: 'de.zumpelars.lzscopes',
   productName: 'LZ Scopes',
   copyright: `Copyright © ${year} Lars Zumpe`,
@@ -142,3 +142,9 @@ export default {
   },
   portable: { artifactName: '${productName}-${version}-portable.${ext}' },
 }
+
+// Signierung (Developer ID + Notarisierung, Azure Artifact Signing): nur mit gesetzten Secrets,
+// sonst bleibt alles wie bisher (macOS ad hoc, Windows unsigniert). Siehe scripts/signierung.cjs.
+import { createRequire } from 'node:module'
+const { anwenden } = createRequire(import.meta.url)('./scripts/signierung.cjs')
+export default anwenden(basis, { entitlements: 'build/entitlements.mac.plist' })

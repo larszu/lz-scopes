@@ -73,3 +73,50 @@ describe('QC metrics of the bridge (#202)', () => {
     }
   });
 });
+import { checkBlanking, measureEdges } from '../src/blanking';
+
+describe('black bars (#310)', () => {
+  const W = 100, H = 60;
+  /** picture with a grey field and black bars of the given width (px) at each side */
+  const pic = (l: number, t: number, r: number, b: number, level = 128) => {
+    const px = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const inside = x >= l && x < W - r && y >= t && y < H - b, i = (y * W + x) * 4;
+      px[i] = px[i + 1] = px[i + 2] = inside ? level : 0; px[i + 3] = 255;
+    }
+    return { px, w: W, h: H, decode: rgbDecoder(255) };
+  };
+  const ex = { l: 0, t: 0, r: 0, b: 0, tol: 0.005 };
+  const check = (f: ReturnType<typeof pic>, e = ex) => checkBlanking({ edges: measureEdges(f), srcW: 1920, srcH: 1080 }, e);
+
+  it('measures letterbox and pillarbox per side', () => {
+    const e = measureEdges(pic(0, 6, 0, 6));
+    expect(e.t).toBeCloseTo(0.1); expect(e.b).toBeCloseTo(0.1); expect(e.l).toBe(0); expect(e.full).toBe(false);
+    const p = measureEdges(pic(10, 0, 20, 0));
+    expect(p.l).toBeCloseTo(0.1); expect(p.r).toBeCloseTo(0.2);
+  });
+  it('reports unexpected bars with edge and source pixels', () => {
+    const r = check(pic(0, 6, 0, 0));
+    expect(r.on).toBe(true);
+    expect(r.detail).toBe('T 108 px');
+    expect(check(pic(10, 0, 20, 0)).detail).toBe('L 192 px · R 384 px');
+  });
+  it('an expected border plus tolerance does not alarm, a bigger one does', () => {
+    expect(check(pic(0, 6, 0, 6), { ...ex, t: 0.1, b: 0.1 }).on).toBe(false);
+    expect(check(pic(0, 9, 0, 6), { ...ex, t: 0.1, b: 0.1 }).on).toBe(true);
+  });
+  it('a clean picture and a complete black frame are no bars (the black check owns the latter)', () => {
+    expect(check(pic(0, 0, 0, 0)).on).toBe(false);
+    const full = measureEdges(pic(0, 0, 0, 0, 0));
+    expect(full.full).toBe(true);
+    expect(check(pic(0, 0, 0, 0, 0)).on).toBe(false);
+  });
+  it('feeds the QC log as its own event type', () => {
+    const c = evaluate(input({ blanking: { edges: measureEdges(pic(0, 6, 0, 0)), srcW: 1920, srcH: 1080 } }), DEFAULT_QC);
+    expect(c.bars.on).toBe(true);
+    const log = new QcLog();
+    log.update('s', 'cam', c, '10:00:00:00', 1000);
+    log.update('s', 'cam', evaluate(input({}), DEFAULT_QC), '10:00:01:00', 3000);
+    expect(log.events[0]).toMatchObject({ type: 'bars', detail: 'T 108 px', tcStart: '10:00:00:00', tcEnd: '10:00:01:00' });
+  });
+});

@@ -36,6 +36,8 @@ export default {
   'tools.qc.tout': 'Temporal outliers (TOUT)',
   'tools.qc.vrep': 'Repeated lines (VREP)',
   'tools.qc.brng': 'Outside 16–235 (BRNG)',
+  'tools.qc.bars': 'Unexpected black bars',
+  'tools.qc.barsExpect': 'Expected border', 'tools.qc.barsTol': 'Black border tolerance', 'tools.qc.barsFrames': 'Black border must hold', 'tools.qc.barsFramesUnit': 'checks (4 per s)',
   'tools.qc.ofLines': '{v} of the lines',
   'tools.qc.signal': 'Bridge metrics',
   'tools.qc.signalText': 'fetch TOUT, VREP and broadcast range from the bridge',

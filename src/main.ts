@@ -22,6 +22,7 @@ import { IDENTITY, classifyWheel, isIdentity, zoomLabel } from './view';
 import type { OutputHost, OutputWindowApi } from './outputView';
 import { defaultScene, findScene, newId, sanitizeScenes, type OverlayScene } from './scene';
 import { connectRemote } from './remote';
+import { measureEdges, type Blanking, type Edges } from './blanking';
 import { DEFAULT_ALARM, DEFAULT_QC, QC_LABELS, QC_TYPES, evaluate as evaluateQc, frameFingerprint, qcLog, toCsv, type AlarmSettings, type QcSettings } from './qclog';
 import { GRIDS } from './history';
 import { STRIP_COUNTS, STRIP_STEPS, stripOpts } from './strip';
@@ -1859,6 +1860,11 @@ function panelSettings(p: PanelState): Node[] {
     row(t('tools.qc.tout'), qcNum(q.tout * 100, 0.001, 5, (v) => setQc({ tout: v / 100 })), t('panel.qc.ofPixels'));
     row(t('tools.qc.vrep'), qcNum(q.vrep * 100, 0.1, 50, (v) => setQc({ vrep: v / 100 })), t('tools.qc.ofLinesShort'));
     row(t('tools.qc.brng'), qcNum(q.brng * 100, 0.1, 50, (v) => setQc({ brng: v / 100 })), t('panel.qc.ofPixels'));
+    // unexpected black bars (#310): expected border per side and tolerance, in % of width / height
+    const bx = q.barsExpect ?? [0, 0, 0, 0];
+    row(t('tools.qc.barsExpect'), ...(['L', 'T', 'R', 'B'] as const).map((side, k) => numberInput(bx[k], (v) => { const n = [...bx] as [number, number, number, number]; n[k] = v; setQc({ barsExpect: n }); }, { min: 0, max: 49, size: 's', title: side })), '% L T R B');
+    row(t('tools.qc.barsTol'), qcNum(q.barsTol ?? 0.5, 0, 10, (v) => setQc({ barsTol: v })), '%');
+    row(t('tools.qc.barsFrames'), qcNum(q.barsFrames ?? 3, 1, 40, (v) => setQc({ barsFrames: Math.round(v) })), t('tools.qc.barsFramesUnit'));
     rows.push(hint(t('tools.qc.signalHint')));
     row('', button(t('panel.qc.csv'), () => download(`lz-scopes-qc-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`, toCsv(qcLog.events, p.qcTypes ?? QC_TYPES), 'text/csv;charset=utf-8'), { small: true }),
       button(t('panel.qc.clear'), () => qcLog.clear(), { small: true }));
@@ -2454,6 +2460,7 @@ function updateTransport() {
 
 let lastStats = 0, lastQc = 0;
 /** freeze detection per source: last fingerprint and since when it is unchanged */
+const qcBars = new Map<string, { sig: string; n: number; e: Edges }>();
 const qcFreeze = new Map<string, { fp: string; since: number }>();
 /** QC log (qclog.ts): four checks per second on every live source */
 function runQc(now: number) {
@@ -2467,6 +2474,15 @@ function runQc(now: number) {
     const f = live ? s.cpuFrame() : null, fp = f ? frameFingerprint(f.px, f.w, f.h, f.decode) : '';
     const fz = qcFreeze.get(s.id);
     if (!fz || fz.fp !== fp) qcFreeze.set(s.id, { fp, since: now });
+    // black bars (#310): the edges must hold over barsFrames checks (four a second) before they count
+    let blanking: Blanking | null = null;
+    if (f) {
+      const e = measureEdges(f), prev = qcBars.get(s.id), same = prev && prev.sig === `${e.full}:${Math.round(e.l * 200)}:${Math.round(e.t * 200)}:${Math.round(e.r * 200)}:${Math.round(e.b * 200)}`;
+      const sig = `${e.full}:${Math.round(e.l * 200)}:${Math.round(e.t * 200)}:${Math.round(e.r * 200)}:${Math.round(e.b * 200)}`;
+      const n = same ? prev.n + 1 : 1;
+      qcBars.set(s.id, { sig, n, e });
+      if (n >= (s0.barsFrames ?? 3)) blanking = { edges: e, srcW: s.info?.sourceWidth || s.width, srcH: s.info?.sourceHeight || s.height };
+    } else qcBars.delete(s.id);
     const a = s.audio && !s.audio.stale ? s.audio : null;
     let peak: number | null = null;
     if (a) { let tp = 0; for (let c = 0; c < a.channels; c++) tp = Math.max(tp, a.level.truePeakOver(c, s0.silenceMs)); peak = tp > 0 ? 20 * Math.log10(tp) : -Infinity; }
@@ -2474,7 +2490,7 @@ function runQc(now: number) {
     // QC metrics of the bridge (#202) count as fresh for two seconds; afterwards the source is
     // not delivering them any more and the conditions must not keep standing on an old value
     const sig = s.signal && performance.now() - s.signal.at < 2000 ? s.signal : null;
-    const cond = evaluateQc({ stats: s.stats, r103: s.yuv ? s.r103Stats() : null, peakDb: peak, unchangedMs: now - (qcFreeze.get(s.id)?.since ?? now), freezeApplies: live && !s.frozen, signal: sig }, s0);
+    const cond = evaluateQc({ stats: s.stats, r103: s.yuv ? s.r103Stats() : null, peakDb: peak, unchangedMs: now - (qcFreeze.get(s.id)?.since ?? now), freezeApplies: live && !s.frozen, signal: sig, blanking }, s0);
     qcLog.update(s.id, s.name, cond, s.tc?.tc ?? null);
   }
 }

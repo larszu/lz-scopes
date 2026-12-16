@@ -81,6 +81,7 @@ struct Ndi {
   NDI_recv_create_v3_fn recv_create_v3 = nullptr;
   NDI_recv_capture_v3_fn recv_capture_v3 = nullptr;
   NDI_recv_free_video_v2_fn recv_free_video_v2 = nullptr;
+  NDI_recv_free_metadata_fn recv_free_metadata = nullptr;
   NDI_recv_destroy_fn recv_destroy = nullptr;
   NDI_recv_get_performance_fn recv_get_performance = nullptr;   // optional (counters)
   NDI_recv_get_queue_fn recv_get_queue = nullptr;
@@ -127,6 +128,7 @@ static std::string loadNdi(Ndi& n) {
   LOAD(send_send_video_v2, "NDIlib_send_send_video_v2")
   LOAD(send_destroy, "NDIlib_send_destroy")
 #undef LOAD
+  n.recv_free_metadata = (NDI_recv_free_metadata_fn)sym(h, "NDIlib_recv_free_metadata");
   n.recv_get_performance = (NDI_recv_get_performance_fn)sym(h, "NDIlib_recv_get_performance");
   n.recv_get_queue = (NDI_recv_get_queue_fn)sym(h, "NDIlib_recv_get_queue");
   n.recv_get_no_connections = (NDI_recv_get_no_connections_fn)sym(h, "NDIlib_recv_get_no_connections");
@@ -280,6 +282,7 @@ struct Picture {
   const char* pixel = nullptr;
   int w = 0, h = 0, fpsN = 0, fpsD = 1;
   bool interlaced = false;
+  int64_t timecode = INT64_MAX;    // NDI: 100 ns ticks; INT64_MAX = the sender gave none (#306)
 };
 
 struct Shared {
@@ -289,6 +292,8 @@ struct Shared {
   bool has = false;
   std::string stat, err;           // records for the writer (JSON); err ends the helper
   int64_t skipped = 0;             // pictures replaced before the writer took them
+  std::string meta;                // newest NDI metadata frame (XML), for the writer (#306)
+  bool metaNew = false;
   bool lastWasVideo = false;
 };
 
@@ -298,7 +303,19 @@ static void receiveLoop(Ndi& n, NDI_recv_instance r, Shared& sh, std::atomic<boo
   while (!stop) {
     NDI_video_frame_v2 v;
     std::memset(&v, 0, sizeof v);
-    const int32_t t = n.recv_capture_v3(r, &v, nullptr, nullptr, 100);
+    NDI_metadata_frame md;
+    std::memset(&md, 0, sizeof md);
+    const int32_t t = n.recv_capture_v3(r, &v, nullptr, &md, 100);
+    if (t == NDI_frame_type_metadata) {
+      // XML frames: keep the newest one (a sender may attach one to every picture)
+      if (md.p_data && md.length > 0 && md.length < 16384) {
+        std::lock_guard<std::mutex> l(sh.m);
+        sh.meta.assign(md.p_data, (size_t)md.length); sh.metaNew = true;
+        sh.cv.notify_one();
+      }
+      if (n.recv_free_metadata) n.recv_free_metadata(r, &md);
+      continue;
+    }
     if (t == NDI_frame_type_error) {
       std::lock_guard<std::mutex> l(sh.m);
       sh.err = "{\"code\":\"ndi.lost\",\"message\":\"Connection to the NDI source lost\"}";
@@ -319,6 +336,7 @@ static void receiveLoop(Ndi& n, NDI_recv_instance r, Shared& sh, std::atomic<boo
     next.pixel = repack(v, next.data);
     next.w = v.xres; next.h = v.yres; next.fpsN = v.frame_rate_N; next.fpsD = v.frame_rate_D;
     next.interlaced = v.frame_format_type != NDI_frame_format_progressive;
+    next.timecode = v.timecode;
     const uint32_t fourcc = v.FourCC;
     n.recv_free_video_v2(r, &v);
     std::lock_guard<std::mutex> l(sh.m);
@@ -371,17 +389,21 @@ static int capture(const std::string& name, int depth, int maxWidth) {
   std::vector<uint8_t> tmp;
   int64_t sent = 0, lastSent = 0, lastSkipped = 0, lastTotal = 0, lastDropped = 0;
   auto lastStats = std::chrono::steady_clock::now();
+  auto lastMeta = lastStats - std::chrono::seconds(1);
   int rc2 = 0;
   for (;;) {
-    std::string stat, fatal;
+    std::string stat, fatal, meta;
     bool got = false;
     {
       std::unique_lock<std::mutex> l(sh.m);
       sh.cv.wait_for(l, std::chrono::milliseconds(250), [&] { return sh.has || !sh.stat.empty() || !sh.err.empty(); });
       if (sh.has) { std::swap(pic, sh.slot); sh.has = false; got = true; }
       stat.swap(sh.stat); fatal.swap(sh.err);
+      if (sh.metaNew && std::chrono::steady_clock::now() - lastMeta >= std::chrono::milliseconds(250)) { meta.swap(sh.meta); sh.metaNew = false; }
     }
     if (!stat.empty()) writeText("STAT", stat);
+    // metadata XML to the bridge, at most four times a second (#306)
+    if (!meta.empty() && std::chrono::steady_clock::now() - lastMeta >= std::chrono::milliseconds(250)) { writeText("NDIM", meta); lastMeta = std::chrono::steady_clock::now(); meta.clear(); }
     if (!fatal.empty()) { writeText("ERR ", fatal); rc2 = 3; break; }
     if (got) {
       int w = pic.w, h = pic.h;
@@ -394,6 +416,18 @@ static int capture(const std::string& name, int depth, int maxWidth) {
         + ",\"pixel\":\"" + pic.pixel + "\",\"range\":\"" + (pic.pixel[0] == 'b' || pic.pixel[0] == 'r' ? "pc" : "tv") + "\",\"interlaced\":" + (pic.interlaced ? "true" : "false")
         + ",\"name\":\"" + jsonEscape(foundName) + "\"}";
       if (info != lastInfo) { writeText("INFO", info); lastInfo = info; }
+      // time code of the sender (#306): INT64_MAX (or a negative value) means none and is not shown as 0
+      if (pic.timecode != INT64_MAX && pic.timecode >= 0 && pic.fpsN > 0 && pic.fpsD > 0) {
+        const double fps = (double)pic.fpsN / pic.fpsD;
+        const double sec = (double)(pic.timecode / 10000000) + (double)(pic.timecode % 10000000) / 1e7;
+        const int64_t whole = pic.timecode / 10000000, day = whole % 86400;
+        int ff = (int)(((sec - (double)whole) * fps) + 1e-6);
+        const int maxf = (int)(fps + 0.5);
+        if (ff >= maxf) ff = maxf - 1;
+        char tcs[64];
+        snprintf(tcs, sizeof tcs, "{\"tc\":\"%02d:%02d:%02d:%02d\",\"df\":false}", (int)(day / 3600), (int)((day / 60) % 60), (int)(day % 60), ff < 0 ? 0 : ff);
+        writeText("TIME", tcs);
+      }
       writeRecord("FRAM", pic.data.data(), (uint32_t)pic.data.size());
       sent++;
     }

@@ -52,6 +52,7 @@ export default {
   'bridgeui.ndiTitle': 'NDI®-Quellen im Netz über den NDI-Helfer der Bridge (8 bit UYVY bzw. 16 bit P216). Braucht die NDI-Runtime (NDI Tools, ndi.video).',
   'bridgeui.ndiUnavailable': 'NDI nicht verfügbar – {why}',
   'bridgeui.ndiNeeds': 'NDI-Runtime nötig (ndi.video)',
+  'bridgeui.ndiMeta': 'NDI-Metadaten des Senders',
   'bridgeui.ndiVia': 'NDI® über die NDI-Runtime',
   'bridgeui.wincapTitle': 'Der Bildschirm des Bridge-Rechners genau so, wie Windows ihn an das Display schickt (DXGI Desktop Duplication): HDR als scRGB 16 bit, nach PQ umgerechnet, oder 8 bit SDR. Nur Windows.',
   'bridgeui.wincapUnavailable': 'HDR-Bildschirmaufnahme nicht verfügbar – {why}',

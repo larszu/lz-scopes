@@ -280,7 +280,9 @@ export function wincapRow(s: Source): Node | null {
 /** Link and trademark notice on NDI sources (NDI SDK licence). */
 export function ndiRow(s: Source): Node | null {
   if (!s.url.startsWith('ndi:')) return null;
-  return h('div', { class: 'row hint' }, `${t('bridgeui.ndiVia')} · `, ndiLink(), ` · ${NDI_NOTICE}`);
+  return h('div', { class: 'row hint' }, `${t('bridgeui.ndiVia')} · `, ndiLink(), ` · ${NDI_NOTICE}`,
+    // sender metadata (#306): text is written in place by updateSourceText() (src/main.ts)
+    h('details', { 'data-ndimeta-box': s.id, style: 'display:none' }, h('summary', {}, t('bridgeui.ndiMeta')), h('div', { 'data-ndimeta-fields': s.id }), h('pre', { 'data-ndimeta': s.id, style: 'max-height:12em;overflow:auto;font-size:11px' })));
 }
 
 /** Watch folders of the bridge (released with --watch-dir, in the desktop app by dialog). */

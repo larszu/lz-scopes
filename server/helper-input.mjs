@@ -393,6 +393,9 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       try { tcm = JSON.parse(payload.toString('utf8')); } catch { return; }
       lastDf = !!tcm.df;
       if (typeof tcm.tc === 'string' && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'tc', tc: tcm.tc, kind: label.toLowerCase(), fps: lastFps || null, df: lastDf }));
+    } else if (tag === 'NDIM') {
+      // NDI metadata frame (XML, #306): the helper limits it to four a second; shown by the client
+      if (ws.readyState === ws.OPEN && payload.length < 16384) ws.send(JSON.stringify({ type: 'ndimeta', xml: payload.toString('utf8') }));
     } else if (tag === 'AUDI') {
       onAudio(payload);
     } else if (tag === 'FPTS') {

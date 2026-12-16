@@ -67,5 +67,8 @@
   "main": "electron/main.cjs",
   "author": "Lars Zumpe",
   "homepage": "https://github.com/larszu/lz-scopes",
-  "license": "SEE LICENSE IN LICENSE"
+  "license": "SEE LICENSE IN LICENSE",
+  "overrides": {
+    "tar": "^8.0.2"
+  }
 }

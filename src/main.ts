@@ -567,7 +567,7 @@ async function refreshFfmpegInfo() {
   const el = ffmpegInfoEl;
   el.textContent = [bridgeFfmpegText(bridgeHealth), formatsLine(bridgeHealth?.ffmpeg)].filter(Boolean).join(' · ');
   el.title = bridgeHealth?.ffmpeg?.path ?? '';
-  if (sources.some((x) => x.kind === 'stream' && /^srt:/i.test(x.url))) renderSources();
+  if (sources.some((x) => x.kind === 'stream' && /^(srt|rist):/i.test(x.url))) renderSources();
   // no answer (bridge still starting, first ffmpeg run slow): ask again, never show a stale guess
   clearTimeout(ffmpegRetry);
   if (!bridgeHealth) ffmpegRetry = setTimeout(refreshFfmpegInfo, 10_000);

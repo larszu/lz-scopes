@@ -7,7 +7,7 @@ export type Section = 'system' | 'display' | 'performance' | 'log';
 export const SECTIONS: Section[] = ['system', 'display', 'performance', 'log'];
 
 export interface SourceInfo {
-  kind: string; status: string; width: number; height: number; depth: number; fps: number; dropped: number;
+  kind: string; status: string; width: number; height: number; depth: number; fps: number; dropped: number; gateStalls?: number;
   codec?: string; pixFmt?: string; sourceSize?: string; stats?: string; message?: string;
 }
 
@@ -28,7 +28,7 @@ function block(title: string, rows: (string | null)[]) {
 function source(s: SourceInfo, i: number) {
   const size = s.width ? `${s.width}×${s.height}` : '–';
   return [
-    `- #${i + 1} ${s.kind} · ${s.status} · ${size} · ${s.depth} bit · ${s.fps ? `${Math.round(s.fps * 10) / 10} fps` : '– fps'}${s.dropped ? ` · ${s.dropped} dropped` : ''}`,
+    `- #${i + 1} ${s.kind} · ${s.status} · ${size} · ${s.depth} bit · ${s.fps ? `${Math.round(s.fps * 10) / 10} fps` : '– fps'}${s.dropped ? ` · ${s.dropped} dropped` : ''}${s.gateStalls ? ` · ${s.gateStalls} stalls` : ''}`,
     s.sourceSize || s.codec || s.pixFmt ? `  in: ${[s.sourceSize, s.codec, s.pixFmt].filter(Boolean).join(' · ')}` : null,
     s.stats ? `  stats: ${s.stats}` : null,
     s.message ? `  message: ${redact(s.message)}` : null,

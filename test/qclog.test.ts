@@ -73,6 +73,45 @@ describe('QC metrics of the bridge (#202)', () => {
     }
   });
 });
+
+import { qcReportHtml, qcSummary, qcSqlitePayload } from '../src/qcreport';
+import { buildQcDb } from '../server/qcdb.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+describe('QC report and SQLite (#303)', () => {
+  const ev = (id: number, type: 'clip' | 'black', start: number, end: number | null, worst: number) =>
+    ({ id, type, source: 'cam <1>', sourceId: 's1', start, end, tcStart: '01:00:00:00', tcEnd: null, detail: `${worst}`, worst });
+  const events = [ev(1, 'clip', 1_000, 3_000, 0.02), ev(2, 'clip', 5_000, 6_000, 0.05), ev(3, 'black', 8_000, null, 0.01)];
+  const meta = { source: 'DeckLink', format: '1920×1080', transfer: 'PQ', matrix: 'rec2020', device: 'x', version: '1.0' };
+
+  it('summarises count, duration and worst event per check', () => {
+    const s = qcSummary(events, 10_000);
+    expect(s.map((r) => [r.type, r.count])).toEqual([['clip', 2], ['black', 1]]);
+    expect(s[0].totalS).toBeCloseTo(3);
+    expect(s[0].worstEvent?.id).toBe(2);
+    expect(s[1].totalS).toBeCloseTo(2);
+  });
+  it('writes an HTML page with escaped names and the events', () => {
+    const h = qcReportHtml(events, meta, 10_000);
+    expect(h).toContain('<!doctype html>');
+    expect(h).toContain('DeckLink');
+    expect((h.match(/<tr><td>[^<]*<\/td><td>01:00:00:00/g) ?? []).length).toBe(3);
+  });
+  it('stores a run and its events in SQLite with a foreign key', () => {
+    const p = qcSqlitePayload(events, meta);
+    const buf = buildQcDb(p.run, p.events);
+    const f = join(mkdtempSync(join(tmpdir(), 'qct-')), 'a.db'); writeFileSync(f, buf);
+    const db = new DatabaseSync(f);
+    expect(db.prepare('SELECT event_count AS n, source FROM runs').get()).toMatchObject({ n: 3, source: 'DeckLink' });
+    expect(db.prepare("SELECT count(*) AS n FROM events e JOIN runs r ON r.id = e.run_id WHERE e.type = 'clip'").get()).toMatchObject({ n: 2 });
+    expect(db.prepare('SELECT duration_s AS d FROM events WHERE no = 1').get()).toMatchObject({ d: 2 });
+    db.close();
+  });
+});
+
 import { checkBlanking, measureEdges } from '../src/blanking';
 
 describe('black bars (#310)', () => {

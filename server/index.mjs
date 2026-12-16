@@ -1621,6 +1621,24 @@ const server = createServer((req, res) => {
     ajaStatus().then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });
     return;
   }
+  if (path === '/api/qc/sqlite' && req.method === 'POST') {
+    // QC events as a SQLite file (#303); JSON only, like the control API (no CORS preflight for foreign pages)
+    const bad = accessProblem(req);
+    const fail = (status, error) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error })); };
+    if (bad) return fail(bad.status, bad.error);
+    if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return fail(415, 'Content-Type: application/json');
+    let body = '';
+    req.on('data', (d) => { body += d; if (body.length > 32 * 1024 * 1024) req.destroy(); });
+    req.on('end', async () => {
+      try {
+        const m = JSON.parse(body);
+        const { buildQcDb } = await import('./qcdb.mjs');
+        const db = buildQcDb(m.run ?? {}, Array.isArray(m.events) ? m.events : []);
+        res.writeHead(200, { 'content-type': 'application/vnd.sqlite3', 'content-length': db.length }); res.end(db);
+      } catch (e) { fail(500, String(e?.message ?? e)); }
+    });
+    return;
+  }
   if (path === '/api/decklink') {
     deckLinkStatus().then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });
     return;

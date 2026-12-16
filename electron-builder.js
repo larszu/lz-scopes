@@ -15,9 +15,13 @@ const elfMachine = (file) => {
   try { readSync(fd, b, 0, 20, 0) } finally { closeSync(fd) }
   return b.readUInt32BE(0) === 0x7f454c46 ? b.readUInt16LE(18) : null
 }
+// THIRD_PARTY_NOTICES.md (scripts/third-party-notices.mjs, regenerated in beforePack) next to ffmpeg
+// in <resources>/ on every OS
+export const NOTICES = { from: 'THIRD_PARTY_NOTICES.md', to: 'THIRD_PARTY_NOTICES.md' }
 const ffmpegResources = (os, filter) => [
   { from: ffmpegDir[os], to: 'ffmpeg', filter },
   { from: 'licenses/ffmpeg', to: 'ffmpeg/licenses' },
+  NOTICES,
 ]
 
 // ArgyllCMS (AGPL-3) is never shipped: the app only calls a user-installed spotread
@@ -47,6 +51,10 @@ const basis = {
   asarUnpack: ['server/resolve_helper.py', 'helpers/bin/**', '**/node_modules/serialport/**', '**/node_modules/@serialport/**', '**/*.node'],
   // no installer without the redistributable ffmpeg (a missing folder would be skipped silently)
   beforePack: async (ctx) => {
+    // the licence notice from THIRD_PARTY.md and the lockfile of this very build; throws on a
+    // licence that needs a decision (GPL/AGPL/SSPL/none in the npm part)
+    const { writeNotices } = await import('./scripts/third-party-notices.mjs')
+    writeNotices()
     const os = { darwin: 'mac', win32: 'win', linux: 'linux' }[ctx.electronPlatformName] ?? null
     if (!os) return
     let dir = ffmpegDir[os]
@@ -113,6 +121,9 @@ const basis = {
     shortcutName: 'LZ Scopes',
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
+    // licence page of the assisted installer (oneClick: false). DRAFT text (Fassung 0.1 from
+    // larszu/lz-lizenz, pending legal review), German and English; UTF-8 with BOM for NSIS.
+    license: 'build/LICENSE-ENTWURF.txt',
   },
   // Linux (AppImage + deb, x64 and arm64). File names without spaces: GitHub turns spaces in asset
   // names into dots, while latest-linux.yml / latest-linux-arm64.yml keep the electron-builder name;

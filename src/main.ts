@@ -22,6 +22,7 @@ import { IDENTITY, classifyWheel, isIdentity, zoomLabel } from './view';
 import type { OutputHost, OutputWindowApi } from './outputView';
 import { defaultScene, findScene, newId, sanitizeScenes, type OverlayScene } from './scene';
 import { connectRemote } from './remote';
+import { qcReportHtml, qcSqlitePayload } from './qcreport';
 import { DEFAULT_ALARM, DEFAULT_QC, QC_LABELS, QC_TYPES, evaluate as evaluateQc, frameFingerprint, qcLog, toCsv, type AlarmSettings, type QcSettings } from './qclog';
 import { GRIDS } from './history';
 import { STRIP_COUNTS, STRIP_STEPS, stripOpts } from './strip';
@@ -1861,6 +1862,8 @@ function panelSettings(p: PanelState): Node[] {
     row(t('tools.qc.brng'), qcNum(q.brng * 100, 0.1, 50, (v) => setQc({ brng: v / 100 })), t('panel.qc.ofPixels'));
     rows.push(hint(t('tools.qc.signalHint')));
     row('', button(t('panel.qc.csv'), () => download(`lz-scopes-qc-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`, toCsv(qcLog.events, p.qcTypes ?? QC_TYPES), 'text/csv;charset=utf-8'), { small: true }),
+      button(t('panel.qc.html'), () => qcReportPrint(qcReportHtml(qcLog.events.filter((e) => (p.qcTypes ?? QC_TYPES).includes(e.type)), qcMeta())), { small: true }),
+      button(t('panel.qc.sqlite'), () => { void qcSqliteExport(p.qcTypes ?? QC_TYPES); }, { small: true }),
       button(t('panel.qc.clear'), () => qcLog.clear(), { small: true }));
   }
   // alarm frame (#182): which QC conditions of this panel's source light it up
@@ -2825,6 +2828,30 @@ function applyLayout(c: LayoutConfig) {
   save(); renderHeader(); refreshHeads(); needClear = true;
 }
 
+/** Header data of the QC report (#303): the source the panel looks at and the bridge's device. */
+function qcMeta() {
+  const a = activeSource();
+  return { source: a ? `${a.kind}${a.info?.codec ? ` · ${a.info.codec.split(' · ')[0]}` : ''}` : '', format: a?.width ? `${a.info?.sourceWidth ?? a.width}×${a.info?.sourceHeight ?? a.height} · ${a.depth} bit · ${Math.round((a.fps || 0) * 10) / 10} fps` : '',
+    transfer: a ? transferLabel(a.transfer) : '', matrix: a?.colorspace ?? '', device: bridgeHealth?.ffmpeg ? `ffmpeg ${bridgeHealth.ffmpeg.version ?? '?'}` : '',
+    version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '' };
+}
+/** Print through a hidden frame: works in the browser and in the desktop app (no pop-up needed). */
+function qcReportPrint(html: string) {
+  const fr = document.createElement('iframe');
+  fr.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0';
+  fr.srcdoc = html;
+  fr.onload = () => { fr.contentWindow?.print(); setTimeout(() => fr.remove(), 60_000); };
+  document.body.append(fr);
+}
+/** Events into a SQLite file; the bridge writes it (node:sqlite), so it has to be running. */
+async function qcSqliteExport(types: readonly string[]) {
+  try {
+    const r = await fetch(`${bridgeUrl().replace(/^ws/, 'http')}/api/qc/sqlite`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(qcSqlitePayload(qcLog.events.filter((e) => types.includes(e.type)), qcMeta())) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    download(`lz-scopes-qc-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.db`, await r.blob(), 'application/vnd.sqlite3');
+  } catch (e) { openModal({ title: t('panel.qc.sqlite'), size: 'sm', body: [h('p', {}, t('panel.qc.sqliteFail', { e: String((e as Error).message ?? e) }))] }); }
+}
 const downloadJson = (obj: unknown, fname: string) => download(fname, JSON.stringify(obj, null, 2), 'application/json');
 /** Choose a layout file and add its configurations; then `done`. */
 function importLayouts(done: () => void = () => {}) {

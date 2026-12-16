@@ -3726,7 +3726,7 @@ const menuActions: MenuActions = {
     panels: () => dock.openIdx().map((i) => state.panels[i].scope),
     // no names or URLs: they can hold addresses and credentials; the codec text of NDI/DeckLink carries the device name
     sources: () => sources.map((s) => ({
-      kind: s.kind, status: s.status, width: s.width, height: s.height, depth: s.depth, fps: s.fps, dropped: s.dropped,
+      kind: s.kind, status: s.status, width: s.width, height: s.height, depth: s.depth, fps: s.fps, dropped: s.dropped, gateStalls: s.gateStalls,
       codec: s.info?.codec?.split(' · ')[0], pixFmt: s.info?.pixFmt,
       sourceSize: s.info?.sourceWidth ? `${s.info.sourceWidth}×${s.info.sourceHeight}` : undefined,
       stats: s.ready ? `${s.statsPerf.path} ${s.statsPerf.ms.toFixed(2)} ms` : undefined,

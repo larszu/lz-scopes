@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20web-1D324F" alt="Platforms" />
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20web-1D324F" alt="Platforms" />
   <img src="https://img.shields.io/badge/license-proprietary%2C%20free%20to%20use-5C6B85" alt="License" />
   <img src="https://img.shields.io/badge/node-%E2%89%A520-132040" alt="Node 20+" />
   <img src="https://img.shields.io/badge/WebGL2-renderer-132040" alt="WebGL2" />
@@ -56,6 +56,29 @@ Scopes that measure instead of guessing: waveform, parade, vectorscope, histogra
 
 Linux packages, iPhone/iPad, Android and the fine print: [details → install](docs/details.md#download-and-install).
 
+## System requirements
+
+| | Requirement |
+|---|---|
+| macOS | 13 Ventura or later, Apple Silicon or Intel (one universal app). Electron 44, on which the app runs, needs macOS 13. |
+| Windows | 10 or 11, x64. There is no build for Windows on ARM. |
+| Linux x64 | glibc 2.38 or later (Ubuntu 24.04, Debian 13, Fedora 39 or later), because of the shipped ffmpeg |
+| Linux arm64 | glibc 2.35 or later (Raspberry Pi 5 with 64-bit Raspberry Pi OS 12, Jetson with JetPack 6, Ubuntu 22.04 or later) |
+| Graphics | WebGL2 with float render targets (`EXT_color_buffer_float` or `EXT_color_buffer_half_float`); without them the app reports it instead of drawing scopes |
+| Processor, memory | No minimum has been measured. *Help → Performance test* checks display, graphics card, processor and ffmpeg on your computer and gives a verdict. |
+| Web edition | A current browser with WebGL2 (test patterns, camera, screen, files) |
+
+Optional hardware and the software it needs (not shipped, installed by you):
+
+| Device | Needs | Tested |
+|---|---|---|
+| Blackmagic DeckLink / UltraStudio | Blackmagic Desktop Video | not tested with hardware; the Windows helper is only compiled |
+| AJA KONA, Io, U-TAP | AJA driver | not tested with hardware |
+| NDI® sources | NDI runtime 6 | not tested with real network sources |
+| Cameras, capture cards (UVC, V4L2), screens | the system's drivers | Windows and Linux on real hardware: not tested |
+
+CI builds the app for macOS, Windows and Linux (x64 and arm64) and runs the end-to-end tests and a start test on Linux. The open hardware tests are collected in [issue #116](https://github.com/larszu/lz-scopes/issues/116).
+
 ## Quick start
 
 1. Start the app – the first source is a test pattern. DeckLink, AJA and NDI inputs the app detects show at the top under *Found*; one click adds them.
@@ -73,7 +96,7 @@ Keys: `1`–`6` layout · `Space` freeze or play · `←`/`→` one frame · `J`
 - **Inputs**: camera, screen, file (through the bridge up to 16 bit, with transport), folder, RTSP, SRT, RIST (with an ffmpeg that has librist; `scripts/rist-test-sender.mjs`), RTMP, NDI, the Windows screen in HDR, DeckLink/UltraStudio, AJA (KONA, Io, U-TAP), SDI VANC (SCTE 104, CEA-608/708 with captions on the picture, OP-47/OP-42 teletext, EDH), ST 2110-20/-22 (JPEG XS)/-30/-40 and 2022-6/-7 received in software, on Linux with kernel or hardware time stamps (RGB/4:4:4/UHD; with pcap, packet timing panel, generator, NMOS), DaVinci Resolve. Interlaced sources with field order and deinterlacing per source.
 - **Measuring properly**: unclipped Y′CbCr (sub-black, super-white; DeckLink/AJA at native width as v210 without ffmpeg), EBU R 103, PQ/HLG in cd/m², the manufacturers' log curves, CST and LUTs per source, scale in %, 8/10 bit, nits or stops.
 - **Matching cameras**: reference camera with ghost trace, colour chart match with ΔE and a matrix proposal, skin tones of every camera in one vectorscope, drift guard, green screen check (evenness, spill, key quality, live key), Touch Shading through the [LZ Camera Bridge](https://github.com/larszu/lz-camera-bridge), directly or over NMOS IS-12, or through a Bitfocus Companion module you installed yourself. Camera colour match that drives the camera itself (Blackmagic REST, Panasonic and Sony CGI, Sony VISCA over IP in the desktop app, bridge, or step-by-step guide) against built-in or imported chart definitions (JSON, kept locally).
-- **On the desk**: alarm frames per panel with a hold time, QC log as CSV, recording with ring buffer and synchronised playback, output window for the second screen, control from Companion.
+- **On the desk**: alarm frames per panel with a hold time, QC log as CSV, HTML/PDF report and SQLite file, recording with ring buffer and synchronised playback, output window for the second screen, control from Companion.
 - **Also**: *Help → Performance test* (display, graphics card, processor, ffmpeg per picture – with a verdict), test patterns (SMPTE, PLUGE, zone plate, HDR, LED wall), display calibration, light meter, clock and time code, audio with loudness, surround star, stereo field per band, sound level (dBA/dBC, Leq) and RTA, ST 337 (Dolby E decoding, AC-3, E-AC-3 + JOC), room meter 7.1.4/9.1.6/22.2, A/V offset over 24 h with a second counter, event log (SNMP traps, automatic pcap on events) and Prometheus metrics of the bridge.
 
 Every feature in detail, including what has been tried on real hardware: **[docs/details.md](docs/details.md)**.
@@ -108,6 +131,8 @@ LZ Scopes measures the decoded picture in software, including unclipped Y′CbCr
 
 ## License
 
-Proprietary, &copy; 2026 Lars Zumpe, all rights reserved. Using the published builds is free; redistribution and derivative works are not ([LICENSE](LICENSE)). Not open source: the code is public to read. Bundled third-party components keep their own licences ([THIRD_PARTY.md](THIRD_PARTY.md)); logo and signet are a trademark and not free to use.
+Proprietary, &copy; 2026 Lars Zumpe, all rights reserved. Using the published builds is free; redistribution and derivative works are not ([LICENSE](LICENSE)). Not open source: the code is public to read. Bundled third-party components keep their own licences ([THIRD_PARTY.md](THIRD_PARTY.md)); every installer carries the full list as `THIRD_PARTY_NOTICES.md` ([generated](THIRD_PARTY_NOTICES.md) by `npm run notices`). Logo and signet are a trademark and not free to use.
+
+**Edition:** this version contains no licence check; every function works without activation. Updates, crash behaviour and the installer's licence page: [details → updates, crashes, licence](docs/details.md#updates-crashes-licence).
 
 NDI® is a registered trademark of Vizrt NDI AB.

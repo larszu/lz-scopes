@@ -38,5 +38,6 @@ describe('FrameGate (helper → ffmpeg, feedback 11/2026)', () => {
     g.offer(); g.offer();
     t = 500; expect(g.offer()).toBe('busy');
     t = 1200; expect(g.offer()).toBe('write');
+    expect(g.stalls).toBe(1);
   });
 });

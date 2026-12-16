@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Plattform-macOS%20%7C%20Windows%20%7C%20Web-1D324F" alt="Plattformen" />
+  <img src="https://img.shields.io/badge/Plattform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Web-1D324F" alt="Plattformen" />
   <img src="https://img.shields.io/badge/Lizenz-propriet%C3%A4r%2C%20kostenlos%20nutzbar-5C6B85" alt="Lizenz" />
   <img src="https://img.shields.io/badge/node-%E2%89%A520-132040" alt="Node 20+" />
 </p>
@@ -54,6 +54,29 @@ Scopes, die messen statt schätzen: Waveform, Parade, Vectorscope, Histogramm, C
 [Neuestes Release](https://github.com/larszu/lz-scopes/releases/latest) für macOS, Windows und Linux (x64 und arm64). Die Desktop-App bringt alles mit, auch ffmpeg – RTSP und SRT laufen sofort. Ohne Installation: [Web-Fassung](https://larszu.github.io/lz-scopes/) (Testbilder, Kamera, Bildschirm, Dateien).
 
 Linux-Pakete, iPhone/iPad, Android und die Feinheiten: [Einzelheiten → Installation](docs/details.de.md#download-und-installation).
+
+## Systemanforderungen
+
+| | Anforderung |
+|---|---|
+| macOS | 13 Ventura oder neuer, Apple Silicon oder Intel (eine Universal-App). Electron 44, auf dem die App läuft, braucht macOS 13. |
+| Windows | 10 oder 11, x64. Für Windows auf ARM gibt es keinen Build. |
+| Linux x64 | glibc 2.38 oder neuer (Ubuntu 24.04, Debian 13, Fedora 39 oder neuer), wegen des mitgelieferten ffmpeg |
+| Linux arm64 | glibc 2.35 oder neuer (Raspberry Pi 5 mit 64-Bit-Raspberry-Pi-OS 12, Jetson mit JetPack 6, Ubuntu 22.04 oder neuer) |
+| Grafik | WebGL2 mit Float-Render-Targets (`EXT_color_buffer_float` oder `EXT_color_buffer_half_float`); fehlen sie, meldet die App das, statt Scopes zu zeichnen |
+| Prozessor, Arbeitsspeicher | Ein Minimum ist nicht gemessen. *Hilfe → Leistungstest* prüft Anzeige, Grafikkarte, Prozessor und ffmpeg auf dem eigenen Rechner und gibt ein Urteil. |
+| Web-Fassung | Ein aktueller Browser mit WebGL2 (Testbilder, Kamera, Bildschirm, Dateien) |
+
+Optionale Hardware und die Software, die sie braucht (nicht mitgeliefert, selbst zu installieren):
+
+| Gerät | Braucht | Geprüft |
+|---|---|---|
+| Blackmagic DeckLink / UltraStudio | Blackmagic Desktop Video | mit Hardware nicht geprüft; der Windows-Helfer ist nur kompiliert |
+| AJA KONA, Io, U-TAP | AJA-Treiber | mit Hardware nicht geprüft |
+| NDI®-Quellen | NDI-Runtime 6 | mit echten Quellen im Netz nicht geprüft |
+| Kameras, Capture-Karten (UVC, V4L2), Bildschirme | die Treiber des Systems | Windows und Linux auf echter Hardware: nicht geprüft |
+
+Die CI baut die App für macOS, Windows und Linux (x64 und arm64) und führt unter Linux die End-to-End-Tests und einen Starttest aus. Die offenen Hardware-Prüfungen sammelt [Issue #116](https://github.com/larszu/lz-scopes/issues/116).
 
 ## Schnellstart
 
@@ -107,6 +130,8 @@ LZ Scopes misst das dekodierte Bild in Software, auch unbeschnittenes Y′CbCr (
 
 ## Lizenz
 
-Proprietär, © 2026 Lars Zumpe, alle Rechte vorbehalten. Nutzung der veröffentlichten Builds ist kostenlos; Weiterverbreitung und abgeleitete Werke sind es nicht ([LICENSE](LICENSE)). Kein Open Source: der Code ist öffentlich zum Lesen. Fremdkomponenten behalten ihre Lizenzen ([THIRD_PARTY.md](THIRD_PARTY.md)), Logo und Signet sind Marke und nicht frei verwendbar.
+Proprietär, © 2026 Lars Zumpe, alle Rechte vorbehalten. Nutzung der veröffentlichten Builds ist kostenlos; Weiterverbreitung und abgeleitete Werke sind es nicht ([LICENSE](LICENSE)). Kein Open Source: der Code ist öffentlich zum Lesen. Fremdkomponenten behalten ihre Lizenzen ([THIRD_PARTY.md](THIRD_PARTY.md)); jeder Installer enthält die vollständige Liste als `THIRD_PARTY_NOTICES.md` ([erzeugt](THIRD_PARTY_NOTICES.md) mit `npm run notices`). Logo und Signet sind Marke und nicht frei verwendbar.
+
+**Edition:** Diese Version enthält keine Lizenzprüfung; jede Funktion läuft ohne Freischaltung. Updates, Absturzverhalten und die Lizenzseite des Installers: [Einzelheiten → Updates, Abstürze, Lizenz](docs/details.de.md#updates-abstürze-lizenz).
 
 NDI® is a registered trademark of Vizrt NDI AB.

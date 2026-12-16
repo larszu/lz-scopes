@@ -51,6 +51,8 @@ export const aboutSection = (order: number): SettingsSection => ({
       p(`© ${new Date().getFullYear()} Lars Zumpe Medienproduktion. ${t('settings.about.own')}`, link(`${REPO}/blob/main/LICENSE`, 'LICENSE'), '.'),
       p(t('settings.about.third'), link(`${REPO}/blob/main/THIRD_PARTY.md`, 'THIRD_PARTY.md'), t('settings.about.licenses')),
       p(t('settings.about.ffmpeg')),
+      p(t('settings.about.edition')),
+      p(t('settings.about.sysreq'), link(`${REPO}/blob/main/docs/${t('settings.about.detailsFile')}#${t('settings.about.sysreqAnchor')}`, t('settings.about.detailsFile')), '.'),
       p('NDI® is a registered trademark of Vizrt NDI AB.'),
       p(t('settings.about.source'), link(REPO, 'github.com/larszu/lz-scopes'), '.'),
     ];

@@ -8,6 +8,7 @@ The README says what LZ Scopes is. This page says what it does in detail: every 
 
 - [Why LZ Scopes](#why-lz-scopes)
 - [Download and install](#download-and-install)
+- [System requirements](#system-requirements)
 - [Quick start](#quick-start)
 - [Build from source](#build-from-source)
 - [Audio](#audio)
@@ -16,6 +17,7 @@ The README says what LZ Scopes is. This page says what it does in detail: every 
 - [Touch Shading](#touch-shading)
 - [Recording](#recording)
 - [Architecture](#architecture)
+- [Updates, crashes, licence](#updates-crashes-licence)
 - [Limits](#limits)
 - [Scope help](#scope-help)
 - [Feedback](#feedback)
@@ -96,6 +98,29 @@ The desktop app contains the bridge and a redistributable ffmpeg 9.0.2 (GPLv3, w
 **iPhone and iPad** (`ios/`, Capacitor): the same app in a native shell, built and started in the iOS Simulator by CI, not yet on real devices and not in the App Store/TestFlight (needs an Apple Developer account). Camera, USB-C capture cards on iPadOS 17, files, Opple via CoreBluetooth; RTSP cameras directly (own RTSP/RTP reception, WebCodecs/VideoToolbox, credentials in the Keychain); other network streams come from a bridge on a computer in the same network (`npm start -- --host 0.0.0.0`), which the app finds via Bonjour. See [docs/ios.md](ios.md).
 
 **Android** (`android/`, Capacitor): the same app as an APK; CI builds an unsigned debug APK, nothing is tested on a device yet. camera, files; network streams from a bridge in the same network. See [docs/android.md](android.md).
+
+## System requirements
+
+| | Requirement |
+|---|---|
+| macOS | 13 Ventura or later, Apple Silicon or Intel (one universal app). Electron 44, on which the app runs, needs macOS 13. |
+| Windows | 10 or 11, x64. There is no build for Windows on ARM. |
+| Linux x64 | glibc 2.38 or later (Ubuntu 24.04, Debian 13, Fedora 39 or later), because of the shipped ffmpeg |
+| Linux arm64 | glibc 2.35 or later (Raspberry Pi 5 with 64-bit Raspberry Pi OS 12, Jetson with JetPack 6, Ubuntu 22.04 or later) |
+| Graphics | WebGL2 with float render targets (`EXT_color_buffer_float` or `EXT_color_buffer_half_float`); without them the app reports it instead of drawing scopes |
+| Processor, memory | No minimum has been measured. *Help → Performance test* checks display, graphics card, processor and ffmpeg on your computer and gives a verdict. |
+| Web edition | A current browser with WebGL2 (test patterns, camera, screen, files) |
+
+Optional hardware and the software it needs (not shipped, installed by you):
+
+| Device | Needs | Tested |
+|---|---|---|
+| Blackmagic DeckLink / UltraStudio | Blackmagic Desktop Video | not tested with hardware; the Windows helper is only compiled |
+| AJA KONA, Io, U-TAP | AJA driver | not tested with hardware |
+| NDI® sources | NDI runtime 6 | not tested with real network sources |
+| Cameras, capture cards (UVC, V4L2), screens | the system's drivers | Windows and Linux on real hardware: not tested |
+
+CI builds the app for macOS, Windows and Linux (x64 and arm64) and runs the end-to-end tests and a start test on Linux. The open hardware tests are collected in [issue #116](https://github.com/larszu/lz-scopes/issues/116).
 
 ## Quick start
 
@@ -244,12 +269,20 @@ go into a link. Several windows on one bridge: open the app with `?window=<name>
 Event log: SNMP traps, permanent PTP/RTP monitor and automatic pcap save on an event are set in the log's
 settings block (docs/control-api.md).
 
+## Updates, crashes, licence
+
+**Updates.** The Linux AppImage updates itself: after the start it checks the GitHub release (`latest-linux.yml`), downloads a newer version in the background, says so in a system notification and installs it when you quit. The deb, macOS and Windows have no automatic update: download the newer installer from the [release page](https://github.com/larszu/lz-scopes/releases/latest) and install it over the old one (deb: `sudo apt install ./lz-scopes-<version>-amd64.deb`). `LZS_NO_UPDATE=1` switches the AppImage update off.
+
+**Crashes.** If the window's page stops (graphics driver, out of memory, killed process), a dialog names the reason and offers *Reload* or *Quit*. If the page cannot start at all, the window shows the error and a *Reload* button. An unexpected error in the background part of the app (bridge, ffmpeg control) shows Electron's error box; the app keeps running. Warnings and errors end up in the report of *Help → Send Feedback …*. A display profile the app switched is restored on the next start after a crash.
+
+**Licence.** LZ Scopes is proprietary ([LICENSE](../LICENSE)). This version contains no licence check; every function works without activation. Every installer contains `THIRD_PARTY_NOTICES.md` in its resources folder (macOS: *LZ Scopes.app/Contents/Resources*, Windows and Linux: `resources/` in the program folder) with all third-party components and their licences; ffmpeg runs as a separate program under GPL-3.0-or-later, its source is attached to every release. The Windows installer (assisted, with a choice of folder) shows a licence page with the **draft** of the future licence terms (version 0.1, German and English, marked as a draft); the macOS DMG, the AppImage and the deb show no licence page.
+
 ## Limits
 
 - Only bridge streams in *16 bit Y′CbCr* mode and the 16-bit patterns keep sub-black and super-white; 8 / 16 bit R′G′B′ streams and browser sources are clipped to 0-100 %, the R 103 check then says so.
 - The R 103 check runs on the analysis picture; with a scaled analysis width it is not normative (set width to native).
 - Output windows render above 8 bit where the browser allows it (pattern window: float16 canvas with exact 10-bit codes, `R` switches levels 0–100 % / codes 1:1 for a legal-range monitor; scope windows: RGBA16F WebGL buffer). The window shows what the pipeline delivers; whether the display link carries 10 bit is not known – use the *10-bit ramp* banding test or a capture. A 10-bit stream (`codec=hevc10|hevc422|v210|prores`, v210 bit-exact) goes through the bridge. See [docs/research/10bit-ausgabe.md](research/10bit-ausgabe.md).
-- No AJA input. NDI only with the NDI runtime installed, no sound, untested with real network sources. DeckLink only through our own helper (ffmpeg's own DeckLink device is "nonfree" and cannot be redistributed); it ships with the desktop app but has never run with hardware, and the Windows helper has only been compiled. Audio from the browser is limited to 2 channels (more only through the bridge). Not tested yet: multichannel interfaces and Dante on real hardware, the bridge on Windows, the A/V offset against a real camera.
+- AJA only through our own helper, which ships with the desktop app but has not run with hardware yet. NDI only with the NDI runtime installed, no sound, untested with real network sources. DeckLink only through our own helper (ffmpeg's own DeckLink device is "nonfree" and cannot be redistributed); it ships with the desktop app but has never run with hardware, and the Windows helper has only been compiled. Audio from the browser is limited to 2 channels (more only through the bridge). Not tested yet: multichannel interfaces and Dante on real hardware, the bridge on Windows, the A/V offset against a real camera.
 - Browser sources (camera, screen, a file on the browser path) are always 8 bit and pass through the browser's colour management. A file through the bridge (`file:<name>`, desktop app) keeps its own depth instead; it plays, pauses and steps like the browser path, but reverse is as quick as the file decodes (intra codecs at once, long-GOP one decoder start per frame).
 - Recording: tested with lavfi test patterns (ProRes, HEVC via VideoToolbox), network copy over UDP/MPEG-TS and MediaRecorder in the desktop app. Not tested: NVENC, Quick Sync and VAAPI, DeckLink and NDI recording with real hardware, the bridge on Windows (segment list through a file, stop without SIGINT). NDI arrives decoded from the helper and is therefore re-encoded, not copied. With the own RTP reception and with a separate sound process the bridge records the picture only. The ring buffer exists for bridge sources only. Playback shows the picture only; browser recordings (WebM without a fixed frame rate) are paced at an assumed 30 fps.
 

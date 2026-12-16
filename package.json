@@ -12,6 +12,7 @@
     "test:e2e": "vite build && node scripts/build-camera-bridge.mjs --optional && playwright test -c e2e/playwright.config.ts",
     "typecheck": "tsc --noEmit",
     "lang:check": "node scripts/lang-check.mjs",
+    "notices": "node scripts/third-party-notices.mjs",
     "build:helpers": "node scripts/build-helpers.mjs",
     "electron:dev": "node scripts/build-camera-bridge.mjs && vite build && electron .",
     "ffmpeg:fetch": "node scripts/ffmpeg-fetch.mjs",

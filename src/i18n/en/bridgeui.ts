@@ -51,6 +51,7 @@ export default {
   'bridgeui.ndiTitle': 'NDI® sources on the network via the bridge\'s NDI helper (8 bit UYVY or 16 bit P216). Needs the NDI Runtime (NDI Tools, ndi.video).',
   'bridgeui.ndiUnavailable': 'NDI not available – {why}',
   'bridgeui.ndiNeeds': 'NDI Runtime required (ndi.video)',
+  'bridgeui.ndiMeta': 'NDI metadata of the sender',
   'bridgeui.ndiVia': 'NDI® via the NDI Runtime',
   'bridgeui.wincapTitle': 'The screen of the bridge computer exactly as Windows sends it to the display (DXGI Desktop Duplication): HDR as scRGB 16 bit, converted to PQ, or 8 bit SDR. Windows only.',
   'bridgeui.wincapUnavailable': 'HDR screen capture not available – {why}',

@@ -25,6 +25,7 @@ import { connectRemote } from './remote';
 import { qcReportHtml, qcSqlitePayload } from './qcreport';
 import { DEFAULT_ALARM, DEFAULT_QC, QC_LABELS, QC_TYPES, evaluate as evaluateQc, frameFingerprint, qcLog, toCsv, type AlarmSettings, type QcSettings } from './qclog';
 import { GRIDS } from './history';
+import { parseNdiMeta } from './ndiMeta';
 import { STRIP_COUNTS, STRIP_STEPS, stripOpts } from './strip';
 import { CUBE_SPACE_LABELS, DEFAULT_CUBE, type CubeSettings, type CubeSpace } from './cube';
 import { DEFAULT_SURFACE, SURFACE_RES, TOP_VIEW, type SurfaceAxis, type SurfaceSettings } from './hecto';
@@ -2434,6 +2435,18 @@ function updateSourceText() {
     if (el && el.textContent !== s.message) el.textContent = s.message;
     const fm = document.querySelector<HTMLElement>(`[data-fmt="${s.id}"]`), ft = s.status === 'error' ? t('main.src.error') : shortFormat(s);
     if (fm && fm.textContent !== ft) fm.textContent = ft;
+    // NDI metadata (#306): at most four updates a second come from the helper; show them as they are
+    const box = document.querySelector<HTMLElement>(`[data-ndimeta-box="${s.id}"]`);
+    if (box) {
+      box.style.display = s.ndiMeta ? '' : 'none';
+      const xml = s.ndiMeta?.xml ?? '', pre = box.querySelector<HTMLElement>('pre'), fields = box.querySelector<HTMLElement>('[data-ndimeta-fields]');
+      if (pre && pre.dataset.src !== xml) {
+        pre.dataset.src = xml;
+        const m = parseNdiMeta(xml);
+        pre.textContent = m.pretty;
+        if (fields) fields.textContent = m.fields.map(([k, v]) => `${k}: ${v}`).join(' · ');
+      }
+    }
   }
 }
 

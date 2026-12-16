@@ -258,6 +258,8 @@ export class Source {
   nominalFps = 0;
   dropped = 0;
   frozen = false;
+  /** newest NDI metadata frame (XML) of an NDI source (#306) */
+  ndiMeta: { xml: string; at: number } | null = null;
   /** times the bridge's picture gate released a stuck ffmpeg by timeout (server/helper-input.mjs) */
   gateStalls = 0;
   stats: Stats | null = null;
@@ -695,6 +697,8 @@ export class Source {
           // no onChange() here: the playhead arrives every second, and rebuilding the source list
           // that often tears the transport buttons out from under the pointer. updateTransport()
           // (src/main.ts) keeps slider, time code and the play button up to date on every frame.
+        } else if (msg.type === 'ndimeta') {
+          this.ndiMeta = { xml: String(msg.xml ?? '').slice(0, 16384), at: performance.now() };
         } else if (msg.type === 'tc') {
           this.tc = { ...msg, at: performance.now() };
         } else if (msg.type === 'sadm') {

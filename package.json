@@ -69,6 +69,7 @@
   "homepage": "https://github.com/larszu/lz-scopes",
   "license": "SEE LICENSE IN LICENSE",
   "overrides": {
-    "tar": "^8.0.2"
+    "tar": "^8.0.2",
+    "node-gyp": "^13.2.0"
   }
 }

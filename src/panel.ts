@@ -35,7 +35,7 @@ import { DEFAULT_SURFACE, SURFACE_AXIS_ID, drawSurfaceGraticule, surfaceValue, t
 import { DEFAULT_CRT, PHOSPHORS, type CrtSettings } from './crt';
 import { STAGE_LABELS, autoPeaks, baseOf, chainOf, stageView, type Stage } from './chain';
 import { clockOpts, drawClockOverlay, drawClockPanel, type ClockOptions } from './clock/panel';
-import { GREEN_DEFAULT, targetSignal } from './match/core';
+import { GREEN_DEFAULT, hexLine, targetSignal } from './match/core';
 import { drawMatchPanel, matchSignature, type MatchSettings } from './match/panel';
 import { cropPlan, regionOf } from './match/crop';
 import { drawDriftPanel, driftSignature, type DriftSettings } from './match/driftPanel';
@@ -700,7 +700,7 @@ export function panelSignature(p: PanelState, src: Source | null, body: Rect, o:
   // the frame has to be redrawn when the state changes, even if nothing else did (#182)
   const alarm = p.alarm?.on ? `|A${alarmOf(p, src)}` : '';
   if (src) src = stageView(src, p.stage ?? o.stage ?? 'signal');
-  const s = src ? `${chainOf(src)?.sig ?? ''}:${src.id}:${src.frameSeq}:${src.status}:${src.message}:${src.width}x${src.height}:${src.colorspace}:${src.transfer}:${src.gamut}:${src.hlgLw}:${src.probe?.x},${src.probe?.y}:${src.roi?.join(',')}:${src.faceMode}:${src.faces.map((f) => f.id + '/' + f.box.join(',')).join(';')}:${[...src.faceSel].join(',')}:${p.scope === 'hist' || p.scope === 'stats' ? src.statsVersion : ''}${p.scope === 'timeline' ? `h${src.history.version}` : ''}${p.scope === 'match' ? matchSignature(p.match, src, matchCtx(o)) : ''}` : '-';
+  const s = src ? `${chainOf(src)?.sig ?? ''}:${src.id}:${src.frameSeq}:${src.status}:${src.message}:${src.width}x${src.height}:${src.colorspace}:${src.transfer}:${src.gamut}:${src.hlgLw}:${src.probe?.x},${src.probe?.y}:${src.extraProbes.map((q) => `${q.x},${q.y}`).join(';')}:${src.roi?.join(',')}:${src.faceMode}:${src.faces.map((f) => f.id + '/' + f.box.join(',')).join(';')}:${[...src.faceSel].join(',')}:${p.scope === 'hist' || p.scope === 'stats' ? src.statsVersion : ''}${p.scope === 'timeline' ? `h${src.history.version}` : ''}${p.scope === 'match' ? matchSignature(p.match, src, matchCtx(o)) : ''}` : '-';
   const bs = p.scope === 'picture' && src && p.ab && p.ab.mode !== 'off' ? abSource(p.ab.b, src, p, o) : null;
   const abSig = bs ? `|B${bs.id}:${bs.frameSeq}:${bs.status}:${chainOf(bs)?.sig ?? ''}` : '';
   const { displayFps, ...rest } = o;
@@ -1110,6 +1110,20 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
       ctx.beginPath(); ctx.moveTo(x - 10, y); ctx.lineTo(x - 3, y); ctx.moveTo(x + 3, y); ctx.lineTo(x + 10, y);
       ctx.moveTo(x, y - 10); ctx.lineTo(x, y - 3); ctx.moveTo(x, y + 3); ctx.lineTo(x, y + 10); ctx.stroke();
       drawTextBox(ctx, frame.x + frame.w - 6, frame.y + 6, [...probeLines(src, probeRgb, p.unit ?? o.unit), ...deLines(src, probeRgb, o)], 'right');
+    }
+    if (src.probe && src.extraProbes.length && src.width) {
+      // more measuring points (#305): numbered markers, values in a table under the main point's box
+      ctx.font = '11px ui-monospace, Menlo, monospace'; ctx.textBaseline = 'middle';
+      const rows: string[] = [];
+      src.extraProbes.forEach((q, i) => {
+        const x = r.x + ((q.x + 0.5) / src.width) * r.w, y = r.y + ((q.y + 0.5) / src.height) * r.h, n = i + 2;
+        ctx.strokeStyle = '#ffd400'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#ffd400'; ctx.textAlign = 'left'; ctx.fillText(String(n), x + 9, y);
+        const v = src.readPixel(q.x, q.y);
+        if (v) { const yy = ycbcr(v[0], v[1], v[2], src.colorspace).y; rows.push(`${n}  Y′ ${(yy * 100).toFixed(1)}  R ${(v[0] * 100).toFixed(1)} G ${(v[1] * 100).toFixed(1)} B ${(v[2] * 100).toFixed(1)}  ${hexLine(v, src)}`); }
+      });
+      if (rows.length) drawTextBox(ctx, frame.x + frame.w - 6, frame.y + frame.h - 6 - rows.length * 15, rows, 'right');
     }
     if (o.frozen) drawTextBox(ctx, frame.x + 6, frame.y + 6, [t('panel.draw.frozen')]);
     if (p.fpsOverlay) drawTextBox(ctx, frame.x + 6, frame.y + (o.frozen ? 30 : 6), [t('panel.draw.fps', { video: src.fps, shown: o.displayFps, dropped: src.dropped })]);

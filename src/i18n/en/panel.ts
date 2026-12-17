@@ -202,7 +202,7 @@ export default {
   'panel.hdrTitle': 'How the picture view shows HDR (PQ/HLG) and log on an SDR display: BT.2408 hybrid linear (reference white ≈ 93 %, highlights via the BT.2390 EETF) or BT.2446 Method A. The scopes always measure the signal.',
   'panel.audioBarTitle': 'Level per channel (−60 … 0 dBFS, marks −18 and −1) and short-term loudness at the right edge of the picture when the source has audio',
   'panel.audioBar': 'Compact level bar',
-  'panel.pictureHint': 'Click = measuring point, drag = measuring frame, right-click clears.',
+  'panel.pictureHint': 'Click = measuring point, Shift+click = another point (up to 9), drag = measuring frame, right-click clears (on a point only that one).',
   'panel.histSplit': 'Separate',
   'panel.log': 'logarithmic',
   'panel.roiOffTitle': 'Switch off measuring frame/face tracking (also: ✕ on the frame, right-click, Esc)',

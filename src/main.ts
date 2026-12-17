@@ -25,6 +25,7 @@ import { connectRemote } from './remote';
 import { qcReportHtml, qcSqlitePayload } from './qcreport';
 import { DEFAULT_ALARM, DEFAULT_QC, QC_LABELS, QC_TYPES, evaluate as evaluateQc, frameFingerprint, qcLog, toCsv, type AlarmSettings, type QcSettings } from './qclog';
 import { GRIDS } from './history';
+import { addProbe, nearestProbe } from './probes';
 import { STRIP_COUNTS, STRIP_STEPS, stripOpts } from './strip';
 import { CUBE_SPACE_LABELS, DEFAULT_CUBE, type CubeSettings, type CubeSpace } from './cube';
 import { DEFAULT_SURFACE, SURFACE_RES, TOP_VIEW, type SurfaceAxis, type SurfaceSettings } from './hecto';
@@ -1577,7 +1578,7 @@ function panelElement(idx: number): HTMLElement {
     attachSkinDrag(p(), body);
     // long press (touch, pen) = the panel's ⚙ settings (#185)
     attachLongPress(el, body, () => views.get(idx)?.pop?.open(), () => shading.owns(p().scope));
-    body.addEventListener('contextmenu', (e) => { e.preventDefault(); const s = panelSource(p()); if (s) { s.probe = null; s.roi = null; s.faceMode = 'off'; refreshHeads(); } });
+    body.addEventListener('contextmenu', (e) => { e.preventDefault(); const s = panelSource(p()); if (s) { const hit = s.width ? probeAt(s, e, body) : -1; if (hit >= 0) s.extraProbes = s.extraProbes.filter((_, i) => i !== hit); else { s.probe = null; s.extraProbes = []; s.roi = null; s.faceMode = 'off'; } refreshHeads(); } });
     v = { idx, el, head, body, blit, overlay, zoom };
     views.set(idx, v);
     fillHead(v);
@@ -2345,7 +2346,7 @@ function attachPointer(p: PanelState, body: HTMLElement) {
     fx = Math.min(1, Math.max(0, fx)); fy = Math.min(1, Math.max(0, fy));
     return { x: Math.min(s.width - 1, Math.floor(fx * s.width)), y: Math.min(s.height - 1, Math.floor(fy * s.height)) };
   };
-  let start: { x: number; y: number; cx: number; cy: number; roi: Source['roi'] } | null = null;
+  let start: { x: number; y: number; cx: number; cy: number; roi: Source['roi']; shift?: boolean } | null = null;
   // drag the A/B split line or the overlay legend instead of probe / ROI
   let drag: { kind: 'split' } | { kind: 'legend'; dx: number; dy: number; w: number; h: number } | null = null;
   const local = (e: PointerEvent) => { const b = body.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top, b }; };
@@ -2384,7 +2385,7 @@ function attachPointer(p: PanelState, body: HTMLElement) {
       }
     }
     if (!pt) return;
-    start = { ...pt, cx: e.clientX, cy: e.clientY, roi: s.roi };
+    start = { ...pt, cx: e.clientX, cy: e.clientY, roi: s.roi, shift: e.shiftKey };
     try { body.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
   });
   body.addEventListener('pointermove', (e) => {
@@ -2397,7 +2398,7 @@ function attachPointer(p: PanelState, body: HTMLElement) {
   });
   body.addEventListener('pointerup', (e) => {
     const s = panelSource(p);
-    if (start && s && Math.hypot(e.clientX - start.cx, e.clientY - start.cy) < 5) s.probe = { x: start.x, y: start.y };
+    if (start && s && Math.hypot(e.clientX - start.cx, e.clientY - start.cy) < 5) { if (start.shift && s.probe) s.extraProbes = addProbe(s.extraProbes, { x: start.x, y: start.y }); else s.probe = { x: start.x, y: start.y }; }
     else if (start && s?.roi) { s.faceMode = 'off'; s.faces = []; s.faceSel.clear(); refreshHeads(); offerFaceTracking(s, body); }
     start = null;
   });
@@ -3169,6 +3170,11 @@ function activeSource(): Source | null {
   for (const v of openViews()) { const s = panelSource(state.panels[v.idx]); if (s) count.set(s, (count.get(s) ?? 0) + 1); }
   return [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? sources[0] ?? null;
 }
+/** Index of the extra measuring point under the mouse (#305), or -1. */
+function probeAt(s: Source, e: MouseEvent, body: HTMLElement): number {
+  const r = body.getBoundingClientRect();
+  return nearestProbe(s.extraProbes, ((e.clientX - r.left) / r.width) * s.width, ((e.clientY - r.top) / r.height) * s.height, (14 / r.width) * s.width);
+}
 const maximizedPanel = () => { const p = dock.api.panels.find((x) => x.api.isMaximized()); return p ? panelIdx(p.id) + 1 : null; };
 
 // Control API (docs/control-api.md): errors are API answers for Companion and scripts, in English.
@@ -3564,7 +3570,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'm' || e.key === 'M') markAll();
   else if (e.key === 'p' || e.key === 'P') saveRings();
   else if (e.key === 'c' || e.key === 'C') setStage(STAGES[(STAGES.indexOf(state.stage ?? 'signal') + 1) % STAGES.length]);
-  else if (e.key === 'Escape') { if (narrowQuery.matches && drawerOpen) { toggleSidebar(false); $('#toggle-side').focus(); } else if (dock.api.hasMaximizedGroup()) dock.exitMaximized(); else { sources.forEach((s) => { s.probe = null; s.roi = null; s.faceMode = 'off'; }); refreshHeads(); } }
+  else if (e.key === 'Escape') { if (narrowQuery.matches && drawerOpen) { toggleSidebar(false); $('#toggle-side').focus(); } else if (dock.api.hasMaximizedGroup()) dock.exitMaximized(); else { sources.forEach((s) => { s.probe = null; s.extraProbes = []; s.roi = null; s.faceMode = 'off'; }); refreshHeads(); } }
 });
 
 // LUTs referenced by saved chains come back from the browser's LUT store

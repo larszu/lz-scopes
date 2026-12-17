@@ -203,7 +203,7 @@ export default {
   'panel.hdrTitle': 'Wie die Bildansicht HDR (PQ/HLG) und Log auf einem SDR-Display zeigt: BT.2408 hybrid-linear (Referenzweiß ≈ 93 %, Lichter per BT.2390-EETF) oder BT.2446 Methode A. Die Scopes messen immer das Signal.',
   'panel.audioBarTitle': 'Pegel je Kanal (−60 … 0 dBFS, Marken −18 und −1) und Short-term-Lautheit am rechten Bildrand, wenn die Quelle Ton hat',
   'panel.audioBar': 'Kompakter Pegelbalken',
-  'panel.pictureHint': 'Klick = Messpunkt, Ziehen = Messrahmen, Rechtsklick löscht.',
+  'panel.pictureHint': 'Klick = Messpunkt, Umschalt+Klick = weiterer Punkt (bis 9), Ziehen = Messrahmen, Rechtsklick löscht (auf einem Punkt nur diesen).',
   'panel.histSplit': 'Getrennt',
   'panel.log': 'logarithmisch',
   'panel.roiOffTitle': 'Messrahmen/Gesichtsverfolgung ausschalten (auch: ✕ am Rahmen, Rechtsklick, Esc)',

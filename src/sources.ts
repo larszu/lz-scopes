@@ -499,6 +499,8 @@ export class Source {
     return out;
   }
   probe: { x: number; y: number } | null = null;
+  /** more measuring points set with Shift+click, at most 8 besides `probe` (#305); source pixels */
+  extraProbes: { x: number; y: number }[] = [];
   /** Region of interest in source pixels [x0, y0, x1, y1). */
   roi: [number, number, number, number] | null = null;
   /**

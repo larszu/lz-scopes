@@ -20,6 +20,7 @@ import { LUMA } from '../color';
 import { traceLevels } from '../ghost';
 import { LOOP_DEFAULTS, converged, loopErrors, loopStep, worstError } from '../match/loop';
 import { button, checkbox, disclosure, h, hint, iconButton, link, restoreFocus, select, textInput } from '../ui';
+import { gesperrtFunktion, gesperrtText } from '../lizenz';
 
 const BRIDGE_DOWNLOAD = 'https://github.com/larszu/lz-camera-bridge/releases';
 
@@ -160,6 +161,9 @@ export class ShadingControl {
   async openCameras() {
     await this.ensureBridge();
     const cm = this.link.companion;
+    // Free/Pro: cameras through Companion are Pro (companion), through the LZ Camera Bridge too (camera-bridge)
+    const pf = cm ? 'companion' : 'camera-bridge';
+    if (gesperrtFunktion(pf)) { this.host.hud(gesperrtText(pf)); return; }
     if (cm) {
       const { openCompanionDialog } = await import('./companionDialog');
       openCompanionDialog(cm, this.scopesHttp(), (n) => { if (!this.open) this.toggleBar(true); void this.setTarget(n); });

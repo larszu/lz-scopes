@@ -87,7 +87,9 @@ async function createWindow() {
   // System display profile / monitor mode (#17): restored on quit and after a crash.
   setupDisplayProfiles(ipcMain, app);
   // Built-in camera bridge for Touch Shading (electron/cameraBridge.cjs): starts when wanted
-  setupCameraBridge(ipcMain, app);
+  // Free/Pro: the built-in camera bridge is Pro (camera-bridge); same gate as the bridge (server/lizenz.mjs)
+  const lizenz = await import(pathToFileURL(path.join(__dirname, '..', 'server', 'lizenz.mjs')).href);
+  setupCameraBridge(ipcMain, app, { sperre: () => lizenz.sperre('camera-bridge') });
   setupVisca(ipcMain);
   // feedback report: hardware, OS and GPU – no host name, user name or paths
   ipcMain.handle('lzs:sysinfo', async () => {

@@ -18,6 +18,8 @@ const COMPANION = { ws: 9701, http: 9702 };
 const bundle = path.join(__dirname, 'camera-bridge.cjs');
 
 let server = null;
+/** @type {{ sperre?: () => { message: string } | null }} */
+let gate = {};
 /** @type {{ state: 'off' | 'running' | 'external' | 'missing' | 'busy' | 'failed', port: number, version: string, message?: string, configDir?: string }} */
 let status = { state: 'off', port: PORT, version: '' };
 
@@ -57,6 +59,9 @@ function hasCameras(configDir) {
 let starting = null;
 /** Start (once); resolves to the status. */
 function start(configDir) {
+  // Free/Pro (server/lizenz.mjs): Pro function camera-bridge; nothing starts while it is locked
+  const lock = gate.sperre?.();
+  if (lock && !server) return Promise.resolve({ ...status, state: 'failed', message: lock.message });
   if (server || status.state === 'external') return Promise.resolve(status);
   starting ??= (async () => {
     const version = bundleVersion();
@@ -100,8 +105,10 @@ function stop() {
  * IPC for the page (preload: lzsDesktop.cameraBridge) and the start at launch when cameras exist.
  * @param {import('electron').IpcMain} ipcMain
  * @param {import('electron').App} app
+ * @param {{ sperre?: () => { message: string } | null }} [lizenz] Free/Pro gate of the app
  */
-function setupCameraBridge(ipcMain, app) {
+function setupCameraBridge(ipcMain, app, lizenz = {}) {
+  gate = lizenz;
   const configDir = path.join(app.getPath('userData'), 'camera-bridge');
   ipcMain.handle('lzs:camera-bridge-status', () => status);
   ipcMain.handle('lzs:camera-bridge-start', () => start(configDir));

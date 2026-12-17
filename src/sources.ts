@@ -25,6 +25,7 @@ import { t } from './i18n';
 import { bridgeMessage } from './i18n/bridgeMessage';
 import { streamRoute } from './streamRoute';
 import { FrameHistory, pickFrame } from './record/sync';
+import { funktionFuerUrl, gesperrtFunktion, gesperrtKurz } from './lizenz';
 
 export { meanLuma };
 
@@ -617,7 +618,19 @@ export class Source {
   /** counts connect attempts, so a late answer of an earlier one is ignored */
   private connectSeq = 0;
 
+  /**
+   * Free/Pro (src/lizenz.ts): a Pro input while the licence duty is on and no licence is there
+   * does not start. The source and its settings stay; the card says why.
+   */
+  private proGesperrt(f: string | null): boolean {
+    if (!f || !gesperrtFunktion(f)) return false;
+    this.stop();
+    this.set('error', gesperrtKurz(f));
+    return true;
+  }
+
   connectStream(url: string, bridge: string) {
+    if (this.proGesperrt(funktionFuerUrl(url))) { this.url = url; return; }
     this.stop();
     this.url = url;
     this.set('connecting', t('source.status.connecting'));
@@ -950,6 +963,7 @@ export class Source {
    * exports/stills from Resolve, Lightroom, Capture One.
    */
   async startFolder() {
+    if (this.proGesperrt('datei-8bit')) return;
     this.stop();
     const picker = (window as unknown as { showDirectoryPicker?: (o?: object) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
     if (!picker) { this.set('error', t('source.status.folderNeedsChrome')); return; }
@@ -983,6 +997,7 @@ export class Source {
   }
 
   async startCapture(kind: 'webcam' | 'screen', deviceId?: string, desktopId?: string) {
+    if (this.proGesperrt(kind === 'webcam' ? 'kamera' : 'bildschirm')) return;
     this.stop();
     this.set('connecting', t('source.status.waitPermission'));
     try {
@@ -1007,6 +1022,7 @@ export class Source {
   }
 
   async openFile(file: File) {
+    if (this.proGesperrt('datei-8bit')) return;
     this.stop();
     this.objectUrl = URL.createObjectURL(file);
     this.name = file.name;
@@ -1045,6 +1061,7 @@ export class Source {
 
   /** Play a video from a URL (cached test videos, lzs-media://, #52); CORS keeps WebGL readable. */
   async openVideoUrl(url: string, name: string) {
+    if (this.proGesperrt('testbild')) return;
     this.stop();
     this.name = name;
     const v = document.createElement('video');
@@ -1062,6 +1079,7 @@ export class Source {
 
   /** Generate a test pattern into a canvas; animated patterns redraw at 25 fps. */
   async startPattern() {
+    if (this.proGesperrt('testbild')) return;
     this.stop();
     const { id, width, height, label } = this.pattern;
     const def = patternById(id);
@@ -1157,8 +1175,9 @@ export class Source {
 
   /** Audio-only source: audio device, audio file, the generator loop-back or a bridge audio device. */
   async startAudio(file?: File, bridge?: string) {
-    this.stop();
     const inp = this.audioIn;
+    if (inp.mode !== 'bridge' && this.proGesperrt(inp.mode === 'generator' ? 'testbild' : inp.mode === 'file' ? 'datei-8bit' : 'kamera')) return;
+    this.stop();
     if (inp.mode === 'bridge') {
       if (!inp.bridgeUrl) { this.set('idle', t('source.status.chooseDevice')); return; }
       if (!bridge) { this.set('error', t('source.status.bridgeNotConnected')); return; }

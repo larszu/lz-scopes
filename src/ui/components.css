@@ -88,6 +88,10 @@ details.disclosure[open] > summary { color: var(--text); }
 .chip.warn { background: var(--warn-bg); color: var(--warn-text); }
 .chip.ok { color: var(--ok); }
 .chip.bad { color: var(--err); }
+/* Free/Pro (src/lizenz.ts): quiet mark next to a Pro function; locked it reads "🔒 In Pro" */
+.pro-marke { margin-left: 6px; font-size: var(--fs-xs); padding: 0 5px; border: 1px solid var(--line-2); border-radius: var(--radius); opacity: .7; font-weight: 400; white-space: nowrap; }
+.pro-marke.zu { opacity: 1; border-color: var(--line-3); }
+[data-pro]::after { content: attr(data-pro); margin-left: 6px; font-size: var(--fs-xs); padding: 0 5px; border: 1px solid var(--line-2); border-radius: var(--radius); opacity: .7; font-weight: 400; }
 .dot { display: inline-block; width: 8px; height: 8px; background: var(--dot-idle); flex: none; border-radius: var(--dot-radius); transform: skewX(var(--dot-skew)); }
 .dot[data-status='live'] { background: var(--ok); box-shadow: var(--live-glow); }
 .dot[data-status='connecting'] { background: var(--warn); }

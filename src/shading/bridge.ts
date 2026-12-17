@@ -5,6 +5,7 @@
 import { capsKey, type Paint, type PaintField } from './model';
 import { T } from './text';
 import { cameraDataOf, tallyOf, type CameraData } from './guide';
+import { gesperrtFunktion, gesperrtText } from '../lizenz';
 
 export interface BridgeCamera {
   cameraNumber: number;
@@ -57,6 +58,8 @@ export class CameraBridgeLink {
   }
 
   connect() {
+    // Free/Pro: the LZ Camera Bridge functions are Pro; locked, the link stays off and says why
+    if (gesperrtFunktion('camera-bridge')) { this.lastError = gesperrtText('camera-bridge'); this.status = 'closed'; this.onChange(); return; }
     this.wanted = true;
     if (this.ws) return;
     this.status = 'connecting';

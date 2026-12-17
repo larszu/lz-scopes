@@ -3,6 +3,8 @@
 LZ Scopes' own code is proprietary (© Lars Zumpe, see [LICENSE](LICENSE)). The components below keep their own licences; this licence covers only the parts authored by Lars Zumpe.
 Die Komponenten unten behalten ihre eigenen Lizenzen.
 
+Every desktop installer ships this list together with a table of all npm packages in the app, generated from `package-lock.json`, as `THIRD_PARTY_NOTICES.md` in its resources folder (`npm run notices`, [scripts/third-party-notices.mjs](scripts/third-party-notices.mjs)).
+
 ## Shipped in the app or the web build
 
 | Component | Version | Licence | Where | Note |

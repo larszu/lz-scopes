@@ -93,7 +93,7 @@ export const HELPER_INPUT_FLAGS = ['-flags', 'low_delay', '-thread_type', 'slice
 export class FrameGate {
   constructor({ max = 2, fps = 0, limit = 0, stallMs = 1000, now = () => Date.now() } = {}) {
     this.max = max; this.ratio = limit > 0 && fps > limit ? limit / fps : 1; this.stallMs = stallMs; this.now = now;
-    this.inFlight = 0; this.acc = 0; this.last = now();
+    this.inFlight = 0; this.acc = 0; this.last = now(); this.stalls = 0;
   }
   /** A picture arrives from the helper: 'write' it to ffmpeg, skip it for the 'rate' cap, or drop it ('busy'). */
   offer() {
@@ -104,7 +104,7 @@ export class FrameGate {
     }
     if (this.inFlight >= this.max) {
       if (this.now() - this.last < this.stallMs) return 'busy';
-      this.inFlight = 0;
+      this.inFlight = 0; this.stalls++;
     }
     if (this.inFlight === 0) this.last = this.now();
     this.inFlight++;
@@ -498,7 +498,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
     self.stdin.end();
   });
   const stats = setInterval(() => {
-    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, ...(status ? toMsg(status) : {}), ...(helperStats ? { helper: helperStats } : {}), ...(phase?.report() ? { phase: phase.report() } : {}), ...(recorder?.active ? { rec: recorder.status() } : {}), ...(recorder?.ringActive ? { ring: recorder.ringStatus() } : {}) }));
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, gateStalls: gate.stalls, ...(status ? toMsg(status) : {}), ...(helperStats ? { helper: helperStats } : {}), ...(phase?.report() ? { phase: phase.report() } : {}), ...(recorder?.active ? { rec: recorder.status() } : {}), ...(recorder?.ringActive ? { ring: recorder.ringStatus() } : {}) }));
   }, 1000);
   ws.on('close', () => { closed = true; clearInterval(stats); recorder?.ended('closed'); stopFf(); helper.kill('SIGTERM'); });
 }

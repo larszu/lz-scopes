@@ -9,6 +9,7 @@ const { setAppMenu } = require('./menu.cjs');
 const { text, setLang } = require('./i18n.cjs');
 const { registerScheme, setupTestVideos } = require('./testVideos.cjs');
 const { setupUpdater } = require('./updater.cjs');
+const { watchRenderer } = require('./crash.cjs');
 const { setupCameraBridge } = require('./cameraBridge.cjs');
 const { setupVisca } = require('./viscaIp.cjs');
 const { setupFloatOverlay } = require('./floatOverlay.cjs');
@@ -74,6 +75,8 @@ async function createWindow() {
     title: 'LZ Scopes', backgroundColor: '#0b0c0e', autoHideMenuBar: false, show: !HIDDEN,
     webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.cjs') },
   });
+  // renderer crash: ask to reload or quit instead of leaving an empty window (electron/crash.cjs)
+  watchRenderer(mainWindow);
   // Application menu (#53): the page sends its menu model, clicks go back as command ids.
   ipcMain.on('lzs:menu-set', (e, model, lang) => {
     if (e.sender !== mainWindow.webContents) return;

@@ -24,7 +24,7 @@ import { defaultScene, findScene, newId, sanitizeScenes, type OverlayScene } fro
 import { connectRemote } from './remote';
 import { measureEdges, type Blanking, type Edges } from './blanking';
 import { qcReportHtml, qcSqlitePayload } from './qcreport';
-import { DEFAULT_ALARM, DEFAULT_QC, QC_LABELS, QC_TYPES, evaluate as evaluateQc, frameFingerprint, qcLog, toCsv, type AlarmSettings, type QcSettings } from './qclog';
+import { DEFAULT_ALARM, DEFAULT_QC, QC_LABELS, QC_TYPES, evaluate as evaluateQc, frameFingerprint, qcLog, toCsv, type AlarmSettings, type QcSettings, type QcType } from './qclog';
 import { GRIDS } from './history';
 import { STRIP_COUNTS, STRIP_STEPS, stripOpts } from './strip';
 import { CUBE_SPACE_LABELS, DEFAULT_CUBE, type CubeSettings, type CubeSpace } from './cube';
@@ -1869,6 +1869,7 @@ function panelSettings(p: PanelState): Node[] {
     rows.push(hint(t('tools.qc.signalHint')));
     row('', button(t('panel.qc.csv'), () => download(`lz-scopes-qc-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`, toCsv(qcLog.events, p.qcTypes ?? QC_TYPES), 'text/csv;charset=utf-8'), { small: true }),
       button(t('panel.qc.html'), () => qcReportPrint(qcReportHtml(qcLog.events.filter((e) => (p.qcTypes ?? QC_TYPES).includes(e.type)), qcMeta())), { small: true }),
+      button(t('panel.qc.stills'), () => qcStillsDialog(p.qcTypes ?? QC_TYPES), { small: true }),
       button(t('panel.qc.sqlite'), () => { void qcSqliteExport(p.qcTypes ?? QC_TYPES); }, { small: true }),
       button(t('panel.qc.clear'), () => qcLog.clear(), { small: true }));
   }
@@ -2494,7 +2495,7 @@ function runQc(now: number) {
     // not delivering them any more and the conditions must not keep standing on an old value
     const sig = s.signal && performance.now() - s.signal.at < 2000 ? s.signal : null;
     const cond = evaluateQc({ stats: s.stats, r103: s.yuv ? s.r103Stats() : null, peakDb: peak, unchangedMs: now - (qcFreeze.get(s.id)?.since ?? now), freezeApplies: live && !s.frozen, signal: sig, blanking }, s0);
-    qcLog.update(s.id, s.name, cond, s.tc?.tc ?? null);
+    qcLog.update(s.id, s.name, cond, s.tc?.tc ?? null, Date.now(), () => (f ? qcStill(f) : null));
   }
 }
 let needClear = true;
@@ -2845,6 +2846,28 @@ function applyLayout(c: LayoutConfig) {
 }
 
 /** Header data of the QC report (#303): the source the panel looks at and the bridge's device. */
+/** Small JPEG of a CPU frame for a QC event (#303, #310). */
+function qcStill(f: { px: ArrayLike<number>; w: number; h: number; decode: (px: ArrayLike<number>, i: number) => number[] }): string | null {
+  try {
+    const w = Math.min(160, f.w), h = Math.max(1, Math.round((f.h * w) / f.w));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d'); if (!ctx) return null;
+    const img = ctx.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const v = f.decode(f.px, (Math.min(f.h - 1, Math.floor((y / h) * f.h)) * f.w + Math.min(f.w - 1, Math.floor((x / w) * f.w))) * 4), o = (y * w + x) * 4;
+      img.data[o] = Math.max(0, Math.min(255, Math.round(v[0] * 255))); img.data[o + 1] = Math.max(0, Math.min(255, Math.round(v[1] * 255))); img.data[o + 2] = Math.max(0, Math.min(255, Math.round(v[2] * 255))); img.data[o + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return c.toDataURL('image/jpeg', 0.7);
+  } catch { return null; }
+}
+/** Events with their stills: the picture and time code to look at (#310). */
+function qcStillsDialog(types: readonly string[]) {
+  const list = qcLog.events.filter((e) => types.includes(e.type)).slice(-60).reverse();
+  openModal({ title: t('panel.qc.stills'), size: 'lg', body: list.length ? list.map((e) => h('div', { style: 'display:flex;gap:10px;align-items:center;margin:4px 0' },
+    e.shot ? h('img', { src: e.shot, alt: '', style: 'width:160px;border-radius:4px' }) : h('span', { style: 'width:160px' }, '–'),
+    h('span', {}, `${new Date(e.start).toLocaleTimeString()} · TC ${e.tcStart ?? '–'} · ${QC_LABELS[e.type as QcType]} · ${e.detail}`))) : [h('p', {}, t('tools.qc.empty'))] });
+}
 function qcMeta() {
   const a = activeSource();
   return { source: a ? `${a.kind}${a.info?.codec ? ` · ${a.info.codec.split(' · ')[0]}` : ''}` : '', format: a?.width ? `${a.info?.sourceWidth ?? a.width}×${a.info?.sourceHeight ?? a.height} · ${a.depth} bit · ${Math.round((a.fps || 0) * 10) / 10} fps` : '',

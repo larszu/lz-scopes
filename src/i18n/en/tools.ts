@@ -51,7 +51,7 @@ export default {
   'qcr.range': 'Period', 'qcr.device': 'Bridge / device', 'qcr.print': 'Print / save as PDF', 'qcr.summary': 'Summary per check',
   'qcr.check': 'Check', 'qcr.count': 'Events', 'qcr.total': 'Total duration', 'qcr.worst': 'Worst value', 'qcr.clean': 'No events recorded.',
   'qcr.events': 'Events', 'qcr.time': 'Time', 'qcr.duration': 'Duration', 'qcr.still': 'Still', 'qcr.active': 'ongoing',
-  'panel.qc.html': 'Report (HTML/PDF)', 'panel.qc.sqlite': 'Export SQLite', 'panel.qc.sqliteFail': 'SQLite export needs the bridge: {e}',
+  'panel.qc.stills': 'Events with stills', 'panel.qc.html': 'Report (HTML/PDF)', 'panel.qc.sqlite': 'Export SQLite', 'panel.qc.sqliteFail': 'SQLite export needs the bridge: {e}',
   'tools.qc.ofArea': '{v} of the area',
   'tools.qc.ofPixels': '{v} of the pixels',
   'tools.qc.unchanged': '{s} s unchanged',

@@ -83,6 +83,8 @@ export interface QcEvent {
   tcStart: string | null; tcEnd: string | null;
   /** first detail text and the worst value seen */
   detail: string; worst: number;
+  /** small JPEG (data URL) of the picture when the event started (#303, #310) */
+  shot?: string;
 }
 
 /** Opens and closes events from the conditions of each check. */
@@ -93,11 +95,12 @@ export class QcLog {
   private next = 1;
   constructor(readonly max = 5000) {}
 
-  update(sourceId: string, sourceName: string, cond: Record<QcType, QcCondition>, tc: string | null, now = Date.now()) {
+  update(sourceId: string, sourceName: string, cond: Record<QcType, QcCondition>, tc: string | null, now = Date.now(), grab?: () => string | null) {
     for (const type of QC_TYPES) {
       const k = `${sourceId}:${type}`, c = cond[type], ev = this.open.get(k);
       if (c.on && !ev) {
         const e: QcEvent = { id: this.next++, type, source: sourceName, sourceId, start: now, end: null, tcStart: tc, tcEnd: null, detail: c.detail, worst: c.value };
+        const shot = grab?.(); if (shot) e.shot = shot;
         this.events.push(e); this.open.set(k, e); this.version++;
         if (this.events.length > this.max) this.events.splice(0, this.events.length - this.max);
       } else if (c.on && ev) {

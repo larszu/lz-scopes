@@ -159,3 +159,15 @@ describe('black bars (#310)', () => {
     expect(log.events[0]).toMatchObject({ type: 'bars', detail: 'T 108 px', tcStart: '10:00:00:00', tcEnd: '10:00:01:00' });
   });
 });
+
+describe('QC event stills (#303, #310)', () => {
+  it('takes one still when an event opens, not on every check', () => {
+    const log = new QcLog();
+    let n = 0;
+    const on = evaluate(input({ stats: stats({ clip: 0.5 }) }), DEFAULT_QC);
+    log.update('s', 'cam', on, null, 1000, () => { n++; return 'data:image/jpeg;base64,x'; });
+    log.update('s', 'cam', on, null, 1250, () => { n++; return 'y'; });
+    expect(n).toBe(1);
+    expect(log.events[0].shot).toBe('data:image/jpeg;base64,x');
+  });
+});

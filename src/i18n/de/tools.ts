@@ -52,7 +52,7 @@ export default {
   'qcr.range': 'Zeitraum', 'qcr.device': 'Bridge / Gerät', 'qcr.print': 'Drucken / als PDF sichern', 'qcr.summary': 'Zusammenfassung je Prüfung',
   'qcr.check': 'Prüfung', 'qcr.count': 'Ereignisse', 'qcr.total': 'Gesamtdauer', 'qcr.worst': 'Schlechtester Wert', 'qcr.clean': 'Keine Ereignisse aufgezeichnet.',
   'qcr.events': 'Ereignisse', 'qcr.time': 'Zeit', 'qcr.duration': 'Dauer', 'qcr.still': 'Standbild', 'qcr.active': 'läuft',
-  'panel.qc.html': 'Bericht (HTML/PDF)', 'panel.qc.sqlite': 'SQLite exportieren', 'panel.qc.sqliteFail': 'SQLite-Export braucht die Bridge: {e}',
+  'panel.qc.stills': 'Ereignisse mit Standbild', 'panel.qc.html': 'Bericht (HTML/PDF)', 'panel.qc.sqlite': 'SQLite exportieren', 'panel.qc.sqliteFail': 'SQLite-Export braucht die Bridge: {e}',
   'tools.qc.ofArea': '{v} der Fläche',
   'tools.qc.ofPixels': '{v} der Pixel',
   'tools.qc.unchanged': '{s} s unverändert',

@@ -48,6 +48,7 @@ import clock from './en/clock';
 import audio from './en/audio';
 import ui from './en/ui';
 import record from './en/record';
+import lizenz from './en/lizenz';
 
 export const en = {
   ...common,
@@ -57,6 +58,7 @@ export const en = {
   ...audio,
   ...ui,
   ...record,
+  ...lizenz,
   ...bridgeui,
   ...chain,
   ...color,

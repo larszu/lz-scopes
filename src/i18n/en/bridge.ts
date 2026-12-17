@@ -107,6 +107,7 @@ export default {
   'bridge.st2110.broken': 'ST 2110: {n} incomplete frames in the last second ({lost} packets lost so far)',
   'bridge.st2110.recovered': 'ST 2110: complete frames again',
 
+  'bridge.lizenz.pro': '{funktion}: only in LZ Scopes Pro',
   'bridge.record.denied': 'Recording only from the local app (same origin) or with the control token',
   'bridge.record.unsupported': 'This source cannot be recorded in the bridge',
   'bridge.record.badTarget': 'Recording folder not released',

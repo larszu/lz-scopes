@@ -10,6 +10,7 @@ import type { Source } from '../sources';
 import { button, field, h, hint, numberInput, row, select, type Option } from '../ui';
 import type { SettingsSection } from '../menu/settings';
 import { BrowserRecorder } from './browser';
+import { gesperrtFunktion, gesperrtText } from '../lizenz';
 
 export type RecordCodec = 'prores' | 'dnxhr' | 'hevc' | 'ffv1';
 export interface RecordPrefs { root: string; codec: RecordCodec; container: 'mkv' | 'mov'; segmentMin: number; ringPre: number; ringPost: number }
@@ -101,6 +102,8 @@ function settingsOf(s: Source) {
 
 export function startRecording(s: Source, take = takeName()): boolean {
   if (!ctx || isRecording(s)) return false;
+  // Free/Pro: recording is Pro (the bridge checks it too, server/recorder.mjs)
+  if (gesperrtFunktion('aufnahme')) { ctx.hud(gesperrtText('aufnahme')); return false; }
   const kind = recordKind(s);
   if (!kind) return false;
   const latencyMs = ctx.latencyOf(s);
@@ -279,6 +282,7 @@ export const anyRing = () => !!ctx?.sources().some(ringOn);
 
 /** Ring buffer on/off for one source; the choice is kept with the source and applied when it is live. */
 export function setRing(s: Source, on: boolean) {
+  if (on && gesperrtFunktion('aufnahme')) { ctx?.hud(gesperrtText('aufnahme')); return; }
   s.settings.ring = on;
   ctx?.save();
   if (on && !ringOn(s) && recordKind(s) === 'bridge') {

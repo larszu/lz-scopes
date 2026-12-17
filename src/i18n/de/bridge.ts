@@ -106,6 +106,7 @@ export default {
   'bridge.st2110.broken': 'ST 2110: {n} unvollständige Bilder in der letzten Sekunde (bisher {lost} Pakete verloren)',
   'bridge.st2110.recovered': 'ST 2110: wieder vollständige Bilder',
 
+  'bridge.lizenz.pro': '{funktion}: nur in LZ Scopes Pro',
   'bridge.record.denied': 'Aufnahme nur aus der lokalen App (gleiche Herkunft) oder mit dem Steuer-Token',
   'bridge.record.unsupported': 'Diese Quelle lässt sich in der Bridge nicht aufnehmen',
   'bridge.record.badTarget': 'Aufnahme-Ordner nicht freigegeben',

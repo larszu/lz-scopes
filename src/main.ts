@@ -68,6 +68,7 @@ import { gsSettingsRows, zoneSettingsRows } from './greenscreen/ui';
 import { isZoneMode } from './greenscreen/zones';
 import { GREEN_DEFAULT } from './match/core';
 import { greenSettings, matchPanelSettings, targetEditor, type MatchUi } from './match/ui';
+import { beobachte, funktionFuerScope, gesperrtFunktion, gesperrtKurz, gesperrtText, initLizenz, openLizenzDialog, proAttr, proLabel, proMarke } from './lizenz';
 import { openChartCorners } from './match/chartUi';
 import { bindBridgeField, normaliseBridge } from './bridgeField';
 import { streamRoute } from './streamRoute';
@@ -1037,7 +1038,7 @@ function renderSources() {
     // conversion, matrix, gamut and CST/LUT fold into "Colour" (#256): the cards stay short
     if (s.kind !== 'audio') card.append(colourDetails(s, classRow('stack',
       groupedSelect(set.transfer, transferGroups(`auto: ${transferLabel(s.transfer)} (${s.transferOrigin})`),
-        (v) => upd({ transfer: v as SourceSettings['transfer'] }), t('main.src.transferTitle')),
+        (v) => { const f = transferFunktion(v); if (f && gesperrtFunktion(f)) { alertHud(gesperrtText(f)); renderSources(); return; } upd({ transfer: v as SourceSettings['transfer'] }); }, t('main.src.transferTitle')),
       select(set.colorspace, [['auto', `Matrix auto: ${s.colorspace} (${s.colorspaceOrigin})`], ['709', 'Rec.709'], ['2020', 'Rec.2020'], ['601', 'Rec.601 525 (SMPTE-C)'], ['601-625', 'Rec.601 625 (EBU)']], (v) => upd({ colorspace: v as SourceSettings['colorspace'] }), t('main.src.matrixTitle'))),
       row(
         groupedSelect(set.gamut ?? 'auto', [
@@ -1105,12 +1106,15 @@ async function loadLutInto(s: Source, f: File, slot: 'lut1' | 'lut2') {
 let recentLutNames: string[] = [];
 async function refreshRecent() { recentLutNames = await recentLuts(); }
 
+/** Free/Pro: PQ and HLG are HDR, the camera log curves belong to log/LUT. */
+const transferFunktion = (v: string) => (v === 'pq' || v === 'hlg' ? 'hdr' : v in LOG_CURVES ? 'log-lut' : null);
+
 function transferGroups(autoLabel: string, withAuto = true): [string, [string, string][]][] {
   return [
     ['', withAuto ? [['auto', autoLabel]] : []],
     ['Display (SDR)', [['sdr', `SDR BT.1886 (γ ${num(2.4, 1)})`], ['g22', `Gamma ${num(2.2, 1)}`], ['g26', `Gamma ${num(2.6, 1)}`], ['g28', `Gamma ${num(2.8, 1)}`], ['srgb', 'sRGB'], ['linear', 'Linear']]],
-    ['HDR', [['pq', 'PQ ST 2084'], ['hlg', 'HLG']]],
-    [t('main.tr.camLog'), Object.entries(LOG_CURVES).map(([k, c]) => [k, c.name] as [string, string])],
+    ['HDR', [['pq', proLabel('PQ ST 2084', 'hdr')], ['hlg', proLabel('HLG', 'hdr')]]],
+    [t('main.tr.camLog'), Object.entries(LOG_CURVES).map(([k, c]) => [k, proLabel(c.name, 'log-lut')] as [string, string])],
   ];
 }
 const gamutGroups = (): [string, [string, string][]][] => [
@@ -1120,6 +1124,8 @@ const gamutGroups = (): [string, [string, string][]][] => [
 
 /** CST / LUT block of a source card (chain.ts). */
 function chainControls(s: Source, upd: (p: Partial<SourceSettings>) => void): Node {
+  // Free/Pro: CST, camera presets and LUTs are log/LUT; locked, the block stays visible with its mark
+  if (gesperrtFunktion('log-lut')) return h('details', { class: 'chain' }, h('summary', {}, 'CST / LUT ', proMarke('log-lut')), hint(gesperrtText('log-lut')));
   const ch: ChainSettings = s.settings.chain ?? {};
   const cst: CstSettings = { ...DEFAULT_CST, ...ch.cst };
   const setChain = (patch: Partial<ChainSettings>) => { upd({ chain: { ...ch, ...patch } }); refreshHeads(); needClear = true; };
@@ -1285,8 +1291,8 @@ onUserPatternsChange(() => {
   sources.filter((x) => x.kind === 'pattern' && (x.pattern.id === 'logo' || x.pattern.id === 'testcard-logo' || x.pattern.id.startsWith('img:'))).forEach((x) => x.startPattern());
   renderSources();
 });
-registerMenuCommand('sources', { id: 'testimages', label: t('menu.testImages') }, () => openTestImages(testMediaHost));
-registerMenuCommand('sources', { id: 'testvideos', label: t('menu.testVideos'), title: t('menu.testVideosTitle') }, () => openTestVideos(testMediaHost));
+registerMenuCommand('sources', { id: 'testimages', label: t('menu.testImages') }, () => { if (gesperrtFunktion('testbild')) return alertHud(gesperrtText('testbild')); openTestImages(testMediaHost); });
+registerMenuCommand('sources', { id: 'testvideos', label: t('menu.testVideos'), title: t('menu.testVideosTitle') }, () => { if (gesperrtFunktion('testbild')) return alertHud(gesperrtText('testbild')); openTestVideos(testMediaHost); });
 
 async function startLocal(s: Source) {
   if (s.kind === 'pattern') return s.startPattern();
@@ -1423,8 +1429,21 @@ function addBridgeSource(pick: typeof addNdi, settings: Partial<SourceSettings>)
   });
 }
 
+/**
+ * Free/Pro function of an add-source kind (src/lizenz.ts). 'stream' asks for a URL first: RTSP and
+ * RTMP are Free, the URL decides when the source connects.
+ */
+const KIND_FUNKTION: Record<string, string | null> = {
+  pattern: 'testbild', stream: null, resolve: 'bildschirm', decklink: 'decklink', aja: 'aja', device: 'kamera', ndi: 'ndi', wincap: 'bildschirm',
+  st2110: 'st2110', st2110gen: 'st2110', webcam: 'kamera', screen: 'bildschirm', file: 'datei-8bit', 'file-video': 'datei-8bit', folder: 'datei-8bit',
+  audio: 'kamera', generator: 'testbild', playback: 'aufnahme', testimages: 'testbild', testvideos: 'testbild',
+};
+const kindFunktion = (kind: string) => (kind === 'file' && mediaFilePicker() ? 'datei-16bit' : KIND_FUNKTION[kind] ?? null);
+
 /** Add a source of a kind (sidebar buttons and Quellen menu). */
 function addSourceOfKind(kind: string) {
+  const f = kindFunktion(kind);
+  if (f && gesperrtFunktion(f)) { alertHud(gesperrtText(f)); return; }
   switch (kind) {
     case 'pattern': return void startLocal(addSource('pattern', t('main.src.patternN', { n: sources.length + 1 })));
     case 'stream': { state.sidebar = true; applySidebar(); save(); return void addSource('stream', `Stream ${sources.length + 1}`); }
@@ -1456,7 +1475,8 @@ const ADD_KEY = 'lzs.addClosed';
 const addClosed = () => { try { return !!localStorage.getItem(ADD_KEY); } catch { return false; } };
 function renderAddMenu() {
   $('#add').classList.toggle('closed', addClosed());
-  const b = (kind: string, label: string, title = '') => button(label, () => addSourceOfKind(kind), { title, small: true });
+  // every kind stays listed; a Pro kind carries a quiet mark ("Pro", locked: "🔒 In Pro")
+  const b = (kind: string, label: string, title = '') => button(label, () => addSourceOfKind(kind), { title, small: true, attrs: { 'data-add-kind': kind, ...proAttr(kindFunktion(kind)) } });
   // each group is a dropdown (Lars 12/2026): one row per group, the kinds in its menu
   const group = (id: string, label: string, ...items: HTMLElement[]) =>
     h('div', { class: 'add-group' }, dropMenu({ id: `add-${id}`, label, items, cls: 'add-menu', data: { 'data-add-group': id } }));
@@ -1475,7 +1495,7 @@ function renderAddMenu() {
       // stays one click away – it is 8 bit, but it crops and brings the clip's own sound.
       ...(mediaFilePicker() ? [b('file-video', t('main.add.fileVideo'), t('main.add.fileVideoTitle'))] : []),
       b('folder', t('main.add.folder'), t('main.add.folderTitle')), b('screen', t('main.add.screen'), t('main.add.screenTitle')),
-      button(t('playback.add'), () => openRecordingsDialog(), { title: t('playback.addTitle'), small: true })),
+      button(t('playback.add'), () => { if (gesperrtFunktion('aufnahme')) { alertHud(gesperrtText('aufnahme')); return; } openRecordingsDialog(); }, { title: t('playback.addTitle'), small: true, attrs: proAttr('aufnahme') })),
     group('test', t('main.add.gTest'), b('pattern', t('main.pattern.title')), b('audio', 'Audio', t('main.add.audioTitle'))),
   );
 }
@@ -1497,6 +1517,8 @@ function renderFound(list: Found[]) {
   ] : []));
 }
 function addFound(f: Found) {
+  const fn = KIND_FUNKTION[f.kind] ?? null;
+  if (fn && gesperrtFunktion(fn)) { alertHud(gesperrtText(fn)); return; }
   state.sidebar = true; applySidebar();
   const s = addSource('stream', f.name, f.url, f.kind === 'decklink' ? { depth: 16, deckLinkBits: 10 } : f.kind === 'aja' ? { depth: 16, ajaBits: 10 } : f.kind === 'ndi' ? { depth: 16 } : {});
   s.connectStream(f.url, bridgeUrl());
@@ -1614,8 +1636,11 @@ function fillHead(v: PanelView) {
   // the source's identity colour also at the tab edge (#256), with more than one source
   tintTab(idx, multi);
   lead.replaceChildren(...[
-    groupedSelect(scopeMenuValue(p.scope, p.picture), scopeMenu(), (val) => {
+    groupedSelect(scopeMenuValue(p.scope, p.picture), scopeMenu().map(([g, o]) => [g, o.map(([v, l]) => [v, proLabel(l, funktionFuerScope(v))])] as [string, [string, string][]]), (val) => {
       const m = parseScopeMenu(val);
+      // Free/Pro: a locked panel type stays listed, choosing it says why
+      const pf = funktionFuerScope(m.scope);
+      if (pf && gesperrtFunktion(pf)) { alertHud(gesperrtText(pf)); fillHead(v); return; }
       p.scope = m.scope; if (m.picture) p.picture = m.picture; p.view = undefined; if (m.scope === 'vector' || m.scope === 'hls' || m.scope === 'cie') p.colorize = true; save(); fillHead(v); dock.setTitle(idx);
     }, '', { 'aria-label': t('ui.scope') }),
     multi && picker({
@@ -2589,7 +2614,10 @@ function drawAll(now: number) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, b.width, b.height);
     renderer.clearRect(bodyRect, [0.043, 0.047, 0.055]);
-    drawPanel(renderer, ctx, `p${v.idx}`, p, src, bodyRect, opts);
+    // Free/Pro: a saved panel of a locked type stays in the layout and says why instead of measuring
+    const pf = funktionFuerScope(p.scope);
+    if (pf && gesperrtFunktion(pf)) drawLocked(ctx, b.width, b.height, gesperrtKurz(pf));
+    else drawPanel(renderer, ctx, `p${v.idx}`, p, src, bodyRect, opts);
     shading.drawOverlay(ctx, v.idx, p, b.width, b.height);
     // The WebGL canvas is off-screen; copy this panel's region into its own canvas.
     v.blit.getContext('2d')!.drawImage(glCanvas, Math.round(bodyRect.x * dpr), Math.round(bodyRect.y * dpr), W, H, 0, 0, W, H);
@@ -2602,6 +2630,16 @@ function drawAll(now: number) {
   }
 }
 const drawnSources = new Map<Source, number>();
+
+/** A panel whose type is locked (Free/Pro): one quiet line in the middle. */
+function drawLocked(ctx: CanvasRenderingContext2D, w: number, hh: number, text: string) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(230, 215, 170, 0.7)';
+  ctx.font = '13px system-ui, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, w / 2, hh / 2, Math.max(40, w - 24));
+  ctx.restore();
+}
 const statsAt = new WeakMap<Source, number>();
 
 /** Panel-head chip "Low Latency · 104 ms": mode plus the measured latency (stamped test pictures only). */
@@ -3571,6 +3609,10 @@ document.addEventListener('keydown', (e) => {
 lutListeners.add(() => { renderSources(); refreshHeads(); needClear = true; });
 refreshRecent().then(() => renderSources());
 // restored[k] = the source of saved entry k (cameras name their input by that index, #217)
+// Free/Pro (src/lizenz.ts): the preview switch acts at once, before saved sources start; the
+// page's and the bridge's licence follow. A change redraws marks, cards and panels.
+void initLizenz(() => bridgeUrl().replace(/^ws/, 'http'), undefined, { web: !(window as unknown as { lzsDesktop?: unknown }).lzsDesktop });
+beobachte(() => { renderAddMenu(); renderSources(); renderPanels(); panelSigs.clear(); refreshMenu(); });
 const restored: (Source | null)[] = [];
 const laterCameras: { cam: SavedCamera; name: string }[] = [];
 for (const saved of state.sources) {
@@ -3669,6 +3711,7 @@ registerMenuCommand('scopes', { id: 'avclip', label: t('avclip.menu'), title: t(
 registerMenuCommand('scopes', { id: 'cameras', label: SHADING_T.camMenu, title: SHADING_T.camMenuTitle }, () => { void shading.openCameras(); });
 // event log of the bridge and explanation cards per measured value (#239, src/opsUi.ts)
 registerMenuCommand('sources', { id: 'eventlog', label: t('ops.ev.menu') }, () => openEventLog(() => bridgeUrl().replace(/^ws/, 'http')));
+registerMenuCommand('help', { id: 'lizenz', label: t('lizenz.menu') }, () => openLizenzDialog(() => bridgeUrl().replace(/^ws/, 'http')));
 registerMenuCommand('help', { id: 'valuecards', label: t('ops.vc.menu') }, () => openValueCards(() => {
   const s = activeSource();
   if (!s) return null;
@@ -3737,7 +3780,7 @@ const menuActions: MenuActions = {
   outputPattern: () => { const p = sources.find((x) => x.kind === 'pattern'); if (p) openOutput(p.pattern); },
   led: () => openLed(),
   calibration: () => openCalibrationDialog(),
-  colorMatch: () => { void import('./colormatch/ui').then((m) => m.openColorMatch({ sources: () => sources, link: shading.link })); },
+  colorMatch: () => { if (gesperrtFunktion('abgleich')) return alertHud(gesperrtText('abgleich')); void import('./colormatch/ui').then((m) => m.openColorMatch({ sources: () => sources, link: shading.link })); },
   help: () => { setHelpOn(!helpOn()); for (const v of views.values()) fillHead(v); refreshMenu(); },
   perfTest: () => openPerfTest({
     version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '',

@@ -96,6 +96,13 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: npm version "${GITHUB_REF#refs/tags/v}" --no-git-tag-version --allow-same-version
+      # Free/Pro (server/lizenz.mjs): release date from the tag, then the key check – no test key, a real date
+      - name: Licence release date
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: node scripts/release-datum.mjs
+      - name: Licence keys
+        run: node scripts/lizenz-schluessel.mjs
       - name: ffmpeg (SHA-256 and configure checked)
         run: node scripts/ffmpeg-fetch.mjs ${{ matrix.ffmpeg }}
       # includes the shipped ffmpeg on this OS: licence, SRT, v210/HEVC 10 over TCP and SRT

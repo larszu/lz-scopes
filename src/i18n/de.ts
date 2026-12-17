@@ -10,6 +10,7 @@ import clock from './de/clock';
 import audio from './de/audio';
 import ui from './de/ui';
 import record from './de/record';
+import lizenz from './de/lizenz';
 
 import bridgeui from './de/bridgeui';
 import chain from './de/chain';
@@ -60,6 +61,7 @@ export const de: Record<Key, Msg> = {
   ...audio,
   ...ui,
   ...record,
+  ...lizenz,
   ...bridgeui,
   ...chain,
   ...color,

@@ -29,7 +29,7 @@ function cleanSettings(s) {
 export class StreamRecorder {
   /**
    * @param {{ url: string, send: (m: object) => void, allowed: boolean, roots: () => {name: string, dir: string}[],
-   *   ffmpeg: string, restart: () => void, clock?: () => { seconds: number, ref: string }, platform?: string,
+   *   ffmpeg: string, restart: () => void, pro?: () => object | null, clock?: () => { seconds: number, ref: string }, platform?: string,
    *   media: () => { width: number, height: number, fps: number, codec?: string, audioMap: string | null } }} o
    */
   constructor(o) {
@@ -77,6 +77,7 @@ export class StreamRecorder {
 
   async startRing(m) {
     if (this.ring) return this.o.send(this.ringStatus());
+    { const lock = this.o.pro?.(); if (lock) return this.ringError(lock); }
     if (!this.o.allowed) return this.ringError(bmsg('record.denied', 'Recording only from the local app (same origin) or with the control token'));
     const mode = this.mode;
     if (!mode) return this.ringError(bmsg('record.unsupported', 'This source cannot be recorded in the bridge'));
@@ -188,6 +189,7 @@ export class StreamRecorder {
 
   async start(m) {
     if (this.rec) return this.o.send(this.status());
+    { const lock = this.o.pro?.(); if (lock) return this.error(lock); }
     if (!this.o.allowed) return this.error(bmsg('record.denied', 'Recording only from the local app (same origin) or with the control token'));
     const mode = this.mode;
     if (!mode) return this.error(bmsg('record.unsupported', 'This source cannot be recorded in the bridge'));
@@ -386,12 +388,14 @@ export class StreamRecorder {
  *   ws://…/record-upload?root=<name>&take=<take>&name=<source>&ext=webm|mp4&part=<n>
  *   binary = next chunk of the file <name>_<part>.<ext>;  text {type:'sidecar', data} = companion file
  */
-export async function handleUploadSocket(ws, q, { roots, allowed }) {
+export async function handleUploadSocket(ws, q, { roots, allowed, pro }) {
   // chunks that arrive while the folder is being prepared are kept, in order
   const early = [];
   const keep = (data, isBinary) => early.push([data, isBinary]);
   ws.on('message', keep);
   const fail = (m) => { if (ws.readyState === ws.OPEN) { ws.send(JSON.stringify({ type: 'error', ...toMsg(m) })); ws.close(); } };
+  const lock = pro?.();
+  if (lock) return fail(lock);
   if (!allowed) return fail(bmsg('record.denied', 'Recording only from the local app (same origin) or with the control token'));
   const target = resolveTarget(roots, q.get('root') ?? '', q.get('take'), q.get('name'));
   if (!target) return fail(roots.length ? bmsg('record.badTarget', 'Recording folder not released') : bmsg('record.noRoot', 'No recording folder released – start the bridge with --record-dir <folder>'));

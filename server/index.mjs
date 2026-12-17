@@ -584,11 +584,16 @@ export class PtsTracker {
 export { packetHeader, AudioPacketizer } from './proto2.mjs';
 import { packetHeader, AudioPacketizer } from './proto2.mjs';
 import { benchFfmpeg } from './bench.mjs';
+// Free/Pro (lz-lizenz): the bridge checks the same functions as the page, so the API cannot go round it
+import { sperre, funktionFuerUrl } from './lizenz.mjs';
+import { ladeDatei as ladeLizenz, einspielen as lizenzEinspielen, status as lizenzStatus, lizenzText } from './lizenzDatei.mjs';
 
 async function startStream(ws, params) {
   const url = params.get('url') ?? '';
   const problem = validateInput(url);
   if (problem) return fail(ws, problem);
+  const lock = sperre(funktionFuerUrl(url));
+  if (lock) return fail(ws, lock);
   if (url === 'resolve:') return startResolve(ws, params);
   if (url.startsWith('decklink:')) return startDeckLink(ws, params, url);
   if (url.startsWith('aja:')) return startAja(ws, params, url);
@@ -749,6 +754,7 @@ async function startStream(ws, params) {
   let current = null, restarting = false, recAudio = null;
   const recorder = video ? new StreamRecorder({
     url, ffmpeg, ffprobe: ffprobeCandidates([ffmpeg])[0] ?? '', allowed: ws.recordAllowed === true, roots: () => RECORD_ROOTS, clock: clockNow,
+    pro: () => sperre('aufnahme'),
     send: (m) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); },
     restart: () => restart(),
     media: () => ({ width: info.width, height: info.height, fps: info.fps, codec: info.codec, audioMap: recAudio }),
@@ -1433,7 +1439,7 @@ function startSt2110Named(ws, id) {
 /** Recorder factory for the helper inputs (DeckLink, AJA, NDI): encoded recording, no sound. */
 function helperRecorder(ws, url, ffmpeg) {
   return ({ restart, media }) => new StreamRecorder({
-    url, ffmpeg, ffprobe: ffprobeCandidates([ffmpeg])[0] ?? '', allowed: ws.recordAllowed === true, roots: () => RECORD_ROOTS, clock: clockNow, restart, media,
+    url, ffmpeg, ffprobe: ffprobeCandidates([ffmpeg])[0] ?? '', allowed: ws.recordAllowed === true, roots: () => RECORD_ROOTS, clock: clockNow, restart, media, pro: () => sperre('aufnahme'),
     send: (m) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); },
   });
 }
@@ -1530,6 +1536,35 @@ function handleOps(req, res, path) {
   return res.end(JSON.stringify({ max: EVENTS.max, total: EVENTS.total, events: list }));
 }
 
+/** Config directory of the licence file (startBridge), undefined without one. */
+let LIZENZ_DIR;
+
+/**
+ * GET /api/lizenz: edition, licence duty, licence number and update period (no buyer data).
+ * POST /api/lizenz (text of a .lzlizenz file): check and keep it; only from this computer or with
+ * the control token, like recording.
+ */
+function handleLizenz(req, res) {
+  const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
+  if (req.method === 'GET') {
+    res.setHeader('access-control-allow-origin', '*');
+    // the licence file itself only to the local app (same origin) or with the control token
+    const text = accessProblem(req) ? '' : lizenzText();
+    return send(200, { ...lizenzStatus(), ...(text ? { text } : {}) });
+  }
+  if (req.method !== 'POST') return send(405, { ok: false, error: 'GET or POST' });
+  const bad = accessProblem(req);
+  if (bad) return send(bad.status, { ok: false, error: bad.error });
+  let body = '';
+  req.on('data', (d) => { body += d; if (body.length > 64 * 1024) req.destroy(); });
+  req.on('end', async () => {
+    try {
+      const e = await lizenzEinspielen(body, LIZENZ_DIR);
+      send(200, { ok: e.gueltig, grund: e.grund, status: lizenzStatus() });
+    } catch (e) { send(500, { ok: false, error: String(e?.message ?? e) }); }
+  });
+}
+
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? '/', 'http://x').pathname;
   if (path === '/allow') return handleAllow(req, res);
@@ -1565,6 +1600,15 @@ const server = createServer((req, res) => {
   }
   const mj = /^\/out\/([\w-]+)\.mjpeg$/.exec(path);
   if (mj) return serveMjpeg(mj[1], res);
+  if (path === '/api/lizenz') return handleLizenz(req, res);
+  // Free/Pro: whole areas of the API that belong to one Pro function
+  const proArea = path === '/api/companion' || path.startsWith('/api/companion/') ? 'companion'
+    : path === '/api/camera-bridges' ? 'camera-bridge'
+      : path === '/api/qc/sqlite' ? 'qc-log'
+        : path.startsWith('/api/st2110') ? 'st2110'
+          : path === '/api/decklink/reference' ? 'decklink' : null;
+  const proLock = sperre(proArea);
+  if (proLock) { res.writeHead(403, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); return res.end(JSON.stringify({ ok: false, error: proLock.message, code: proLock.code, params: proLock.params })); }
   if (path === '/api/companion' || path.startsWith('/api/companion/')) return companionHttp(companion(), accessProblem)(req, res, path);
   if (path === '/api/camera-bridges') {
     // LZ Camera Bridges found via DNS-SD (server/cameraBridges.mjs) – names and addresses only
@@ -1967,10 +2011,15 @@ export function sendToApp(command, timeoutMs = 4000, win = '') {
 }
 
 async function runControl(raw) {
+  // remote control (control API, Bitfocus Companion) is Pro
+  const lock = sperre('companion');
+  if (lock) return { status: 403, body: { ok: false, error: lock.message, code: lock.code } };
   const v = validateCommand(raw);
   if (!v.ok) return { status: 400, body: { ok: false, error: v.error } };
   // ST 2110 generators live in the bridge (server/st2110/service.mjs): no main window needed
   if (BRIDGE_COMMANDS.includes(v.command.cmd)) {
+    const lock2110 = sperre('st2110');
+    if (lock2110) return { status: 403, body: { ok: false, error: lock2110.message, code: lock2110.code } };
     try { return { status: 200, body: { ok: true, result: await st2110().generators.control(v.command), state: controlState() } }; } catch (e) { return { status: 422, body: { ok: false, error: e.message, state: controlState() } }; }
   }
   // `window` picks the target window of the app and is not part of the command the window sees
@@ -2073,7 +2122,7 @@ server.on('upgrade', (req, socket, head) => {
   }
   if (path === '/record-upload') {
     const allowed = !accessProblem(req);
-    return uploadWss.handleUpgrade(req, socket, head, (ws) => handleUploadSocket(ws, new URL(req.url ?? '', 'http://x').searchParams, { roots: RECORD_ROOTS, allowed }).catch(() => ws.close()));
+    return uploadWss.handleUpgrade(req, socket, head, (ws) => handleUploadSocket(ws, new URL(req.url ?? '', 'http://x').searchParams, { roots: RECORD_ROOTS, allowed, pro: () => sperre('aufnahme') }).catch(() => ws.close()));
   }
   const target = path === '/stream' ? wss : path === '/out' ? outWss : null;
   if (!target) return socket.destroy();
@@ -2132,6 +2181,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
   if (configDir) OPS = new OpsConfig({ file: join(configDir, 'events.json'), start: cliOps() });
   OPS.on(applyOps);
   if (configDir && !ST2110) ST2110 = hookSt2110(new St2110Service({ dir: join(configDir, 'st2110') }));
+  LIZENZ_DIR = configDir;
   if (configDir && !COMPANION) COMPANION = new CompanionRegistry({ configDir, modulesDir: process.env.LZS_COMPANION_MODULES || undefined });
   DEV = dev;
   LISTEN_HOST = host;
@@ -2139,6 +2189,8 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
     server.once('error', fail);
     server.listen(port, host, async () => {
       const p = server.address().port;
+      // licence file of this bridge (<configDir>/lizenz.lzlizenz) and LZ_LIZENZPFLICHT
+      await ladeLizenz(configDir).catch((e) => console.warn(`licence not read: ${e.message}`));
       // the iPhone/iPad app finds a bridge that listens on the network via Bonjour (server/bonjour.mjs)
       const mdns = await announce({ port: p, host });
       applyOps();

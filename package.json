@@ -18,9 +18,9 @@
     "ffmpeg:fetch": "node scripts/ffmpeg-fetch.mjs",
     "decklink:fetch": "node scripts/decklink-sdk-fetch.mjs",
     "aja:fetch": "node scripts/aja-sdk-fetch.mjs",
-    "dist:mac": "npm run build && node scripts/build-camera-bridge.mjs --required && node scripts/ffmpeg-fetch.mjs darwin-universal && node scripts/decklink-sdk-fetch.mjs && node scripts/aja-sdk-fetch.mjs && node scripts/build-helpers.mjs colorsync ndi decklink aja && electron-builder --config electron-builder.js --mac --universal --publish never",
-    "dist:win": "npm run build && node scripts/build-camera-bridge.mjs --required && node scripts/ffmpeg-fetch.mjs win32-x64 && electron-builder --config electron-builder.js --win --publish never",
-    "dist:linux": "npm run build && node scripts/build-camera-bridge.mjs --required && node scripts/ffmpeg-fetch.mjs && node scripts/decklink-sdk-fetch.mjs && node scripts/aja-sdk-fetch.mjs && LZS_ST2110RX_XDP=0 node scripts/build-helpers.mjs ndi decklink aja st2110rx && electron-builder --config electron-builder.js --linux --publish never",
+    "dist:mac": "node scripts/lizenz-schluessel.mjs && npm run build && node scripts/build-camera-bridge.mjs --required && node scripts/ffmpeg-fetch.mjs darwin-universal && node scripts/decklink-sdk-fetch.mjs && node scripts/aja-sdk-fetch.mjs && node scripts/build-helpers.mjs colorsync ndi decklink aja && electron-builder --config electron-builder.js --mac --universal --publish never",
+    "dist:win": "node scripts/lizenz-schluessel.mjs && npm run build && node scripts/build-camera-bridge.mjs --required && node scripts/ffmpeg-fetch.mjs win32-x64 && electron-builder --config electron-builder.js --win --publish never",
+    "dist:linux": "node scripts/lizenz-schluessel.mjs && npm run build && node scripts/build-camera-bridge.mjs --required && node scripts/ffmpeg-fetch.mjs && node scripts/decklink-sdk-fetch.mjs && node scripts/aja-sdk-fetch.mjs && LZS_ST2110RX_XDP=0 node scripts/build-helpers.mjs ndi decklink aja st2110rx && electron-builder --config electron-builder.js --linux --publish never",
     "predev": "node scripts/copy-mediapipe.mjs",
     "prebuild": "node scripts/copy-mediapipe.mjs",
     "companion:test": "npm --prefix companion test",
@@ -31,7 +31,9 @@
     "android:open": "cap open android",
     "build:camera-bridge": "node scripts/build-camera-bridge.mjs",
     "luts:fetch": "node scripts/luts-fetch.mjs",
-    "luts:bbc": "node scripts/bbc-luts-fetch.mjs"
+    "luts:bbc": "node scripts/bbc-luts-fetch.mjs",
+    "lizenz:schluessel": "node scripts/lizenz-schluessel.mjs",
+    "release:datum": "node scripts/release-datum.mjs"
   },
   "engines": {
     "node": ">=20"

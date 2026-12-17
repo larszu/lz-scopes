@@ -1,7 +1,7 @@
 // Desktop shell: starts the bridge (server/index.mjs) inside the main process on a
 // free local port and shows the UI from it. CommonJS on purpose – the packaged
 // package.json is forced to `type: commonjs` (see electron-builder.js).
-const { app, BrowserWindow, desktopCapturer, ipcMain, screen, session, shell } = require('electron');
+const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session, shell } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { setupDisplayProfiles } = require('./displayProfile.cjs');
@@ -12,6 +12,7 @@ const { setupUpdater } = require('./updater.cjs');
 const { watchRenderer } = require('./crash.cjs');
 const { setupCameraBridge } = require('./cameraBridge.cjs');
 const { setupVisca } = require('./viscaIp.cjs');
+const { setupFloatOverlay } = require('./floatOverlay.cjs');
 
 // test videos (#52) are played over lzs-media://; schemes must be registered before ready
 registerScheme();
@@ -175,7 +176,12 @@ async function createWindow() {
     if (btPrefer && bt.found.has(btPrefer)) { const id = btPrefer; btPrefer = null; btFinish(id); return; }
     btSend({ devices: [...bt.found].map(([id, name]) => ({ id, name })), scanning: true });
   });
+  // floating scope overlay above other programs (#302): output windows opened with float=1
+  const floating = setupFloatOverlay({ app, screen, globalShortcut, ipcMain });
+  mainWindow.webContents.on('did-create-window', (win, details) => { if (details.url.startsWith(origin)) floating.attach(win, details.url); });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    const fl = url.startsWith(origin) ? floating.options(url, { backgroundColor: '#000000', autoHideMenuBar: true, title: text('output'), webPreferences: { contextIsolation: true, sandbox: true } }) : null;
+    if (fl) return { action: 'allow', overrideBrowserWindowOptions: fl };
     if (url.startsWith(origin) && url.includes('view=')) {
       // Scope/picture output on a chosen screen, fullscreen if asked.
       const q = new URL(url).searchParams;

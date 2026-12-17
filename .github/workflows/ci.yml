@@ -78,11 +78,11 @@ jobs:
   # The suite runs serially (one app per test, SwiftShader): split into shards so each job stays well under the limit
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       MEDIAMTX_VERSION: v1.21.1
       # larszu/lz-camera-bridge is private (#190): without this secret the job runs without the
@@ -127,7 +127,7 @@ jobs:
             packages/bridge
             packages/nmos
       # Electron downloads its binary on first use; WebGL runs in SwiftShader (slow, see e2e/playwright.config.ts)
-      - run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/5
+      - run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/8
 
   # The ffmpeg builds the installers ship, run on their own OS: licence (no nonfree), SRT,
   # v210/HEVC 10 over TCP and SRT (test/ffmpeg.test.ts, test/out10.test.ts).

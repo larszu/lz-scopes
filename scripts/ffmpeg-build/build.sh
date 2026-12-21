@@ -134,7 +134,7 @@ cpu_family = 'x86_64'
 cpu = 'x86_64'
 endian = 'little'
 EOF
-  RIST_ARGS+=(--cross-file "$WORK/mingw.ini")
+  RIST_ARGS+=(--cross-file "$WORK/mingw.ini" -Dhave_mingw_pthreads=true)
 fi
 CFLAGS="-I$PREFIX/include" LDFLAGS="-L$PREFIX/lib" meson setup "$WORK/build/$d/b" "$WORK/build/$d" \
   --prefix="$PREFIX" --libdir=lib --buildtype=release --default-library=static \

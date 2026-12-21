@@ -144,7 +144,7 @@ meson compile -C "$WORK/build/$d/b" -j "$JOBS"
 meson install -C "$WORK/build/$d/b"
 pc="$PREFIX/lib/pkgconfig/librist.pc"
 extra="-lmbedcrypto"
-[[ $TARGET == win32-x64 ]] && extra="$extra -liphlpapi -lws2_32 -lbcrypt"
+[[ $TARGET == win32-x64 ]] && extra="$extra -liphlpapi -lws2_32 -lbcrypt -lwinpthread"
 sed -i.bak "s/^Libs.private:.*/& $extra/" "$pc" && rm -f "$pc.bak"
 grep -q '^Libs.private:' "$pc" || echo "Libs.private: $extra" >> "$pc"
 

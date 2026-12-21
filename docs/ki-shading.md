@@ -2,7 +2,7 @@
 
 ## Erste Messung
 
-1. Ab Version 1.20.3 in **Scopes → Touch Shading** auf **Simulator starten** klicken. In 1.20.0 den Simulator als Ziel wählen und **Shading aktiv** einschalten.
+1. Ab Version 1.20.4 in **Scopes → Touch Shading** auf **Simulator starten** klicken. In 1.20.0 den Simulator als Ziel wählen und **Shading aktiv** einschalten.
 2. Unter **MCP aus** den Simulator als Bildeingang auswählen. **KI darf shaden** bleibt zunächst aus.
 3. In einer neuen Sitzung des verbundenen KI-Clients diese Aufgabe stellen.
 

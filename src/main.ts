@@ -18,7 +18,7 @@ import { LUT_EXTENSIONS, LUTS, addLutFile, ensureLut, lutListeners, recentLuts }
 import { BBC_LUTS, BBC_LUT_REPO, LUT_SOURCES, bbcLutMismatch, bbcLutName, loadBbcLut, type BbcLut } from './lutLibrary';
 import { CHANNEL_PAIRS, DIAMOND_SPLIT, DIAMOND_ZOOMS, SCOPE_LABELS, diamondZoomView, parseScopeMenu, type DiamondZoom, scopeMenu, scopeMenuValue, isAudio, isWaveform, plotRect, vectorBands, type ScopeType, type Unit, type VectorTarget, WAVE_ZOOM_LABELS, channelsOf, waveLevel, type WaveZoom } from './graticule';
 import { inBox, legendPosAt, nearSplit, splitAt, splitPos } from './overlayDrag';
-import { DEFAULT_SKIN, ROI_CLOSE, contentRect, legendBoxes, defaultPanel as panel, drawPanel, frameSamples, panelSignature, resetFocusPeak, skinSources, chartSources, driftSources, tilePlan, panelView, is3d, rotate3d, roiCloseBox, setPanelView, viewLimits, waveRangeOf, type DrawOptions, type PanelState, type Tint } from './panel';
+import { DEFAULT_SKIN, ROI_CLOSE, contentRect, panelFrame, legendBoxes, defaultPanel as panel, drawPanel, frameSamples, panelSignature, resetFocusPeak, skinSources, chartSources, driftSources, tilePlan, panelView, is3d, rotate3d, roiCloseBox, setPanelView, viewLimits, waveRangeOf, type DrawOptions, type PanelState, type Tint } from './panel';
 import { attachGestures, onChip } from './gestures';
 import { IDENTITY, classifyWheel, isIdentity, zoomLabel } from './view';
 import type { OutputHost, OutputWindowApi } from './outputView';
@@ -2315,7 +2315,7 @@ function hitRoiClose(e: PointerEvent, s: Source, body: HTMLElement, p: PanelStat
 function attachPanelGestures(idx: number, p: () => PanelState, body: HTMLElement) {
   const frame = () => {
     const b = body.getBoundingClientRect(), s = panelSource(p());
-    return plotRect(p().scope, b.width, b.height, s?.width ? s.width / s.height : 16 / 9);
+    return panelFrame(p(), b.width, b.height, s?.width ? s.width / s.height : 16 / 9);
   };
   attachGestures(body, {
     limits: () => viewLimits(p().scope),
@@ -2422,7 +2422,7 @@ function attachPointer(p: PanelState, body: HTMLElement) {
   // drag the A/B split line or the overlay legend instead of probe / ROI
   let drag: { kind: 'split' } | { kind: 'legend'; dx: number; dy: number; w: number; h: number } | null = null;
   const local = (e: PointerEvent) => { const b = body.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top, b }; };
-  const frameOf = (s: Source, b: DOMRect) => plotRect(p.scope, b.width, b.height, s.width / s.height);
+  const frameOf = (s: Source, b: DOMRect) => panelFrame(p, b.width, b.height, s.width / s.height);
   const startOverlayDrag = (e: PointerEvent, s: Source) => {
     const { x, y, b } = local(e);
     const lb = legendBoxes.get(p);

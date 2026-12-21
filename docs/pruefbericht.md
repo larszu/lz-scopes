@@ -33,11 +33,11 @@ Ein simulierter DeckLink-Eingang liefert zwei zeitlich versetzte Halbbilder pro 
 
 Beim Ziehen der Panel-Kopfzeile wurden Tausch, Teilung, Abbruch und Wiederherstellung nach dem Neustart geprüft.
 
-## Patch 1.20.3
+## Patch 1.20.4
 
 Bei der Aufnahme vom simulierten DeckLink-Eingang liefen Bildzähler und Messwerte sowohl mit nativer v210-Vorschau als auch mit 50p-Deinterlacing weiter. Die Tests lesen die erzeugten Dateien mit FFprobe aus. Bei simuliertem Rückstau endet nur der betroffene Schreibprozess. Der Ringpuffer erhält weiter alle Bilder. Die reale Abnahme bleibt Teil von [#116](https://github.com/larszu/lz-scopes/issues/116).
 
-Die Fenster für Touch Shading, Kameras und ColorChecker-Abgleich speichern ihre Position. Ein Test verschiebt die Leiste bei aktivem Simulator, öffnet sie erneut, prüft die Position bei kleinerem Fenster und setzt sie per Doppelklick zurück. Die Oberfläche bleibt neutralgrau, auch beim Laden eines alten Layouts. Die Suche filtert die Bereiche der Einstellungen. Auf kleinen Bildschirmen lassen sich die Reiter horizontal scrollen. Die Prüfung langer Quellennamen im Sechserlayout umfasst fünf Fensterbreiten von 850 bis 1.440 Pixeln.
+Die Fenster für Touch Shading, Kameras und ColorChecker-Abgleich speichern ihre Position. Ein Test verschiebt die Leiste bei aktivem Simulator, öffnet sie erneut, prüft die Position bei kleinerem Fenster und setzt sie per Doppelklick zurück. Die Oberfläche bleibt neutralgrau, auch beim Laden eines alten Layouts. Die Suche filtert die Bereiche der Einstellungen. Auf kleinen Bildschirmen lassen sich die Reiter horizontal scrollen. Die Prüfung langer Quellennamen im Sechserlayout umfasst fünf Fensterbreiten von 850 bis 1.440 Pixeln. Für das CIE-Diagramm prüft ein Geometrietest mit drei Panelgrößen, dass Achsenbeschriftung, Farbraumanteile und Glättungshinweis eigene Zeilen erhalten.
 
 Der Test mit FFV1 prüft die bewegten Halbbilder, Bildzähler und Messwerte während der Aufnahme sowie den Grund für das Aufnahmeende. Die Testquelle liefert ihre Bilder für diesen Test mit 120 ms Abstand, da die Browserdiagnose die Videodaten mitliest. Mit `LZS_FAKE_FRAME_MS=40` läuft die Quelle mit Echtzeit-Takt. Unter Last kann FFV1 den Puffer füllen. Die App meldet das und stoppt die betroffene Aufnahme.
 
@@ -48,7 +48,7 @@ Bei einem separaten Echtzeittest auf diesem Mac mit simuliertem 1080i50-Signal, 
 1. **Kamerasteuerung absichern.** Bei zwei Kameras die Zuordnung von Bild und Steuerziel, wechselndes Tally, Verdeckung und Rücknahme mit realer Hardware prüfen. Bei fehlender eindeutiger Zuordnung wäre eine zweite Bestätigung direkt im Kamerabild sinnvoll.
 2. **Latenz messen.** Für eine längere 1080p50- und 4K-Sitzung gleichzeitig Tracking, Masken und beide Ausgänge nutzen. Pro Quelle Bildalter, ausgelassene Frames und Speicherverbrauch messen. Die Bildauswertung von MCP sollte bei messbaren Aussetzern in einen Worker umziehen.
 3. **Auslieferung prüfen.** Für macOS sind [Developer ID Application](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) und Notarisierung eingerichtet. Für Windows stehen die Identitätsprüfung und das öffentliche Profil von [Azure Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart) vor der Signatur. Die Prüfschritte in [release.yml](../.github/workflows/release.yml) kontrollieren Signatur und Notarisierung bzw. Herausgeber und Zeitstempel.
-4. **Update-Signierung.** Der öffentliche Ed25519-Schlüssel für `LZS_UPDATE_PUBLIC_KEY` wird als Base64-kodiertes SPKI-DER eingebettet. Der zugehörige private Schlüssel gehört als Base64-kodiertes PKCS#8-DER ausschließlich ins Release-Secret `LZS_UPDATE_SIGNING_KEY`. Die GitHub-Umgebungen `macos-signing`, `windows-signing` und `update-signing` sind auf Release-Tags beschränkt. Für v1.20.0 und v1.20.1 ist jeweils eine auf den konkreten Tag beschränkte Ausnahme für Windows ohne Authenticode hinterlegt. Die Prüfsummen der Downloads stehen im signierten Manifest. Lizenz-, Update- und Betriebssystemsignaturen haben getrennte Aufgaben. Die erste Version mit Vertrauensschlüssel muss über den regulären Installationsweg verteilt werden.
+4. **Update-Signierung.** Der öffentliche Ed25519-Schlüssel für `LZS_UPDATE_PUBLIC_KEY` wird als Base64-kodiertes SPKI-DER eingebettet. Der zugehörige private Schlüssel gehört als Base64-kodiertes PKCS#8-DER ausschließlich ins Release-Secret `LZS_UPDATE_SIGNING_KEY`. Die GitHub-Umgebungen `macos-signing`, `windows-signing` und `update-signing` sind auf Release-Tags beschränkt. Bis zur Identitätsfreigabe gilt die Ausnahme für Windows ohne Authenticode jeweils nur für den im Workflow ausdrücklich genannten Tag. Die Prüfsummen der Downloads stehen im signierten Manifest. Lizenz-, Update- und Betriebssystemsignaturen haben getrennte Aufgaben. Die erste Version mit Vertrauensschlüssel muss über den regulären Installationsweg verteilt werden.
 
 ## Reproduzierbare lokale Prüfungen
 
@@ -63,7 +63,7 @@ npx playwright test -c e2e/playwright.config.ts 'field-rate|/record\.spec|quick-
 
 Die Tests für die eingebaute Camera Bridge benötigen das zum Projekt passende Bundle. Die Desktop-Tests starten die Camera Bridge in einem eigenen Profil auf einem freien Port. Über `LZS_E2E_EXECUTABLE` kann derselbe Test direkt die verpackte Anwendung starten. Ausschließlich ein Testsystem ohne aktive Kameras verwenden.
 
-Für 1.20.3 bestanden lokal 1.470 Tests in 166 Dateien mit dem mitgelieferten FFmpeg. 10 Tests wurden übersprungen.
+Für 1.20.4 bestanden lokal 1.471 Tests in 166 Dateien mit dem mitgelieferten FFmpeg. 10 Tests wurden übersprungen.
 
 ## Ergebnis der lokalen Prüfungen für 1.20.0
 

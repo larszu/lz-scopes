@@ -131,9 +131,9 @@ LZ Scopes measures the decoded picture in software, including unclipped Y′CbCr
 
 ## Controls and AI shading in version 1.20
 
-- **Since 1.20.3** DeckLink and UltraStudio scopes stay live while recording. Direct capture records video only. If the encoder or drive cannot keep up, the affected recording stops with a warning.
+- **Since 1.20.4** DeckLink and UltraStudio scopes stay live while recording. Direct capture records video only. If the encoder or drive cannot keep up, the affected recording stops with a warning.
 - Open **Scopes → Touch Shading → Add camera**, then choose **Shade this one** and enable **Shading active**. To try it without a camera, use **Start simulator**. Drag the title bar to move the window. Double-click the title to reset its position.
-- The interface uses one neutral grey palette, including when you open older layouts. Search for a section at the top of **Settings**. Press Esc to clear the search. On a DeckLink source, the recording format appears next to **Pre-roll** and **Record**, above the preview controls. Narrow panels show the source number. Hover or open the picker to see its full name. Look under the gear for pinning and grouping when space is limited.
+- The interface uses one neutral grey palette, including when you open older layouts. Search for a section at the top of **Settings**. Press Esc to clear the search. On a DeckLink source, the recording format appears next to **Pre-roll** and **Record**, above the preview controls. Narrow panels show the source number. Hover or open the picker to see its full name. Look under the gear for pinning and grouping when space is limited. The CIE diagram shows the percentage outside the target gamut below the axis labels.
 - Drag an empty part of a panel header. Drop in the centre of another panel to swap them or at an edge to split the area. Press Esc to cancel.
 - **1080i50** carries 50 fields per second. Select **25p** for one progressive frame per pair or **50p · Every field** to keep both phases of motion. Recording and pre-roll follow the setting at source resolution regardless of the preview fps cap. **Off · original** preserves both fields.
 

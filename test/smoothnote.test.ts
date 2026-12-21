@@ -1,9 +1,25 @@
 // Signal and display per panel (#179): what the panel has to admit about its own reading.
 // Smoothing is useful and dangerous at the same time – the note is the honest part.
 import { describe, expect, it } from 'vitest';
-import { defaultPanel, smoothNote } from '../src/panel';
+import { contentRect, defaultPanel, panelFrame, smoothNote } from '../src/panel';
 
 const panel = (patch: object) => ({ ...defaultPanel('wf-luma'), ...patch });
+
+describe('CIE readout and tick labels', () => {
+  it('reserves separate rows at desktop and six-panel sizes, also with smoothing', () => {
+    for (const [w, h, lines] of [[640, 380, 1], [327, 218, 2], [188, 160, 2]]) {
+      for (const smooth of [0, 1] as const) {
+        const p = { ...defaultPanel('cie'), smooth };
+        const frame = panelFrame(p, w, h);
+        expect(contentRect(p, w, h)).toEqual(frame);
+        expect(frame.w).toBe(frame.h);
+        // Tick labels start 3 px below the plot and need a 10 px line.
+        expect(frame.y + frame.h + 13).toBeLessThanOrEqual(h - (lines + smooth) * 16);
+        expect(panelFrame({ ...p, gamutShare: false }, w, h).h).toBeGreaterThan(frame.h);
+      }
+    }
+  });
+});
 
 describe('note about smoothing', () => {
   it('nothing smoothed, nothing said', () => {

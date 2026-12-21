@@ -428,9 +428,24 @@ export function setPanelView(p: PanelState, v: View) {
 }
 /** Waveform level range on screen: magnifier preset plus gesture zoom. */
 export const waveRangeOf = (p: PanelState): [number, number] => waveRange(WAVE_ZOOMS[p.waveZoom ?? 'full'], isWaveform(p.scope) ? p.view : undefined);
+// Keep the CIE readout below the tick labels, even on a zoomed plot. The reserved
+// lines never depend on the live percentage, so changing pictures cannot move the trace.
+const CIE_LINE = 16;
+const cieRows = (w: number) => w < 380 ? 2 : 1;
+function cieFooter(p: PanelState, w: number) {
+  if (p.scope !== 'cie') return 0;
+  const smoothing = p.smooth || (p.persist && !p.crt?.on);
+  return CIE_LINE * ((p.gamutShare === false ? 0 : cieRows(w)) + (smoothing ? 1 : 0));
+}
+
+/** Unzoomed panel frame, shared by the GL trace, graticule and gesture anchors. */
+export function panelFrame(p: PanelState, w: number, h: number, aspect = 16 / 9): Rect {
+  return plotRect(p.scope, w, h - cieFooter(p, w), aspect);
+}
+
 /** 2D scopes and the picture: the plot rect with the gesture view applied (pointer mapping, overlay). */
 export function contentRect(p: PanelState, w: number, h: number, aspect = 16 / 9): Rect {
-  const r = plotRect(p.scope, w, h, aspect), v = xyView(p);
+  const r = panelFrame(p, w, h, aspect), v = xyView(p);
   return v ? viewRect(r, v) : r;
 }
 /** The gesture view of a 2D scope or the picture (not waveforms, not the 3D volume); null = none. */
@@ -902,7 +917,7 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
     src = Object.assign(Object.create(src), { probe: pts[0] ?? null, extraProbes:pts.slice(1) });
   }
   const aspect = src && src.width ? src.width / src.height : 16 / 9;
-  const frame = plotRect(p.scope, body.w, body.h, aspect);
+  const frame = panelFrame(p, body.w, body.h, aspect);
   const abs = { x: body.x + frame.x, y: body.y + frame.y, w: frame.w, h: frame.h };
   // the diamond's plot is a narrow 1:2 strip; a black strip of that shape on the app background
   // looked squashed (feedback 11/2026), so its black field is the whole panel, like a Tek tile
@@ -922,7 +937,7 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
   }
   if (xv) {
     ctx.save();
-    const c = LABELS_OUTSIDE.includes(p.scope) ? { x: 0, y: 0, w: body.w, h: body.h } : frame;
+    const c = LABELS_OUTSIDE.includes(p.scope) ? { x: 0, y: 0, w: body.w, h: Math.max(0, body.h - cieFooter(p, body.w)) } : frame;
     ctx.beginPath(); ctx.rect(c.x, c.y, c.w, c.h); ctx.clip();
   }
   const probeRgb = src.probe ? src.readPixel(src.probe.x, src.probe.y) : null;
@@ -1015,17 +1030,6 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
   } else if (p.scope === 'cie') {
     const target = p.gamutTarget ?? '709';
     drawCieGraticule(ctx, r, src.colorspace, { uv: p.cieUv, gamut: src.gamut, target: p.gamutShare === false ? undefined : target });
-    // share of the picture outside the target gamut (#181): the number to the picture's gamut warning
-    if (p.gamutShare !== false) {
-      const g = src.gamutOutside(target);
-      ctx.font = FONT; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
-      if (!g) ctx.fillStyle = 'rgba(230, 215, 170, 0.6)';
-      else ctx.fillStyle = g.share > 0.01 ? '#ffb300' : LABEL;
-      const pct = (v: number) => `${(v * 100).toFixed(v >= 0.01 ? 1 : 2)} %`;
-      // the overlay context is relative to the panel body
-      ctx.fillText(g ? t('panel.cie.outside', { pct: pct(g.share), gamut: GAMUTS[target].name }) + (g.far > 0 ? ` · ${pct(g.far)} ${t('panel.cie.far')}` : '') : t('panel.cie.outsideWait'),
-        4, body.h - 4);
-    }
   } else if (p.scope === 'minmax') {
     const lim = p.minmax?.limits === 'legal' ? [0, 1] : [-0.05, 1.05];
     drawMinMax(ctx, r, src.lineExtremes(), { lo: lim[0], hi: lim[1], targets: (p.minmax?.targets ?? []).slice(0, 4).map((t) => t / 100) });
@@ -1205,6 +1209,24 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
   if (xv) ctx.restore();
   // smoothing changes what is measured, so the panel says it (#179)
   const note = smoothNote(p, src);
+  // Gamut warning (#181) in panel coordinates, outside the zoom clip.
+  if (p.scope === 'cie' && p.gamutShare !== false) {
+    const target = p.gamutTarget ?? '709';
+    const g = src.gamutOutside(target);
+    const pct = (v: number) => `${(v * 100).toFixed(v >= 0.01 ? 1 : 2)} %`;
+    const share = g ? t('panel.cie.outside', { pct: pct(g.share), gamut: GAMUTS[target].name }) : t('panel.cie.outsideWait');
+    const far = g && g.far > 0 ? `${pct(g.far)} ${t('panel.cie.far')}` : '';
+    const y = body.h - 4 - (note ? CIE_LINE : 0);
+    const room = Math.max(1, body.w - 12);
+    ctx.font = FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.fillStyle = !g ? 'rgba(230, 215, 170, 0.6)' : g.share > 0.01 ? '#ffb300' : LABEL;
+    if (far && cieRows(body.w) === 2) {
+      ctx.fillText(share, body.w / 2, y - CIE_LINE, room);
+      ctx.fillText(far, body.w / 2, y, room);
+    } else {
+      ctx.fillText(far ? `${share} · ${far}` : share, body.w / 2, y - (cieRows(body.w) - 1) * CIE_LINE / 2, room);
+    }
+  }
   if (note) {
     ctx.fillStyle = '#ffb300'; ctx.font = FONT; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
     const room = Math.max(1, body.w - 12);

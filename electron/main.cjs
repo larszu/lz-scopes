@@ -85,7 +85,7 @@ async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1512, height: 900, minWidth: 900, minHeight: 560,
     // menu bar visible on Windows/Linux (app menu, #53); macOS shows it in the system bar
-    title: 'LZ Scopes', backgroundColor: '#0b0c0e', autoHideMenuBar: false, show: !HIDDEN,
+    title: 'LZ Scopes', backgroundColor: '#262626', autoHideMenuBar: false, show: !HIDDEN,
     webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.cjs') },
   });
   // renderer crash: ask to reload or quit instead of leaving an empty window (electron/crash.cjs)

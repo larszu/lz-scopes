@@ -19,13 +19,14 @@ const cams = async () => (await a.state() as unknown as { cameras: Cams }).camer
 
 test('Bridge schneidet die Kacheln vor dem Skalieren, Leiste mit Tasten und Steuer-API', async () => {
   const { page } = a;
+  // Initialise just the scope read below before feeding the renderer a second 1080p source.
+  await singlePanel(a, 'wf-luma');
   await addMenu(page, 'RTSP / Netz');
   const url = (await lastCard(page)).locator('input.url');
   await url.fill('test:ramp');
   await url.press('Enter');
   const mv = await until(async () => (await a.state()).sources.find((x) => x.kind === 'stream' && x.status === 'live'), 60_000, 'Rampe live');
   expectOk(await a.control({ cmd: 'source.split', source: mv.id, layout: '2x2', inset: 0 }));
-  await singlePanel(a, 'wf-luma');
 
   // the strip shows four cameras; camera 2 by the control API
   await expect(page.locator('#cam-strip .cam-thumb')).toHaveCount(4);

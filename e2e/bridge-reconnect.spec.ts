@@ -10,16 +10,13 @@ test('Local bridge can start after the external bridge has gone away', async () 
     res.setHeader('Connection', 'close');
     res.end(JSON.stringify({ service: 'lz-camera-bridge' }));
   });
-  const ready = await new Promise<boolean>((resolve, reject) => {
-    external.once('error', (err: NodeJS.ErrnoException) => {
-      if (err.code === 'EADDRINUSE') resolve(false);
-      else reject(err);
-    });
-    external.listen(9700, '127.0.0.1', () => resolve(true));
+  await new Promise<void>((resolve, reject) => {
+    external.once('error', reject);
+    external.listen(0, '127.0.0.1', resolve);
   });
-  test.skip(!ready, 'Port 9700 already in use');
+  const port = (external.address() as { port: number }).port;
   try {
-    const a = await launchApp();
+    const a = await launchApp({ env: { LZS_TEST_CAMERA_PORT: String(port) } });
     try {
       const start = () => a.page.evaluate(async () => {
         const desktop = (window as unknown as { lzsDesktop: { cameraBridge: { start(): Promise<{state:string}> } } }).lzsDesktop;

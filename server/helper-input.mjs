@@ -21,6 +21,7 @@
 // same scale step as for streams, so matrix/range handling is identical.
 
 import { spawn } from 'node:child_process';
+import { HelperWriters } from './helper-writers.mjs';
 import { PhaseTracker } from './phase.mjs';
 import { FrameAssembler } from './frames.mjs';
 import { BridgeError, bmsg, toMsg } from './messages.mjs';
@@ -253,12 +254,13 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
   let ff = null, fmt = null, outBytes = 0, asm = null, sent = 0, dropped = 0, closed = false, stderr = '', status = '';
   /** helper's own counters (NDI: received, ndiDropped, skipped, queue, connections per second) */
   let helperStats = null, helperDropped = 0, losing = false;
-  // local recording (server/recorder.mjs): encoded second output of this ffmpeg; toggling restarts it
+  // Capture is opened once. The display, recorder and ring have independent queues.
   let lastInfo = null;
   const recorder = ctx.recorder?.({
-    restart: () => { if (lastInfo && !closed) startFf(lastInfo); },
+    restart: () => writers.sync(),
     media: () => ({ width: fmt?.width ?? 0, height: fmt?.height ?? 0, fps: rates.full, filter: fieldPlan.filter, codec: label, audioMap: null }),
   }) ?? null;
+  const writers = new HelperWriters(recorder, ctx.ffmpeg, HELPER_INPUT_FLAGS);
   ws.on('message', (data, isBinary) => {
     if (isBinary || !recorder) return;
     let m;
@@ -275,13 +277,8 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
     const old = ff;
     ff = null;
     old.stdout.removeListener('data', onOut);
-    if (old.recording) {
-      // let the recording close its segment: end of input, then ffmpeg exits by itself
-      old.stdout.removeAllListeners('data');
-      old.stdout.resume(); // drain delayed bwdif pictures so the muxer can finish
-      old.stdin.end();
-      setTimeout(() => { if (old.exitCode === null && old.signalCode === null) old.kill('SIGKILL'); }, 5000).unref();
-    } else { old.stdin.destroy(); old.kill('SIGKILL'); }
+    old.stdin.destroy();
+    old.kill('SIGKILL');
   };
   const deliver = (frame, pts) => {
     if (ws.readyState !== ws.OPEN) return;
@@ -376,15 +373,16 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
     fieldPlan = interlacePlan(info.interlaced ? (info.fieldOrder === 'tff' || info.fieldOrder === 'bff' ? info.fieldOrder : defaultFieldOrder(f.height)) : null, fieldOpts);
     rates = scanRates(fieldPlan, f.fps, fpsLimit);
     // Never discard fields ahead of bwdif or shorten a recording by its preview cap.
-    const capOutput = fieldPlan.deinterlace || recorder?.active || recorder?.ringActive;
+    writers.configure(f, fieldPlan.filter);
+    const capOutput = fieldPlan.deinterlace;
     previewGate = capOutput && fpsLimit && fpsLimit < rates.full
       ? new FrameGate({ fps: rates.full, limit: fpsLimit, max: Infinity }) : null;
     // bwdif holds one picture until the next arrives (it needs the later field): one more in flight
     gate = new FrameGate({ fps: f.fps, limit: capOutput ? 0 : fpsLimit, lookahead: label === 'DeckLink' && !fixedLatency ? 2 : 0, max: (fixedLatency ? 6 : 2) + (fieldPlan.deinterlace ? 1 : 0) });
     phase = ctx.now && f.fps > 0 ? new PhaseTracker(Math.round(Number(info.fpsNum)), Math.round(Number(info.fpsDen) || 1)) : null;
-    // v210 passthrough (#258): Y′CbCr wanted, native width, no recording (that needs ffmpeg) –
+    // v210 passthrough (#258): Y′CbCr wanted, native width, even during recording –
     // the client unpacks it (src/v210.ts); about a third of 16-bit RGBA and no ffmpeg cost
-    if (wantYuv && info.pixel === 'v210' && !fieldPlan.deinterlace && (maxWidth === 0 || maxWidth >= f.width) && !recorder?.active && !recorder?.ringActive) {
+    if (wantYuv && info.pixel === 'v210' && !fieldPlan.deinterlace && (maxWidth === 0 || maxWidth >= f.width)) {
       pack = true;
       outBytes = f.bytes;
       gate = new FrameGate({ fps: f.fps, limit: fpsLimit, max: Infinity });
@@ -411,12 +409,9 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
     const vf = [`scale=${width}:${height}:flags=area:in_color_matrix=${decodeMatrix}:in_range=${decodeRange}${fieldPlan.interl ? ':interl=1' : ''}`];
     if (fieldPlan.filter) vf.unshift(fieldPlan.filter);
     // The preview cap is applied by FrameGate, before or after decoding as needed.
-    const rec = recorder?.outputs(3) ?? { args: [], pipes: 0, sessions: [] };
     ff = spawn(ctx.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', ...HELPER_INPUT_FLAGS, '-probesize', '32', '-analyzeduration', '1',
-      '-filter_threads', '2', ...f.input, '-map', '0:v:0', '-vf', vf.join(','), '-fps_mode', 'passthrough', '-pix_fmt', depth === 16 ? 'rgba64le' : 'rgba', '-threads', '1', '-f', 'rawvideo', 'pipe:1', ...rec.args],
-      { stdio: ['pipe', 'pipe', 'pipe', ...Array(rec.pipes).fill('pipe')], windowsHide: true });
-    ff.recording = rec.sessions.length > 0;
-    if (rec.sessions.length) recorder.attach(ff, rec);
+      '-filter_threads', '2', ...f.input, '-map', '0:v:0', '-vf', vf.join(','), '-fps_mode', 'passthrough', '-pix_fmt', depth === 16 ? 'rgba64le' : 'rgba', '-threads', '1', '-f', 'rawvideo', 'pipe:1'],
+      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     ff.stdin.on('error', () => {});
     ff.stderr.on('data', (d) => { stderr = (stderr + d).slice(-1500); });
     ff.stdout.on('data', onOut);
@@ -475,6 +470,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       if (status && (status.code === 'decklink.noSignal' || status.code === 'aja.noSignal')) status = '';
       if ((!ff && !pack) || !fmt) return;
       if (!fmt.variable && payload.length !== fmt.bytes) { status = bmsg('helper.frameSize', `Picture size does not match (${payload.length} instead of ${fmt.bytes} bytes)`, { got: payload.length, want: fmt.bytes }); return; }
+      writers.write(payload);
       // newest picture wins: skip when ffmpeg is still busy with the previous ones
       const pts = nextPts; nextPts = NaN;
       if (pack) {
@@ -547,11 +543,11 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
         ws.close();
       }
     };
-    recorder?.ended('end');
+    writers.end('end');
     // let ffmpeg convert what it already has, then end
     if (!ff || closed) return finish();
     const self = ff;
-    const timer = setTimeout(finish, self.recording ? 5000 : 2000);
+    const timer = setTimeout(finish, 2000);
     self.ending = true;
     self.on('close', () => { clearTimeout(timer); ff = null; finish(); });
     self.stdin.end();
@@ -559,5 +555,5 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
   const stats = setInterval(() => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, gateStalls: gate.stalls, ...(status ? toMsg(status) : {}), ...(helperStats ? { helper: helperStats } : {}), ...(phase?.report() ? { phase: phase.report() } : {}), ...(recorder?.active ? { rec: recorder.status() } : {}), ...(recorder?.ringActive ? { ring: recorder.ringStatus() } : {}) }));
   }, 1000);
-  ws.on('close', () => { closed = true; clearInterval(stats); recorder?.ended('closed'); stopFf(); helper.kill('SIGTERM'); });
+  ws.on('close', () => { closed = true; clearInterval(stats); writers.end('closed'); stopFf(); helper.kill('SIGTERM'); });
 }

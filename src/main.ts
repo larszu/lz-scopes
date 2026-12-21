@@ -242,24 +242,13 @@ function setFreezeLabel(text: string) {
   freezeBtn.setAttribute('aria-label', rest.join(' ') || text);
 }
 setFreezeLabel(t('main.freeze'));
-/** Light/dark in the header (#256): Auto · Light · Dark as a compact segment; the scopes stay dark. */
-function schemeSeg(): HTMLElement {
-  const cur = state.scheme ?? DEFAULT_SCHEME;
-  const glyph: Record<SchemePref, string> = { system: '◐', light: '☀', dark: '☾' };
-  return h('div', { class: 'seg scheme-seg', role: 'group', 'aria-label': t('ui.scheme') },
-    (['system', 'light', 'dark'] as SchemePref[]).map((v) => {
-      const label = SCHEMES().find(([k]) => k === v)?.[1] ?? v;
-      return iconButton(glyph[v], label, () => setScheme(v), { pressed: v === cur, title: `${label} – ${t('ui.scheme.title')}` });
-    }));
-}
 function setScheme(v: SchemePref) {
   state.scheme = v; applyScheme(v); save();
-  document.querySelectorAll('.scheme-seg').forEach((el) => el.replaceWith(schemeSeg()));
   refreshSettings();
 }
 const sideToggle = iconButton('◧', t('main.side.aria'), () => toggleSidebar(), { title: t('main.side.toggle'), attrs: { id: 'toggle-side' } });
 /** Header overflow (narrow windows): the same layout presets and scale as the header groups. */
-const moreMenu = popover({ label: '⋯', title: t('ui.more'), heading: t('ui.moreTitle'), cls: 'more-body', content: () => [field(t('ui.layouts'), layoutControl()), field(t('settings.scopes.scale'), unitSeg()), ...levelField(), field(t('ui.scheme'), schemeSeg()),
+const moreMenu = popover({ label: '⋯', title: t('ui.more'), heading: t('ui.moreTitle'), cls: 'more-body', content: () => [field(t('ui.layouts'), layoutControl()), field(t('settings.scopes.scale'), unitSeg()), ...levelField(),
   row(button(t('record.all'), () => recordAll(), { title: t('record.allTitle') }), button(t('ring.save'), () => saveRings(), { title: t('ring.saveTitle') }))] });
 moreMenu.id = 'bar-more';
 const side = h('aside', { class: 'side', id: 'side' },
@@ -292,7 +281,6 @@ app.replaceChildren(
     recordAllButton,
     saveRingButton,
     freezeBtn,
-    schemeSeg(),
     iconButton('⚙', t('common.settings'), () => openSettings(), { title: t('main.settingsTitle'), attrs: { id: 'settings-btn' } }),
     iconButton('⛶', t('main.full'), () => toggleFullscreen(), { title: t('main.fullTitle'), attrs: { id: 'full' } })),
   h('div', { class: 'main' },
@@ -3136,12 +3124,16 @@ async function bindLinkSources(link: LinkSources | null): Promise<number> {
   if (!link?.sources.length) return 0;
   let known: Record<string, boolean> = {};
   try {
-    const q = link.sources.map((x) => `url=${encodeURIComponent(x.url)}`).join('&');
-    const r = await fetch(`${bridgeUrl().replace(/^ws/, 'http')}/api/known-sources?${q}`);
-    if (r.ok) known = ((await r.json()) as { known: Record<string, boolean> }).known;
+    const q = link.sources.filter(x => !x.url.startsWith('pattern:')).map((x) => `url=${encodeURIComponent(x.url)}`).join('&');
+    if (q) {
+      const r = await fetch(`${bridgeUrl().replace(/^ws/, 'http')}/api/known-sources?${q}`);
+      if (r.ok) known = ((await r.json()) as { known: Record<string, boolean> }).known;
+    }
   } catch { /* no bridge: nothing to name */ }
   const ids = link.sources.map((x) => {
-    if (!known[x.url]) return '';
+    // A built-in pattern is reproducible locally, even before the bridge responds.
+    const pattern = x.url.startsWith('pattern:') && PATTERNS.some(p => p.id === x.url.slice(8));
+    if (!pattern && !known[x.url]) return '';
     const have = sources.find((s) => (s.kind === 'pattern' ? `pattern:${s.pattern.id}` : s.url) === x.url);
     if (have) return have.id;
     if (x.url.startsWith('pattern:')) { const s = addSource('pattern', x.name); s.pattern.id = x.url.slice(8); void startLocal(s); return s.id; }

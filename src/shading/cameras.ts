@@ -3,6 +3,7 @@
 // connectCamera, disconnectCamera, removeCamera; lz-camera-bridge packages/bridge/src/
 // BridgeServer.ts). LZ Scopes keeps no camera list of its own; the bridge stores it.
 
+import { movable } from '../ui/movable';
 import { BRIDGE_PAINT_CAPS, capsKey } from './model';
 import type { ShadingLink } from './bridge';
 import { button, field, h, hint, numberInput, openModal, select, textInput, type Kid, type Modal } from '../ui';
@@ -80,10 +81,12 @@ const label = (k: FieldKey) => t(`shading.cam.field.${k}` as Key);
 const modeLabel = (m: string) => m === 'sony-700' ? 'Sony 700' : m === 'sony-cna1' ? 'Sony CNA-1' : t(`shading.cam.mode.${m}` as Key);
 
 /** The dialog. `link` is the Touch Shading connection to the bridge. */
-export function openCameraDialog(link: ShadingLink, onTarget?: (cameraNumber: number) => void): Modal {
-  let form: CameraForm | null = null;
+export function openCameraDialog(link: ShadingLink, onTarget?: (cameraNumber: number) => void, add = false): Modal {
+  const newCamera = (): CameraForm => ({ cameraNumber: freeNumber(link.cameras.map((c) => c.cameraNumber)), label: '', mode: 'http-cgi' });
+  let form: CameraForm | null = add && !link.cameras.length ? newCamera() : null;
   let note = '';
   const m = openModal({ title: t('shading.cam.title'), id: 'cameras', cls: 'cameras', size: 'md', sticky: true });
+  movable(m.dlg, '.modal-head', 'cameras');
   const render = () => {
     const rows: Kid[] = [];
     if (link.status !== 'open') rows.push(hint(t('shading.cam.noBridge')));
@@ -108,7 +111,7 @@ export function openCameraDialog(link: ShadingLink, onTarget?: (cameraNumber: nu
       })));
     }
     if (form) rows.push(editor(form));
-    else rows.push(button(t('shading.cam.add'), () => { form = { cameraNumber: freeNumber(link.cameras.map((c) => c.cameraNumber)), label: '', mode: 'http-cgi' }; note = ''; render(); }, { variant: 'primary', disabled: link.status !== 'open', attrs: { 'data-cam-add': '' } }));
+    else rows.push(button(t('shading.cam.add'), () => { form = newCamera(); note = ''; render(); }, { variant: 'primary', disabled: link.status !== 'open', attrs: { 'data-cam-add': '' } }));
     m.setBody(...rows);
   };
   const editor = (f: CameraForm): HTMLElement => {
@@ -136,7 +139,7 @@ export function openCameraDialog(link: ShadingLink, onTarget?: (cameraNumber: nu
           link.cameraErrors.delete(f.cameraNumber);
           link.request({ type: 'connectCamera', cameraNumber: f.cameraNumber });
           form = null; render();
-        }, { variant: 'primary', attrs: { 'data-cam-save': '' } }),
+        }, { variant: 'primary', disabled: link.status !== 'open', attrs: { 'data-cam-save': '' } }),
         button(t('common.cancel'), () => { form = null; render(); }, { variant: 'ghost' })));
   };
   const off = link.subscribe(render);

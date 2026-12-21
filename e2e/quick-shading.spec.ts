@@ -31,3 +31,37 @@ test('Compact shading and chart controls fit small and wide displays', async () 
     await a.close();
   }
 });
+
+test('Move live shading without sending a gesture, restore position and keep the header in view', async () => {
+  const a = await launchApp();
+  const { page } = a;
+  try {
+    await singlePanel(a, 'picture');
+    await menuClick(a, 'shading');
+    const bar = page.locator('.shading-bar');
+    await expect(page.locator('.scheme-seg')).toHaveCount(0);
+    await bar.locator('[data-shading-sim]').click();
+    await expect(bar.locator('[data-shading-active]')).toBeChecked();
+    await expect(bar.locator('[data-shading-step]')).toContainText('Live shaden');
+    await expect(bar.locator('[data-mcp-arm]')).toHaveCount(0);
+    const grip = bar.locator('.sh-heading');
+    const original = (await grip.boundingBox())!;
+    const expectedX = 90 - 45 - (original.x - (await bar.boundingBox())!.x);
+    await page.mouse.move(original.x + 45, original.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(90, 68, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(async () => (await bar.boundingBox())!.x).toBeCloseTo(expectedX, 0);
+    await expect(bar.locator('[data-shading-active]')).toBeChecked();
+    await grip.locator('button').last().click();
+    await menuClick(a, 'shading');
+    await expect.poll(async () => (await bar.boundingBox())!.x).toBeCloseTo(expectedX, 0);
+    await page.setViewportSize({ width: 375, height: 610 });
+    await expect.poll(async () => {
+      const rect = (await bar.boundingBox())!;
+      return rect.x >= 0 && rect.x + rect.width <= 376 && rect.y >= 0 && rect.y + rect.height <= 611;
+    }).toBe(true);
+    await grip.dblclick({ position: { x: 45, y: 20 } });
+    expect(await page.evaluate(() => localStorage.getItem('lz-scopes.position.shading'))).toBe(null);
+  } finally { await a.close(); }
+});

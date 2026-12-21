@@ -116,17 +116,24 @@ test('Kamera-Bridge eingebaut: startet mit Touch Shading, Kamera anlegen, als Zi
   await page.selectOption('[data-shading-target]', '');
   const setup = page.locator('[data-shading-setup]');
   await expect(setup).toBeVisible();
-  // built-in bridge on 9700 (or an LZ Camera Bridge already running there)
-  await expect(setup).toContainText(/Kamera-Bridge .* läuft auf Port 9700|bereits laufende LZ Camera Bridge/, { timeout: 20_000 });
+  // A test-specific listener keeps the production camera bridge out of the test.
+  await expect(setup).toContainText(/Kamera-Bridge .* läuft auf Port \d+/, { timeout: 20_000 });
   const status = await page.evaluate(() => (window as unknown as { lzsDesktop: { cameraBridge: { status(): Promise<{ state: string }> } } }).lzsDesktop.cameraBridge.status());
-  expect(['running', 'external']).toContain(status.state);
+  expect(status.state).toBe('running');
   await page.screenshot({ path: test.info().outputPath('setup.png') });
 
   // camera dialog: a demo camera (no hardware) and a VISCA head that is not there
   await page.locator('[data-shading-setup] [data-shading-cameras]').click();
   const dlg = page.locator('dialog#cameras');
   await expect(dlg).toBeVisible();
-  await dlg.locator('[data-cam-add]').click();
+  await expect(dlg.locator('[data-cam-editor]')).toBeVisible();
+  const grip = (await dlg.locator('.modal-head').boundingBox())!;
+  const from = (await dlg.boundingBox())!;
+  await page.mouse.move(grip.x + 45, grip.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(100, 55, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await dlg.boundingBox())!.x).toBeCloseTo(55 - (grip.x - from.x), 0);
   await dlg.locator('[data-cam-mode]').selectOption('demo');
   await dlg.getByPlaceholder('z. B. Bühne links').fill('Demo E2E');
   await dlg.locator('[data-cam-save]').click();

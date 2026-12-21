@@ -2,13 +2,19 @@
 
 ## Erste Messung
 
-1. Die Desktop-Vorschau öffnen. In **Touch Shading** den **Simulator** wählen und das Shading aktivieren.
+1. Ab Version 1.20.1 in **Scopes → Touch Shading** auf **Simulator starten** klicken. In 1.20.0 den Simulator als Ziel wählen und **Shading aktiv** einschalten.
 2. Unter **MCP aus** den Simulator als Bildeingang auswählen. **KI darf shaden** bleibt zunächst aus.
 3. In einer neuen Sitzung des verbundenen KI-Clients diese Aufgabe stellen.
 
 > Nutze LZ Scopes. Prüfe mit zwei Messungen Hauttöne, Weißabgleich und Clipping. Sende kein JPEG. Ändere nichts und nenne deine Messgrundlage. Wenn du weder Gesicht noch Farbtafel erkennst, sag das ausdrücklich.
 
 Die Messung verwendet den freigegebenen Eingang. Die Gesichtserkennung liefert Rechtecke und Farbwerte im mittleren Bereich. Haare, Brillen, Schatten und Hintergrund können die Werte beeinflussen. Bei einer erkannten Classic-24-Tafel erhält die KI die Messwerte der Felder. Bei Log und HDR die gemeldete Transferfunktion beachten. Der Anteil der Signalwerte ab 100 % ist allein kein Nachweis für eine Überbelichtung.
+
+## Mit der Kamera arbeiten
+
+Unter **Kamera hinzufügen** das Steuerprotokoll wählen und die Verbindungsdaten eintragen. **Speichern und verbinden** anklicken. Sobald die Kamera verbunden ist, **Diese shaden** anklicken, Bild und Ziel prüfen und **Shading aktiv** einschalten. Eine vorhandene Kamera direkt in der Zielliste wählen. Externe Bridges und Companion sind unter **Verbindung und Steuerweg** erreichbar. Zum manuellen Shaden kann MCP ausgeschaltet bleiben.
+
+Am gepunkteten Griff oder am Titel lassen sich Touch Shading, Kameraeinrichtung und ColorChecker-Abgleich verschieben. Die App merkt sich die Positionen einzeln. Esc während des Ziehens bricht die Bewegung ab. Ein Doppelklick auf den Titel setzt die Position zurück.
 
 ## Kleine Korrektur testen
 

@@ -130,6 +130,10 @@ LZ Scopes misst das dekodierte Bild in Software, auch unbeschnittenes Y′CbCr (
 
 ## Bedienung und KI-Shading ab Version 1.20
 
+- **Ab 1.20.1** laufen bei DeckLink und UltraStudio die Scopes während der Aufnahme weiter. Der direkte Aufnahmeweg speichert Video ohne eingebetteten Ton. Wenn Encoder oder Laufwerk zu langsam sind, stoppt die betroffene Aufnahme mit einer Meldung.
+- Unter **Scopes → Touch Shading** öffnet **Kamera hinzufügen** das Formular. Wähle anschließend **Diese shaden** und schalte **Shading aktiv** ein. Zum Ausprobieren genügt **Simulator starten**. Ziehe die Titelleiste, um das Fenster zu verschieben. Ein Doppelklick setzt die Position zurück.
+- **Einstellungen → Oberfläche → Erscheinungsbild** bietet die Auswahl zwischen Hell, Dunkel und Wie das System.
+
 - Ziehe ein Panel am freien Teil der Kopfzeile. In der Mitte eines anderen Panels tauschen beide den Platz. Am Rand teilst du die Fläche. Esc bricht den Vorgang ab.
 - **1080i50** liefert 50 Halbbilder pro Sekunde. **25p** erzeugt ein Bild pro Halbbildpaar, **50p · Jedes Halbbild** nutzt beide Bewegungsphasen. Die Aufnahme und der Ringpuffer übernehmen die Auswahl in Quellauflösung. Das fps-Limit der Vorschau wirkt sich auf beide nicht aus. **Aus · Original** erhält die Halbbilder.
 

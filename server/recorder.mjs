@@ -3,9 +3,9 @@
 // messages, hands the extra ffmpeg output to the stream code (outputs()), follows the segment
 // list of the running ffmpeg (attach()) and keeps the companion file up to date.
 //
-// Starting or stopping a recording restarts the source's ffmpeg with or without the second
-// output (ffmpeg cannot add an output to a running process); the analysis picture pauses for
-// the length of a restart. Segment numbers continue across restarts (segment_start_number).
+// For native capture helpers restart() syncs separate video writers without touching
+// preview. For FFmpeg sources it restarts the source process with the current outputs.
+// Segment numbers continue across restarts (segment_start_number).
 
 import { randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync, statSync } from 'node:fs';

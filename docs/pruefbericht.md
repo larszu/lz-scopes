@@ -33,12 +33,18 @@ Ein simulierter DeckLink-Eingang liefert zwei zeitlich versetzte Halbbilder pro 
 
 Beim Ziehen der Panel-Kopfzeile wurden Tausch, Teilung, Abbruch und Wiederherstellung nach dem Neustart geprüft.
 
-## Vor der Veröffentlichung
+## Patch 1.20.1
+
+Bei der Aufnahme vom simulierten DeckLink-Eingang liefen Bildzähler und Messwerte sowohl mit nativer v210-Vorschau als auch mit 50p-Deinterlacing weiter. Die Tests lesen die erzeugten Dateien mit FFprobe aus. Bei simuliertem Rückstau endet nur der betroffene Schreibprozess. Der Ringpuffer erhält weiter alle Bilder. Die reale Abnahme bleibt Teil von [#116](https://github.com/larszu/lz-scopes/issues/116).
+
+Die Fenster für Touch Shading, Kameras und ColorChecker-Abgleich speichern ihre Position. Ein Test verschiebt die Leiste bei aktivem Simulator, öffnet sie erneut, prüft die Position bei kleinerem Fenster und setzt sie per Doppelklick zurück. Die Auswahl des Erscheinungsbilds steht nur noch in den Einstellungen.
+
+## Weitere Prüfungen und Auslieferung
 
 1. **Kamerasteuerung absichern.** Bei zwei Kameras die Zuordnung von Bild und Steuerziel, wechselndes Tally, Verdeckung und Rücknahme mit realer Hardware prüfen. Bei fehlender eindeutiger Zuordnung wäre eine zweite Bestätigung direkt im Kamerabild sinnvoll.
 2. **Latenz messen.** Für eine längere 1080p50- und 4K-Sitzung gleichzeitig Tracking, Masken und beide Ausgänge nutzen. Pro Quelle Bildalter, ausgelassene Frames und Speicherverbrauch messen. Die Bildauswertung von MCP sollte bei messbaren Aussetzern in einen Worker umziehen.
-3. **Auslieferung prüfen.** Für macOS werden [Developer ID Application](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) und Notarisierung benötigt. Für Windows stehen die Identitätsprüfung und das öffentliche Profil von [Azure Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart) vor der Signatur. Die Prüfschritte in [release.yml](../.github/workflows/release.yml) kontrollieren Signatur und Notarisierung bzw. Herausgeber und Zeitstempel.
-4. **Update-Kette separat aktivieren.** Der öffentliche Ed25519-Schlüssel für `LZS_UPDATE_PUBLIC_KEY` wird als Base64-kodiertes SPKI-DER eingebettet. Der zugehörige private Schlüssel gehört als Base64-kodiertes PKCS#8-DER ausschließlich ins Release-Secret `LZS_UPDATE_SIGNING_KEY`. Die GitHub-Umgebungen `macos-signing`, `windows-signing` und `update-signing` sind auf Release-Tags beschränkt. Nur für v1.20.0 sind Windows-Pakete ohne Authenticode zulässig. Die Prüfsummen der Downloads stehen im signierten Manifest. Lizenz-, Update- und Betriebssystemsignaturen haben getrennte Aufgaben. Die erste Version mit Vertrauensschlüssel muss über den regulären Installationsweg verteilt werden.
+3. **Auslieferung prüfen.** Für macOS sind [Developer ID Application](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) und Notarisierung eingerichtet. Für Windows stehen die Identitätsprüfung und das öffentliche Profil von [Azure Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart) vor der Signatur. Die Prüfschritte in [release.yml](../.github/workflows/release.yml) kontrollieren Signatur und Notarisierung bzw. Herausgeber und Zeitstempel.
+4. **Update-Signierung.** Der öffentliche Ed25519-Schlüssel für `LZS_UPDATE_PUBLIC_KEY` wird als Base64-kodiertes SPKI-DER eingebettet. Der zugehörige private Schlüssel gehört als Base64-kodiertes PKCS#8-DER ausschließlich ins Release-Secret `LZS_UPDATE_SIGNING_KEY`. Die GitHub-Umgebungen `macos-signing`, `windows-signing` und `update-signing` sind auf Release-Tags beschränkt. Für v1.20.0 und v1.20.1 ist jeweils eine auf den konkreten Tag beschränkte Ausnahme für Windows ohne Authenticode hinterlegt. Die Prüfsummen der Downloads stehen im signierten Manifest. Lizenz-, Update- und Betriebssystemsignaturen haben getrennte Aufgaben. Die erste Version mit Vertrauensschlüssel muss über den regulären Installationsweg verteilt werden.
 
 ## Reproduzierbare lokale Prüfungen
 
@@ -48,12 +54,14 @@ npm test
 npm run lang:check -- --strict
 npx tsc -p e2e --noEmit
 node scripts/lizenz-schluessel.mjs
-npx playwright test -c e2e/playwright.config.ts 'bridge-reconnect|/shading\.spec|/mcp\.spec|/measurement\.spec|/match\.spec'
+npx playwright test -c e2e/playwright.config.ts 'field-rate|/record\.spec|quick-shading|bridge-reconnect|/shading\.spec|/mcp\.spec|/measurement\.spec|/match\.spec'
 ```
 
-Die Tests für die eingebaute Camera Bridge benötigen das zum Projekt passende Bundle. Desktop-Tests nacheinander laufen lassen, weil die Camera Bridge Port 9700 nutzt. Über `LZS_E2E_EXECUTABLE` kann derselbe Test direkt die verpackte Anwendung starten. Ausschließlich ein Testsystem ohne aktive Kameras verwenden.
+Die Tests für die eingebaute Camera Bridge benötigen das zum Projekt passende Bundle. Die Desktop-Tests starten die Camera Bridge in einem eigenen Profil auf einem freien Port. Über `LZS_E2E_EXECUTABLE` kann derselbe Test direkt die verpackte Anwendung starten. Ausschließlich ein Testsystem ohne aktive Kameras verwenden.
 
-## Ergebnis der lokalen Prüfungen
+In 1.20.1 bestanden lokal 1.468 Tests in 166 Dateien, 10 wurden übersprungen.
+
+## Ergebnis der lokalen Prüfungen für 1.20.0
 
 - Der TypeScript- und Vite-Bau lief durch. Vitest meldete 1.465 bestandene und 10 übersprungene Tests in 165 Dateien. Sprachprüfung, E2E-Typprüfung und Prüfung der geänderten GitHub-Workflows waren erfolgreich.
 - Im ausgewählten Durchlauf mit 57 Desktop-Tests bestanden 55 sofort. Zwei Kamera-Tests verloren die gemeinsam genutzte Camera Bridge, als die parallel gestartete App geschlossen wurde. Beide bestanden im getrennten Nachlauf. Die App prüft beim erneuten Verbinden jetzt auch, ob eine externe Bridge noch erreichbar ist.

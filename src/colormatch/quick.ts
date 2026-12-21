@@ -1,3 +1,4 @@
+import { movable } from '../ui/movable';
 import { t, type Key } from '../i18n';
 import { listShots, loadPng, removeShot, saveShot, screenshotPng, preview, type Screenshot } from './screenshots';
 import type { BridgeCamera as LinkedCamera } from '../shading/bridge';
@@ -438,6 +439,7 @@ export function quickMatch(host: ColorMatchHost, preferred?: number, pair?: { re
       off();
     },
   });
+  movable(modal.dlg, '.modal-head', 'match');
   function clear() {
     undo = null;
     bar.hidden = true;

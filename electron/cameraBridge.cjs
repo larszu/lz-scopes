@@ -13,7 +13,10 @@ const path = require('node:path');
 const fs = require('node:fs');
 const net = require('node:net');
 
-const PORT = 9700;
+// E2E profiles must never configure an operator's running camera bridge.
+const testPort = process.env.LZS_USER_DATA ? Number(process.env.LZS_TEST_CAMERA_PORT) : NaN;
+const isolated = Number.isInteger(testPort) && testPort > 1024 && testPort <= 65535;
+const PORT = isolated ? testPort : 9700;
 const COMPANION = { ws: 9701, http: 9702 };
 const bundle = path.join(__dirname, 'camera-bridge.cjs');
 
@@ -38,7 +41,7 @@ function portFree(port, host) {
 }
 /** `port` when free, else one the system picks. */
 async function freeOr(port) {
-  if (await portFree(port)) return port;
+  if (port && await portFree(port, '127.0.0.1') && await portFree(port)) return port;
   return new Promise((ok) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => ok(p)); }); s.on('error', () => ok(0)); });
 }
 
@@ -82,7 +85,7 @@ function start(configDir) {
       // constructor on, and a taken port there would end the main process
       const ports = { ws: await freeOr(COMPANION.ws), http: await freeOr(COMPANION.http) };
       const { BridgeServer } = require(bundle);
-      const s = new BridgeServer(PORT, ports, { persist: true, configDir, nmosPort: 8640, nmosHost: 'auto', announce: true });
+      const s = new BridgeServer(PORT, ports, { persist: true, configDir, nmosPort: await freeOr(isolated ? 0 : 8640), nmosHost: 'auto', announce: !isolated });
       // errors of the listening sockets (port taken in the meantime …) become a status, not a crash
       const fail = (e) => { status = { state: 'failed', port: PORT, version, message: e && e.message ? e.message : String(e), configDir }; };
       s.httpServer?.on('error', fail);

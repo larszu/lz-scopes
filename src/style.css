@@ -29,14 +29,14 @@ body { background: var(--surface-0); overflow: hidden; }
 /* overflow menu: holds the layout presets and the scale when the header gets narrow */
 #bar-more { display: none; }
 @container bar (max-width: 1100px) {
-  .bar .tools .group, .bar > .scheme-seg { display: none; }
+  .bar .tools .group { display: none; }
   #bar-more { display: inline-flex; }
 }
 /* touch (tablets, #185): 44 px buttons need more room, so the presets move into ⋯ earlier
    (iPad Pro landscape is 1366 px) instead of wrapping into a column over the scopes */
 @media (pointer: coarse) {
   @container bar (max-width: 1400px) {
-    .bar .tools .group, .bar > .scheme-seg { display: none; }
+    .bar .tools .group { display: none; }
     #bar-more { display: inline-flex; }
   }
 }
@@ -65,7 +65,7 @@ body { background: var(--surface-0); overflow: hidden; }
 @container bar (max-width: 1440px) {
   .bar .layout-seg .laytext { display: none; }
   /* scale and light/dark move into ⋯ first, the layout icons stay in the header down to 1000 px */
-  .bar .tools #globals, .bar > .scheme-seg { display: none; }
+  .bar .tools #globals { display: none; }
   #bar-more { display: inline-flex; }
 }
 @container bar (max-width: 1200px) {
@@ -75,7 +75,7 @@ body { background: var(--surface-0); overflow: hidden; }
 .bar .tools .toolbar > button { white-space: nowrap; }
 .unit-seg > button { padding-inline: 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .more-body .seg { flex-wrap: wrap; }
-.scheme-seg { flex: none; flex-wrap: nowrap; }
+
 
 /* ---------------------------------------------------------------- sidebar */
 .main { flex: 1; display: flex; min-height: 0; position: relative; }
@@ -611,13 +611,36 @@ dialog.dlsetup .dlsetup-body { margin-top: 4px; line-height: 1.45; }
 
 /* Camera controls remain compact even on a wide multiview. */
 .shading-bar {
-  width: min(32rem, calc(100dvw - 24px)); box-sizing: border-box;
+  width: min(28rem, calc(100dvw - 24px)); box-sizing: border-box;
   display: grid; grid-template-columns: minmax(0, 1fr); align-content: start;
   border-radius: var(--radius-lg); padding: 12px; background: var(--surface-2);
   container-type: inline-size; overflow-wrap: anywhere; overscroll-behavior: contain;
 }
 .shading-bar :is(.sh-heading,.sh-target,.sh-buttons) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.sh-heading strong { margin-right: auto; }
+.sh-heading, :is(.quick-match, .cameras) .modal-head {
+  touch-action: none; user-select: none; cursor: grab;
+}
+.sh-heading::before, :is(.quick-match, .cameras) .modal-head::before {
+  content: ''; width: 10px; height: 18px; flex: none;
+  background: radial-gradient(circle, currentColor 1.1px, transparent 1.3px) 0 0 / 5px 6px;
+  color: var(--text-muted);
+}
+.moving :is(.sh-heading, .modal-head) { cursor: grabbing; }
+.shading-bar .sh-heading {
+  max-width: none; position: sticky; z-index: 1; top: -12px; background: var(--surface-2);
+  margin: -12px -12px 0; padding: 4px 10px; border-bottom: 1px solid var(--line-1);
+  flex-wrap: nowrap;
+}
+.sh-heading strong { margin-right: auto; font-size: var(--fs-ui); }
+.shading-bar .sh-heading button { min-width: 44px; min-height: 44px; }
+.sh-step, .sh-start { display: grid; gap: 5px; }
+.sh-step { padding-block: 3px; }
+.sh-step .hint { margin: 0; }
+.shading-bar.live .shading-arm { font-weight: 700; }
+@media (min-width: 960px) {
+  .shading-bar { left: 12px; right: auto; margin: 0; width: min(28rem, 38vw); }
+}
+.shading-bar .shading-arm { border-radius: var(--radius-md); background: var(--surface-3); }
 .sh-target select { flex: 1 1 12rem; width: 0; }
 .sh-buttons > * { flex: 1 1 auto; justify-content: center; }
 .shading-bar :is(button,select,.shading-arm),dialog.quick-match :is(button,select) {

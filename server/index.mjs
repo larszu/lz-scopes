@@ -98,7 +98,8 @@ export function ffprobeCandidates(ffmpegs, env = process.env) {
 const ALLOWED = /^(rtsps?|rtmps?|rtp|udp|srt|rist|http|https|tcp):\/\//i;
 const TEST_PATTERNS = {
   'test:bars': 'smptehdbars=size=1920x1080:rate=25',
-  'test:ramp': 'gradients=size=1920x1080:rate=25:c0=black:c1=white:x0=0:y0=0:x1=1919:y1=0:type=linear',
+  // FFmpeg rotates gradients by default. Keep the calibration ramp stationary.
+  'test:ramp': 'gradients=size=1920x1080:rate=25:c0=black:c1=white:x0=0:y0=0:x1=1919:y1=0:type=linear:speed=0',
   'test:testsrc': 'testsrc2=size=1920x1080:rate=25',
   'test:colors': 'rgbtestsrc=size=1920x1080:rate=25',
 };

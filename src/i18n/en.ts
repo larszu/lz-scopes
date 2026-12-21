@@ -21,7 +21,6 @@ import scope from './en/scope';
 import shading from './en/shading';
 import source from './en/source';
 import testmedia from './en/testmedia';
-import theme from './en/theme';
 import native from './en/native';
 import sysprofile from './en/sysprofile';
 import perf from './en/perf';
@@ -77,7 +76,6 @@ export const en = {
   ...shading,
   ...source,
   ...testmedia,
-  ...theme,
   ...native,
   ...sysprofile,
   ...perf,

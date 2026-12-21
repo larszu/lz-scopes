@@ -87,6 +87,9 @@ function vbiFrame(k, t) {
   return vbil(t, lines);
 }
 let k = 0;
+// Optional pacing for software-rendered CI. Keep stream timestamps, field motion
+// and declared cadence intact. Default playback (including stress tests) is real time.
+const interval = Math.max(40, Number(process.env.LZS_FAKE_FRAME_MS) || 40);
 const t0 = Date.now();
 const tick = () => {
   const t = k * 1920;
@@ -118,7 +121,7 @@ const tick = () => {
   }
   rec('FRAM', white.length && k % 25 === 0 ? white : frame);
   k++;
-  setTimeout(tick, Math.max(0, t0 + k * 40 - Date.now()));
+  setTimeout(tick, Math.max(0, interval === 40 ? t0 + k * interval - Date.now() : interval));
 };
 tick();
 process.stdout.on('error', () => process.exit(0));

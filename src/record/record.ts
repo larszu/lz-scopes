@@ -243,7 +243,7 @@ export function recordRow(s: Source): HTMLElement | null {
   return row(
     ...(kind === 'bridge' || s.settings.ring ? [button(t('ring.toggle'), () => setRing(s, !s.settings.ring), { small: true, pressed: !!s.settings.ring, title: t('ring.toggleTitle', { pre: prefs.ringPre }), attrs: { 'data-ring': s.id } }),
       h('span', { class: ['rec-status', rings.get(s.id)?.state === 'error' ? 'bad' : ''], 'data-ringstat': s.id }, ring || rings.has(s.id) ? ringText(s) : '')] : []),
-    scan ? h('span', { class: 'rec-status', 'data-rec-scan': s.id }, t('record.scan', { format: scan })) : '',
+    scan ? h('span', { class: 'rec-status', 'data-rec-scan': s.id, title: t('record.scan', { format: scan }) }, scan) : '',
     button(h('span', { class: 'rec-label' }, on ? t('record.stop') : t('record.rec')), () => toggleRecording(s),
       { small: true, pressed: on, title: kind === 'browser' ? t('record.titleBrowser') : t('record.title'), attrs: { class: ['btn', 'mini', 'rec', on ? 'on' : ''], 'data-rec': s.id } }),
     h('span', { class: ['rec-status', r?.state === 'error' ? 'bad' : ''], 'data-recstat': s.id, role: r?.state === 'error' ? 'alert' : null }, statusText(s)),

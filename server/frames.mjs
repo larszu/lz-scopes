@@ -7,23 +7,32 @@
 // there; the emitted buffers never share memory with later frames.
 
 export class FrameAssembler {
-  /** @param {number} frameBytes @param {(frame: Buffer) => void} onFrame */
-  constructor(frameBytes, onFrame) {
+  /** @param {number} frameBytes @param {(frame: Buffer) => void} onFrame @param {number} prefixBytes optional space for a header, filled by the caller */
+  constructor(frameBytes, onFrame, prefixBytes = 0) {
+    this.prefixBytes = prefixBytes;
     this.frameBytes = frameBytes; this.onFrame = onFrame;
-    /** @type {Buffer[]} */
-    this.pending = []; this.bytes = 0;
+    this.frame = null;
+    this.bytes = 0;
   }
   /** @param {Buffer} chunk */
   push(chunk) {
     if (!(this.frameBytes > 0)) return;
-    this.pending.push(chunk); this.bytes += chunk.length;
-    while (this.bytes >= this.frameBytes) {
-      const all = this.pending.length === 1 ? this.pending[0] : Buffer.concat(this.pending, this.bytes);
-      // copy: the frame owns its memory, independent of the pipe's chunk buffers
-      const frame = Buffer.from(all.subarray(0, this.frameBytes));
-      const rest = all.subarray(this.frameBytes);
-      // the remainder is copied as well, so no frame depends on the caller's chunk memory
-      this.pending = rest.length ? [Buffer.from(rest)] : []; this.bytes = rest.length;
+    // The destination owns the picture from the start. Raw 1080p RGBA64 would
+    // otherwise allocate two more 16 MiB copies per picture on the Electron thread.
+    let offset = 0;
+    while (offset < chunk.length) {
+      if (!this.frame) {
+        this.frame = Buffer.allocUnsafe(this.prefixBytes + this.frameBytes);
+        if (this.prefixBytes) this.frame.fill(0, 0, this.prefixBytes);
+      }
+      const n = Math.min(chunk.length - offset, this.frameBytes - this.bytes);
+      chunk.copy(this.frame, this.prefixBytes + this.bytes, offset, offset + n);
+      offset += n;
+      this.bytes += n;
+      if (this.bytes !== this.frameBytes) continue;
+      const frame = this.frame;
+      this.frame = null;
+      this.bytes = 0;
       this.onFrame(frame);
     }
   }

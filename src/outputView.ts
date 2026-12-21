@@ -25,7 +25,7 @@ import { LUMA } from './color';
 import { displayParams, vectorTargets } from './panel';
 import { CURSORS, MAX_ELEMENTS, dragElement, hitTest, newElement, type Handle, type OverlayElement, type OverlayScene } from './scene';
 import { OVERLAY_SCOPES } from '../server/control.mjs';
-import { HUD_STYLE, onThemeChange, storedTheme } from './theme';
+import { HUD_STYLE } from './theme';
 import { deepContext, isCodec10, pipelineText, pixelsToFrame10, readPixels, startStream10, type Codec10 } from './deep';
 import { t, type Key } from './i18n';
 import { bridgeMessage } from './i18n/bridgeMessage';
@@ -181,9 +181,7 @@ export function runOutputView() {
   requestAnimationFrame(frame);
 
   const hud = h('div', { style: 'position:fixed;left:10px;bottom:10px;padding:4px 8px;transition:opacity .5s;pointer-events:none' });
-  // chrome follows the UI skin; scopes, picture and the black surround never do
-  const skinHud = () => { const s = HUD_STYLE[storedTheme()]; Object.assign(hud.style, { font: s.font, color: s.fg, background: s.bg, borderRadius: s.radius }); };
-  skinHud(); onThemeChange(skinHud);
+  Object.assign(hud.style, { font: HUD_STYLE.font, color: HUD_STYLE.fg, background: HUD_STYLE.bg, borderRadius: HUD_STYLE.radius });
   document.body.append(hud);
   let hudT = 0, streamMsg = '';
   const showHud = () => {
@@ -286,7 +284,7 @@ function createEditor(host: OutputHost, root: HTMLElement, scene: () => OverlayS
   let editing = false, sel = -1, sceneId = '';
   const canvas = h('canvas', { style: 'position:absolute;inset:0;width:100%;height:100%;display:none;cursor:default' });
   root.append(canvas);
-  const sk = HUD_STYLE[storedTheme()];
+  const sk = HUD_STYLE;
   const bar = h('div', { style: `position:fixed;left:50%;top:10px;transform:translateX(-50%);display:none;gap:6px;align-items:center;flex-wrap:wrap;max-width:calc(100vw - 20px);background:${sk.bg};color:${sk.fg};border:1px solid ${sk.line};border-radius:${sk.radius};padding:6px 8px;cursor:default;z-index:5` });
   document.body.append(bar);
   const inputCss = `background:${sk.field};color:${sk.fg};border:1px solid ${sk.line};border-radius:${sk.radius};padding:2px 6px;font:${sk.font}`;

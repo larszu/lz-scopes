@@ -30,7 +30,6 @@ import scope from './de/scope';
 import shading from './de/shading';
 import source from './de/source';
 import testmedia from './de/testmedia';
-import theme from './de/theme';
 import native from './de/native';
 import sysprofile from './de/sysprofile';
 import perf from './de/perf';
@@ -80,7 +79,6 @@ export const de: Record<Key, Msg> = {
   ...shading,
   ...source,
   ...testmedia,
-  ...theme,
   ...native,
   ...sysprofile,
   ...perf,

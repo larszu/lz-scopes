@@ -11,7 +11,7 @@ test('Bildinfos und relative Punkte bleiben erhalten, Maske lässt sich zurücks
     const src = await until(async () => (await a.state()).sources.find(s=>s.kind==='pattern' && s.status==='live'),15000,'Testbild');
     await singlePanel(a,'picture');
     expectOk(await a.control({cmd:'source.select',source:src.index}));
-    const settings = page.locator('.phead .pop-trigger',{ hasText:'⚙' }).first();
+    const settings = page.locator('.phead .pop-trigger:not(.help-trigger)').first();
     await settings.click();
     const box = page.getByText('Technische Messwerte rechts einblenden',{exact:true});
     await box.click({timeout:5000});

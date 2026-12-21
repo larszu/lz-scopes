@@ -109,7 +109,10 @@ export function hevcBitrate(width, height, fps) {
  */
 export function videoCodecArgs(codec, { encoder = '', width = 1920, height = 1080, fps = 25, container = 'mkv', gopSeconds = 0 } = {}) {
   switch (codec) {
-    case 'prores': return ['-c:v', 'prores_ks', '-profile:v', '3', '-vendor', 'apl0', '-pix_fmt', 'yuv422p10le'];
+    case 'prores':
+      // P210 keeps 10-bit 4:2:2. VideoToolbox's first supported format is 8-bit 4:2:0.
+      if (encoder === 'prores_videotoolbox') return ['-c:v', encoder, '-profile:v', '3', '-realtime', '1', '-pix_fmt', 'p210le'];
+      return ['-c:v', 'prores_ks', '-profile:v', '3', '-vendor', 'apl0', '-pix_fmt', 'yuv422p10le'];
     case 'dnxhr': return ['-c:v', 'dnxhd', '-profile:v', 'dnxhr_hqx', '-pix_fmt', 'yuv422p10le'];
     // lossless: the source's own pixel format, sub-black and super-white codes stay
     case 'ffv1': return ['-c:v', 'ffv1', '-level', '3', '-g', '1', '-slices', '16', '-slicecrc', '1'];
@@ -308,9 +311,19 @@ export function pickHevcEncoder(ffmpeg, platform = process.platform, runner = te
   return hevcCache.get(key);
 }
 
-function testEncode(ffmpeg, enc) {
-  const a = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=25:duration=0.2',
-    ...videoCodecArgs('hevc', { encoder: enc, width: 320, height: 240, fps: 25 }), '-f', 'null', '-'];
+// Test the specific capture size before starting the first take. Older Macs and
+// FFmpeg builds without the hardware path continue using the software encoder.
+const proresCache = new Map();
+export async function proresHardware(ffmpeg, { width, height }, runner = testEncode) {
+  if (!width || !height || width % 2 || height % 2) return false;
+  const key = JSON.stringify([ffmpeg, width, height]);
+  if (!proresCache.has(key)) proresCache.set(key, runner(ffmpeg, 'prores_videotoolbox', width, height));
+  return proresCache.get(key);
+}
+
+function testEncode(ffmpeg, enc, width = 320, height = 240) {
+  const a = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', `testsrc2=size=${width}x${height}:rate=25:duration=0.2`,
+    ...videoCodecArgs(enc === 'prores_videotoolbox' ? 'prores' : 'hevc', { encoder: enc, width, height, fps: 25 }), '-f', 'null', '-'];
   return new Promise((ok) => {
     let p;
     try { p = spawn(ffmpeg, a, { stdio: 'ignore', windowsHide: true }); } catch { return ok(false); }

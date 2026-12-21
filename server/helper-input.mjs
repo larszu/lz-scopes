@@ -280,10 +280,15 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
     old.stdin.destroy();
     old.kill('SIGKILL');
   };
+  // Assemble directly into the final packet, leaving room for the protocol header.
+  const prefixBytes = proto === 2 ? 16 : 0;
   const deliver = (frame, pts) => {
     if (ws.readyState !== ws.OPEN) return;
     const no = frameNo++;
-    if (ws.bufferedAmount < outBytes * (fixedLatency ? 6 : 2)) { ws.send(proto === 2 ? Buffer.concat([packetHeader('LZV1', no, pts), frame]) : frame, { binary: true }); sent++; } else dropped++;
+    if (ws.bufferedAmount >= outBytes * (fixedLatency ? 6 : 2)) { dropped++; return; }
+    if (prefixBytes) packetHeader('LZV1', no, pts).copy(frame);
+    ws.send(frame, { binary: true });
+    sent++;
   };
   // send_field produces two pictures in a burst for each woven input. Charge the
   // gate once, retain the input PTS for both and spread the pair over one period.
@@ -402,7 +407,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       return;
     }
     const { width, height } = ctx.outputSize(f.width, f.height, maxWidth);
-    outBytes = width * height * 4 * (depth / 8); asm = new FrameAssembler(outBytes, sendFrame);
+    outBytes = width * height * 4 * (depth / 8); asm = new FrameAssembler(outBytes, sendFrame, prefixBytes);
     const tags = { matrix: info.matrix ?? 'unknown', range: info.range ?? 'unknown', height: f.height };
     const { decodeMatrix, decodeRange } = ctx.applyDecodeOverride(ctx.decodeParams(tags), opts);
     // interlaced signal: scale field by field, or de-interlace first (server/interlace.mjs)
@@ -476,7 +481,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       if (pack) {
         if (gate.offer() === 'rate') return;
         ptsQueue = [pts];
-        sendFrame(Buffer.from(payload));
+        sendFrame(prefixBytes ? Buffer.concat([Buffer.alloc(prefixBytes), payload]) : payload);
         return;
       }
       if (ff.stdin.writableLength > fmt.bytes * (fixedLatency ? 4 : 2)) { dropped++; return; }
@@ -484,7 +489,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       if (go === 'rate') return;
       if (go === 'busy') { dropped++; return; }
       if (proto === 2) { ptsQueue.push(pts); if (ptsQueue.length > 64) ptsQueue.shift(); }
-      ff.stdin.write(Buffer.from(payload));
+      ff.stdin.write(payload);
     } else if (tag === 'STAT') {
       const m = helperText(payload);
       // DeckLink/AJA helper: pictures replaced by newer ones while the pipe was full, or dropped by the

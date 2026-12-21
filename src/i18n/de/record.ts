@@ -31,7 +31,7 @@ export default {
   'record.codecHint': 'Der Codec gilt für Capture, Testbilder und deinterlaced aufgezeichnete Netzwerkquellen. Sonstige Netzwerkstreams werden direkt kopiert. HEVC nutzt nach Möglichkeit Hardware, FFV1 speichert das verarbeitete Bild verlustfrei.',
   'record.container': 'Container',
   'record.segment': 'Segmentlänge',
-  'ring.toggle': 'Ring',
+  'ring.toggle': 'Ringpuffer',
   'ring.toggleTitle': 'Ringpuffer: die letzten {pre} s auf der Platte halten, um sie nachträglich zu sichern (P, Kopfleiste)',
   'ring.status': 'Ring {pre} s · {have} s im Puffer',
   'ring.save': 'Ring sichern',

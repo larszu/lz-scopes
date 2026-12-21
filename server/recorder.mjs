@@ -14,7 +14,7 @@ import { basename, join } from 'node:path';
 import { bmsg, toMsg } from './messages.mjs';
 import {
   LineSplitter, RECORD_CODECS, RECORD_CONTAINERS, Sidecar, ensureDir, escapePattern, estimateRate, freeBytes, minutesLeft,
-  parseSegmentLine, pickHevcEncoder, recordMode, resolveTarget, safeName, segmentOutputArgs, spaceProblem, stripCredentials, tailFile,
+  parseSegmentLine, pickHevcEncoder, proresHardware, recordMode, resolveTarget, safeName, segmentOutputArgs, spaceProblem, stripCredentials, tailFile,
   writeJsonAtomic,
 } from './record.mjs';
 import { RING_MARGIN, RING_SEGMENT, clearRing, dropOverwritten, joinSegments, ringWrap, saveWindow, selectSegments } from './ring.mjs';
@@ -75,6 +75,11 @@ export class StreamRecorder {
       if (pick.encoder) { encoder = pick.encoder; hardware = pick.hardware; if (!hardware) note = bmsg('record.hevcSoftware', 'No hardware HEVC encoder – libx265 (software)'); }
       else { codec = 'prores'; note = bmsg('record.hevcNone', 'No HEVC encoder works here – ProRes 422 HQ instead'); }
     }
+    if (mode === 'encode' && codec === 'prores' && this.platform === 'darwin' && /^decklink:/i.test(this.o.url)
+        && await proresHardware(this.o.ffmpeg, this.o.media())) {
+      encoder = 'prores_videotoolbox';
+      hardware = true;
+    }
     return { codec, encoder, hardware, note };
   }
 
@@ -89,11 +94,14 @@ export class StreamRecorder {
     if (!root) return this.ringError(roots.length ? bmsg('record.badTarget', 'Recording folder not released') : bmsg('record.noRoot', 'No recording folder released – start the bridge with --record-dir <folder>'));
     const pre = Math.min(600, Math.max(4, Math.round(Number(m.pre) || 60)));
     const post = Math.min(120, Math.max(0, Math.round(Number(m.post) || 0)));
+    const start = this.ringStart = Symbol();
     const { codec, encoder, hardware, note } = await this.pickCodec(mode, m.codec);
+    if (this.ringStart !== start) return;
     const media = this.o.media();
     const rate = estimateRate(mode, codec, media.width, media.height, media.fps);
     const dir = join(root.dir, '.lzs-ring', `${safeName(m.name)}-${randomBytes(4).toString('hex')}`);
     try { await ensureDir(dir); } catch (e) { return this.ringError(bmsg('record.mkdir', `Folder cannot be created: ${e.message}`, { reason: e.message })); }
+    if (this.ringStart !== start) { await clearRing(dir); return; }
     const space = spaceProblem(freeBytes(dir), rate, (pre + post + RING_MARGIN) / 2);
     if (space) { await clearRing(dir); return this.ringError(space); }
     this.ring = { root, dir, pre, post, wrap: ringWrap(pre, post), mode, codec, encoder, hardware, note, rate, entries: [], marks: [], name: String(m.name ?? ''), settings: cleanSettings(m.settings), since: Date.now() };
@@ -102,6 +110,7 @@ export class StreamRecorder {
   }
 
   async stopRing() {
+    this.ringStart = null;
     const g = this.ring;
     if (!g) return this.o.send({ type: 'ring', state: 'stopped' });
     this.ring = null;
@@ -199,19 +208,16 @@ export class StreamRecorder {
     const target = resolveTarget(this.o.roots(), typeof m.root === 'string' ? m.root : '', m.take, m.name);
     if (!target) return this.error(this.o.roots().length ? bmsg('record.badTarget', 'Recording folder not released') : bmsg('record.noRoot', 'No recording folder released – start the bridge with --record-dir <folder>'));
     const container = RECORD_CONTAINERS.includes(m.container) ? m.container : 'mkv';
-    let codec = RECORD_CODECS.includes(m.codec) ? m.codec : 'prores';
+    const start = this.recStart = Symbol();
+    const { codec, encoder, hardware, note } = await this.pickCodec(mode, m.codec);
+    if (this.recStart !== start) return;
     const segmentSeconds = Math.min(3600, Math.max(2, Math.round(Number(m.segment) || 300)));
     const media = this.o.media();
-    let encoder = '', hardware = false, note = null;
-    if (mode === 'encode' && codec === 'hevc') {
-      const pick = await pickHevcEncoder(this.o.ffmpeg, this.platform);
-      if (pick.encoder) { encoder = pick.encoder; hardware = pick.hardware; if (!hardware) note = bmsg('record.hevcSoftware', 'No hardware HEVC encoder – libx265 (software)'); }
-      else { codec = 'prores'; note = bmsg('record.hevcNone', 'No HEVC encoder works here – ProRes 422 HQ instead'); }
-    }
     // FFV1 is not a QuickTime codec
     const cont = codec === 'ffv1' && mode === 'encode' ? 'mkv' : container;
     const rate = estimateRate(mode, codec, media.width, media.height, media.fps);
     try { await ensureDir(target.dir); } catch (e) { return this.error(bmsg('record.mkdir', `Folder cannot be created: ${e.message}`, { reason: e.message })); }
+    if (this.recStart !== start) return;
     const space = spaceProblem(freeBytes(target.dir), rate, segmentSeconds);
     if (space) return this.error(space);
     const now = Date.now();
@@ -228,17 +234,20 @@ export class StreamRecorder {
       file: join(target.dir, `${target.base}.json`), started: now, bytes: 0, free: null, lastTcAt: 0,
     };
     await this.save(this.rec);
+    if (this.recStart !== start) return;
     this.o.send(this.status());
     this.o.restart();
   }
 
   async stop(reason) {
+    this.recStart = null;
     const r = this.rec;
     if (!r) return this.o.send({ type: 'record', state: 'stopped' });
     this.rec = null;
     r.reason = reason;
     r.stopAt = Date.now();
     this.closing.add(r);
+    if (!r.attached && !r.segments) return this.finish(r);
     // finished when the ffmpeg that writes it exits (last segment line, then the file is final)
     this.o.restart();
   }
@@ -352,6 +361,7 @@ export class StreamRecorder {
 
   /** The stream ended (source gone, client closed): end the recording with it. */
   async ended(reason = 'end') {
+    this.recStart = this.ringStart = null;
     clearInterval(this.timer);
     if (this.ring) { this.oldRings.push(this.ring.dir); if (!this.gen) await clearRing(this.ring.dir); this.ring = null; }
     const r = this.rec;

@@ -2,7 +2,7 @@
 import type { Messages } from '../types';
 
 export default {
-  'record.rec': 'Rec',
+  'record.rec': 'Record',
   'record.stop': 'Stop',
   'record.title': 'Record with the selected field processing. Network sources are copied directly when de-interlacing is off.',
   'record.titleBrowser': 'Record this source in the page (MediaRecorder, 8 bit) into the recording folder',
@@ -30,7 +30,7 @@ export default {
   'record.codecHint': 'This codec applies to capture, test patterns and de-interlaced network recordings. Other network streams are copied directly. HEVC prefers hardware. FFV1 preserves the processed pixels losslessly.',
   'record.container': 'Container',
   'record.segment': 'Segment length',
-  'ring.toggle': 'Ring',
+  'ring.toggle': 'Pre-roll',
   'ring.toggleTitle': 'Ring buffer: keep the last {pre} s on disk, to save them afterwards (P, header)',
   'ring.status': 'ring {pre} s · {have} s held',
   'ring.save': 'Save ring',

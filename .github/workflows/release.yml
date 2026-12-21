@@ -163,7 +163,7 @@ jobs:
             packages/bridge
             packages/nmos
       - run: node scripts/build-camera-bridge.mjs --required
-      # Dry runs may build unsigned. Only the two Windows packages of v1.20.1 may ship unsigned.
+      # Dry runs may build unsigned. Only the two Windows packages of v1.20.2 may ship unsigned.
       - name: Prepare macOS signing
         if: runner.os == 'macOS'
         shell: bash
@@ -201,7 +201,7 @@ jobs:
         if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
-          REQUIRE_SIGNING: ${{ github.ref == 'refs/tags/v1.20.1' && '0' || '1' }}
+          REQUIRE_SIGNING: ${{ github.ref == 'refs/tags/v1.20.2' && '0' || '1' }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
@@ -304,10 +304,10 @@ jobs:
         run: |
           set -eu
           if [[ "$RUNNER_OS" != Linux && "${DISTRIBUTION_SIGNED:-}" != 1 ]]; then
-            if [[ "$RUNNER_OS" != Windows || "$GITHUB_REF" != refs/tags/v1.20.1 ]]; then
+            if [[ "$RUNNER_OS" != Windows || "$GITHUB_REF" != refs/tags/v1.20.2 ]]; then
               echo "::error::Missing verified signature for $RUNNER_OS"; exit 1
             fi
-            echo "::warning::Windows v1.20.1 only: Authenticode pending identity validation"
+            echo "::warning::Windows v1.20.2 only: Authenticode pending identity validation"
           fi
           shopt -s nullglob
           files=(release/*.exe release/*.dmg release/*.zip release/*.AppImage release/*.deb release/*.blockmap release/latest*.yml)

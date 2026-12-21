@@ -6,7 +6,8 @@ import {
 } from './ui';
 import { groupSources, shortFormat, sourceGroup, type SourceGroup } from './sourceList';
 import './style.css';
-import { DEFAULT_SCHEME, DEFAULT_THEME, SCHEMES, THEMES, applyScheme, applyTheme, currentSignet, isScheme, isTheme, type SchemePref, type UiTheme } from './theme';
+import { symbolIcon } from './ui/icons';
+import { SIGNET, neutralInterface } from './theme';
 import { DISPLAY_LABELS, FALSE_COLOR_PRESETS, falseColorName, GAMUTS, HDR_PREVIEW_LABELS, HLG_PEAKS, HLG_SURROUND_REF, LUMA, detectDisplay, setHlgSurround, transferLabel, type DisplaySpace, type GamutId, type HdrPreview } from './color';
 import { CAMERA_GAMUTS, LOG_CURVES } from './camera';
 import {
@@ -129,10 +130,6 @@ interface Persisted {
   hdrPreview?: HdrPreview;
   /** surround luminance of the room in cd/m² for the HLG system gamma (#201, BT.2390 §6.2) */
   surround?: number;
-  /** UI skin (Oberfläche); chrome only, never the measurement colours */
-  theme: UiTheme;
-  /** light or dark chrome (src/theme.ts); the scopes stay dark */
-  scheme?: SchemePref;
   targets: VectorTarget[];
   /** default measuring stage in the CST/LUT chain (panels can override) */
   stage?: Stage;
@@ -168,7 +165,7 @@ const STORE_KEY = 'lz-scopes.v1';
 function load(): Persisted {
   const base: Persisted = {
     layout: 'lc', panels: DEFAULT_SCOPES.map(panel), unit: 'percent', tint: 'picture', falsePreset: 'ARRI', zebra: 0.95, zebraLow: 0,
-    maxSamples: 1_000_000, bridge: '', sidebar: true, skin: { ...DEFAULT_SKIN }, display: 'auto', theme: DEFAULT_THEME, targets: [], scenes: [defaultScene()], activeScene: '', layoutName: '',
+    maxSamples: 1_000_000, bridge: '', sidebar: true, skin: { ...DEFAULT_SKIN }, display: 'auto', targets: [], scenes: [defaultScene()], activeScene: '', layoutName: '',
     sources: [{ kind: 'pattern', name: t('main.pattern.title'), url: '', settings: { transfer: 'auto', colorspace: 'auto', width: 960, fps: 0, depth: 8, transport: 'tcp' }, pattern: { id: 'smpte75-lz', width: 1920, height: 1080, label: '' } }],
   };
   try {
@@ -186,10 +183,7 @@ Source.globalLowLatency = !!state.lowLatency;
 Source.globalLowLatencyConfig = state.ll ?? {};
 // the render loop reports its draws to the latency meters (stamp → drawn, src/latency.ts)
 LatencyMeter.drawHook = true;
-if (!isTheme(state.theme)) state.theme = DEFAULT_THEME;
-if (!isScheme(state.scheme)) state.scheme = DEFAULT_SCHEME;
-applyTheme(state.theme);
-applyScheme(state.scheme);
+neutralInterface(state);
 const detected = detectDisplay();
 const sources: Source[] = [];
 /** Sidebar: cards unfolded, groups folded in, search text. A card starts folded (one row); a new source starts unfolded. */
@@ -237,19 +231,16 @@ checkGpu((title, body) => {
 const freezeBtn = button(t('main.freeze'), () => toggleFreeze(), { title: t('main.freezeTitle'), pressed: false, attrs: { id: 'freeze' } });
 /** "❚❚ Einfrieren": the symbol stays, the word goes on phones (style.css, header ≤ 440 px) */
 function setFreezeLabel(text: string) {
-  const [icon, ...rest] = text.split(' ');
-  freezeBtn.replaceChildren(h('span', { 'aria-hidden': 'true' }, icon), h('span', { class: 'flabel' }, ` ${rest.join(' ')}`));
+  const [, ...rest] = text.split(' ');
+  freezeBtn.replaceChildren(symbolIcon(frozen ? 'play' : 'pause'), h('span', { class: 'flabel' }, ` ${rest.join(' ')}`));
   freezeBtn.setAttribute('aria-label', rest.join(' ') || text);
 }
 setFreezeLabel(t('main.freeze'));
-function setScheme(v: SchemePref) {
-  state.scheme = v; applyScheme(v); save();
-  refreshSettings();
-}
 const sideToggle = iconButton('◧', t('main.side.aria'), () => toggleSidebar(), { title: t('main.side.toggle'), attrs: { id: 'toggle-side' } });
+sideToggle.replaceChildren(symbolIcon('sidebar'));
 /** Header overflow (narrow windows): the same layout presets and scale as the header groups. */
 const moreMenu = popover({ label: '⋯', title: t('ui.more'), heading: t('ui.moreTitle'), cls: 'more-body', content: () => [field(t('ui.layouts'), layoutControl()), field(t('settings.scopes.scale'), unitSeg()), ...levelField(),
-  row(button(t('record.all'), () => recordAll(), { title: t('record.allTitle') }), button(t('ring.save'), () => saveRings(), { title: t('ring.saveTitle') }))] });
+  row(button(recordAllButton.textContent || t('record.all'), () => { recordAll(); moreMenu.close(); }, { title: t('record.allTitle') }), button(t('ring.save'), () => saveRings(), { title: t('ring.saveTitle'), disabled: !!saveRingButton.hidden }))] });
 moreMenu.id = 'bar-more';
 const side = h('aside', { class: 'side', id: 'side' },
   h('h2', {}, t('main.sources')),
@@ -268,7 +259,7 @@ document.body.append(genDialog.dlg, oppleDialog.dlg);
 app.replaceChildren(
   h('header', { class: 'bar' },
     h('div', { class: 'brand', title: 'LZ Scopes · Lars Zumpe Medienproduktion' },
-      h('img', { class: 'signet', src: currentSignet(), alt: 'Lars Zumpe Medienproduktion', width: 33, height: 20 }), h('span', { class: 'product' }, 'Scopes')),
+      h('img', { class: 'signet', src: SIGNET, alt: 'Lars Zumpe Medienproduktion', width: 33, height: 20 }), h('span', { class: 'product' }, 'Scopes')),
     h('div', { id: 'menubar' }),
     h('div', { class: 'tools' },
       sideToggle,
@@ -323,10 +314,6 @@ const SET = {
   lang: { key: 'lang', kind: 'select', label: () => t('lang.label'), title: () => t('lang.title'), hint: () => t('lang.hint'),
     options: () => [['auto', t('lang.auto', { lang: LANG_NAMES[systemLang()] })], ...LANGS.map((l) => [l, LANG_NAMES[l]] as Option)],
     get: () => langPref(), set: (v) => { try { sessionStorage.setItem(REOPEN_SETTINGS, 'ui'); } catch { /* ignore */ } setLangPref(v as LangPref); } },
-  theme: { key: 'theme', kind: 'select', label: () => t('settings.ui.skin'), title: () => t('settings.ui.skinTitle'), hint: () => t('settings.ui.skinHint'),
-    options: () => THEMES, get: () => state.theme, set: (v) => { if (isTheme(v)) setTheme(v); } },
-  scheme: { key: 'scheme', kind: 'select', label: () => t('ui.scheme'), title: () => t('ui.scheme.title'), hint: () => t('ui.scheme.hint'),
-    options: SCHEMES, get: () => state.scheme ?? DEFAULT_SCHEME, set: (v) => { if (isScheme(v)) setScheme(v); } },
   sidebar: { key: 'sidebar', kind: 'toggle', label: () => t('settings.ui.sidebar'), text: () => t('settings.ui.sidebarShow'),
     get: () => state.sidebar, set: (v) => { state.sidebar = v; applySidebar(); save(); } },
   display: { key: 'display', kind: 'select', label: () => t('settings.display'), title: () => t('settings.display.spaceTitle'), hint: () => t('settings.display.spaceHint'),
@@ -429,7 +416,7 @@ function renderHeader() {
 // ---------------------------------------------------------------- settings window (#53)
 // Global settings live in one window (Einstellungen …, Cmd/Ctrl+,); panel options stay in ⚙.
 
-registerSettingsSection({ id: 'ui', label: t('settings.ui'), order: 10, render: () => settingsForm([SET.lang, SET.theme, SET.scheme, SET.sidebar]) });
+registerSettingsSection({ id: 'ui', label: t('settings.ui'), order: 10, render: () => settingsForm([SET.lang, SET.sidebar]) });
 
 registerSettingsSection({ id: 'display', label: t('settings.display'), order: 20, render: () => [
   ...settingsForm([SET.display, SET.hdrPreview, SET.surround]),
@@ -504,9 +491,6 @@ function openCalibrationDialog() {
   }));
 }
 
-function setTheme(t: UiTheme) {
-  state.theme = t; applyTheme(t); applyScheme(state.scheme ?? DEFAULT_SCHEME); save(); refreshMenu();
-}
 
 function setLayout(k: string) {
   // a workspace tab (#238) stays active and keeps the new arrangement when it is left
@@ -971,30 +955,36 @@ function renderSources() {
           button(t('main.src.remove'), () => removeSource(s), { variant: 'danger' })]),
     );
     if (s.kind === 'stream') {
-      const urlIn = textInput(s.url, () => {}, { placeholder: 'rtsp://host/stream · rist://@host:8194', mono: true, onEnter: () => connect(), attrs: { class: 'url' } });
+      const urlIn = textInput(s.url, () => {}, { placeholder: 'rtsp://host/stream · rist://@host:8194', mono: true, onEnter: () => connect(), attrs: { class: 'url', 'aria-label': t('ui.address') } });
+      const deck = s.url.startsWith('decklink:');
+      const connectButton = running ? button(t('main.src.disconnect'), () => s.stop()) : button(t('main.src.connect'), () => connect(), { variant: 'primary' });
       const connect = () => {
         const wasRist = /^rist:/i.test(s.url);
         s.url = streamRoute.normalise(urlIn.value.trim()); urlIn.value = s.url;
         save(); s.connectStream(s.url,bridgeUrl());
-        if (wasRist !== /^rist:/i.test(s.url)) renderSources();
+        if (wasRist !== /^rist:/i.test(s.url) || deck !== s.url.startsWith('decklink:')) renderSources();
       };
       const bridgeUi: BridgeUi = {
         http: () => bridgeUrl().replace(/^ws/, 'http'), hud: alertHud, upd,
         connect: (url, name) => { urlIn.value = url; if (name) s.name = name; if (url !== s.url) { s.settings.device = {}; if (/^(decklink|aja|ndi|wincap|folder|file):/.test(url)) s.settings.depth = 16; if (url.startsWith('decklink:')) s.settings.deckLinkBits ??= 10; if (url.startsWith('aja:')) s.settings.ajaBits ??= 10; } connect(); renderSources(); },
       };
       card.append(
-        row(urlIn),
+        row(urlIn, connectButton),
+        ...(deck ? [h('strong', { class: 'src-section' }, t('ui.input')), deckLinkRow(s, bridgeUi), decodeRow(s, bridgeUi), interlaceRow(s, bridgeUi)].filter((el): el is Node => !!el) : []),
         ...(/^rist:/i.test(s.url) ? [row(chip('',{ attrs:{'data-rist':s.id} }))] : []),
         // a released file typed in here as `file:<name>` brings its transport along (#191)
         ...(s.clip ? transportControls(s) : []),
-        classRow('opts',
-          ...bridgeQualitySelects(s, upd),
-          select(set.transport, [['tcp', 'TCP'], ['udp', 'UDP']], (v) => upd({ transport: v as 'tcp' | 'udp' }, true), t('main.src.transportTitle')),
-          select(set.audio === false ? '0' : '1', [['1', t('main.src.audio')], ['0', t('main.src.noAudio')]], (v) => upd({ audio: v === '1' }, true), t('main.src.audioTitle')),
-          select(set.codec ?? 'raw', [['raw', t('main.src.raw')], ['h264', 'H.264 · 8 bit']], (v) => upd({ codec: v as 'raw' | 'h264' }, true), t('main.src.codecTitle')),
-          // QC metrics from the bridge (#202): costs CPU there, so it is a switch per source
-          select(set.signalStats ? '1' : '0', [['0', t('tools.qc.signalOff')], ['1', t('tools.qc.signalOn')]],
-            (v) => upd({ signalStats: v === '1' }, true), t('tools.qc.signalTitle'))),
+        h('div', { class: 'preview-controls' },
+          h('strong', { class: 'src-section' }, t('ui.preview')),
+          h('div', { class: 'source-grid' },
+            ...bridgeQualitySelects(s, upd),
+            sourceField(t('ui.sound'), select(set.audio === false ? '0' : '1', [['1', t('main.src.audio')], ['0', t('main.src.noAudio')]], (v) => upd({ audio: v === '1' }, true), t('main.src.audioTitle'))),
+            ...(!deck ? [
+              sourceField(t('ui.transport'), select(set.transport, [['tcp', 'TCP'], ['udp', 'UDP']], (v) => upd({ transport: v as 'tcp' | 'udp' }, true), t('main.src.transportTitle'))),
+              sourceField(t('ui.codec'), select(set.codec ?? 'raw', [['raw', t('main.src.raw')], ['h264', 'H.264 · 8 bit']], (v) => upd({ codec: v as 'raw' | 'h264' }, true), t('main.src.codecTitle'))),
+              sourceField(t('ui.qc'), select(set.signalStats ? '1' : '0', [['0', t('tools.qc.signalOff')], ['1', t('tools.qc.signalOn')]],
+                (v) => upd({ signalStats: v === '1' }, true), t('tools.qc.signalTitle'))),
+            ] : []))),
         row(
           select(set.lowLatency === undefined ? '' : set.lowLatency ? '1' : '0', [['', t('main.src.llGlobal', { mode: state.lowLatency ? 'Low Latency' : t('main.normal') })], ['1', 'Low Latency'], ['0', t('main.src.llNormal')]],
             (v) => { upd({ lowLatency: v === '' ? undefined : v === '1' }, true); refreshHeads(); }, LOW_LATENCY_HINT),
@@ -1006,13 +996,12 @@ function renderSources() {
             for (const k of Object.keys(ll) as (keyof LowLatencyConfig)[]) if (ll[k] === undefined) delete ll[k];
             upd({ ll }, true); refreshHeads();
           }).map(([label, el]) => field(label, el)))] : []),
-        row(
-          running ? button(t('main.src.disconnect'), () => s.stop()) : button(t('main.src.connect'), connect, { variant: 'primary' }),
+        ...(!deck ? [row(
           h('div', { class: 'presets' }, ...['bars', 'ramp', 'testsrc', 'colors'].map((p) =>
             button(p, () => { urlIn.value = `test:${p}`; connect(); }, { small: true, title: t('main.src.testN', { name: p }) })),
             // devices (DeckLink, AJA, NDI®, ST 2110, capture devices) are added from "+ Quelle" and "Gefunden" (#221)
-            folderButton(bridgeUi, (window as unknown as { lzsDesktop?: DesktopApi }).lzsDesktop?.watchFolder))),
-        ...[bridgeDeviceRow(s, bridgeUi, renderSources), blackmagicCameraHint(s.url.startsWith('device:') ? s.url.replace(/#.*$/, '') : '', s), deckLinkRow(s, bridgeUi), ajaRow(s, bridgeUi), ndiRow(s), wincapRow(s), st2110Row(s, bridgeUi), decodeRow(s, bridgeUi), interlaceRow(s, bridgeUi)].filter((x): x is Node => !!x),
+            folderButton(bridgeUi, (window as unknown as { lzsDesktop?: DesktopApi }).lzsDesktop?.watchFolder)))] : []),
+        ...[bridgeDeviceRow(s, bridgeUi, renderSources), blackmagicCameraHint(s.url.startsWith('device:') ? s.url.replace(/#.*$/, '') : '', s), ajaRow(s, bridgeUi), ndiRow(s), wincapRow(s), st2110Row(s, bridgeUi), ...(!deck ? [decodeRow(s, bridgeUi), interlaceRow(s, bridgeUi)] : [])].filter((x): x is Node => !!x),
         ...(sourceFfmpegText(s.url, bridgeHealth) ? [h('p', { class: 'hint', 'data-ffmpeg-source': '' }, sourceFfmpegText(s.url, bridgeHealth))] : []),
       );
     } else if (s.url === SIM_URL) {
@@ -1052,7 +1041,14 @@ function renderSources() {
       chainControls(s, upd)));
     if (s.url === 'resolve:' && s.status === 'live') card.append(resolveRouteRow(s));
     const rr = recordRow(s);
-    if (rr) card.append(rr);
+    if (rr) {
+      rr.classList.add('source-record');
+      if (s.url.startsWith('decklink:')) {
+        const take = h('div', { class: 'source-take' },
+          h('strong', { class: 'src-section' }, t('ui.videoOnly')), rr);
+        card.insertBefore(take, card.querySelector('.preview-controls'));
+      } else card.append(rr);
+    }
     // always there, empty when there is nothing to say (CSS hides it): the status text changes
     // with every statistics message and is updated in place instead of rebuilding the card
     card.append(h('div', { class: 'msg', 'data-msg': s.id, role: s.status === 'error' ? 'alert' : null }, s.message));
@@ -1329,23 +1325,27 @@ function fileControls(s: Source, upd: (patch: Partial<SourceSettings>, reconnect
       (v) => { s.stop(); upd({ fileRoute: v as 'bridge' | 'video' }); }, t('main.src.fileRouteTitle'))));
   }
   if (isBridgeFile(s)) {
-    out.push(classRow('opts', ...bridgeQualitySelects(s, upd)));
+    out.push(h('div', { class: 'source-grid' }, ...bridgeQualitySelects(s, upd)));
     out.push(h('p', { class: 'hint' }, t('main.src.fileBridgeHint')));
   }
   return out;
+}
+
+function sourceField(label: string, control: HTMLSelectElement) {
+  return h('label', { class: 'source-field' }, h('span', {}, label), control);
 }
 
 /** Analysis width, frame rate and bit depth of a bridge source (stream card and file card). */
 function bridgeQualitySelects(s: Source, upd: (patch: Partial<SourceSettings>, reconnect?: boolean) => void): Node[] {
   const set = s.settings;
   return [
-    select(String(set.width), [['640', '640 px'], ['960', '960 px'], ['1280', '1280 px'], ['1920', '1920 px'], ['0', t('main.native')]], (v) => upd({ width: Number(v) }, true), s.lowLatency && effectiveWidth(set.width, true, s.llConfig.width) !== set.width ? t('main.src.widthLimited', { px: s.llConfig.width }) : t('main.src.widthTitle')),
-    select(String(set.fps), [['0', t('main.src.fpsAll')], ['10', '10 fps'], ['25', '25 fps'], ['30', '30 fps']], (v) => upd({ fps: Number(v) }, true), t('main.src.fpsTitle')),
-    select(set.yuv ? 'yuv' : String(set.depth), [['8', '8 bit'], ['16', '16 bit'], ['yuv', '16 bit Y′CbCr']], (v) => upd(v === 'yuv' ? { depth: 16, yuv: true } : { depth: Number(v) as 8 | 16, yuv: false }, true), t('main.src.depthTitle')),
+    sourceField(t('ui.width'), select(String(set.width), [['640', '640 px'], ['960', '960 px'], ['1280', '1280 px'], ['1920', '1920 px'], ['0', t('main.native')]], (v) => upd({ width: Number(v) }, true), s.lowLatency && effectiveWidth(set.width, true, s.llConfig.width) !== set.width ? t('main.src.widthLimited', { px: s.llConfig.width }) : t('main.src.widthTitle'))),
+    sourceField(t('ui.rate'), select(String(set.fps), [['0', t('main.src.fpsAll')], ['10', '10 fps'], ['25', '25 fps'], ['30', '30 fps']], (v) => upd({ fps: Number(v) }, true), t('main.src.fpsTitle'))),
+    sourceField(t('ui.depth'), select(set.yuv ? 'yuv' : String(set.depth), [['8', '8 bit'], ['16', '16 bit'], ['yuv', '16 bit Y′CbCr']], (v) => upd(v === 'yuv' ? { depth: 16, yuv: true } : { depth: Number(v) as 8 | 16, yuv: false }, true), t('main.src.depthTitle'))),
     // delay (#244): fastest (varies) or fixed after capture (constant, nothing dropped for speed)
-    select(set.latency === 'fixed' ? String(set.latencyMs ?? 200) : 'fast',
+    sourceField(t('ui.delay'), select(set.latency === 'fixed' ? String(set.latencyMs ?? 200) : 'fast',
       [['fast', t('main.src.latFast')], ...[100, 200, 300, 500].map((ms) => [String(ms), t('main.src.latFixed', { ms })] as [string, string])],
-      (v) => upd(v === 'fast' ? { latency: 'fast' } : { latency: 'fixed', latencyMs: Number(v) }, true), t('main.src.latTitle')),
+      (v) => upd(v === 'fast' ? { latency: 'fast' } : { latency: 'fixed', latencyMs: Number(v) }, true), t('main.src.latTitle'))),
   ];
 }
 
@@ -1480,8 +1480,8 @@ function renderAddMenu() {
   // every kind stays listed; a Pro kind carries a quiet mark ("Pro", locked: "🔒 In Pro")
   const b = (kind: string, label: string, title = '') => button(label, () => addSourceOfKind(kind), { title, small: true, attrs: { 'data-add-kind': kind, ...proAttr(kindFunktion(kind)) } });
   // each group is a dropdown (Lars 12/2026): one row per group, the kinds in its menu
-  const group = (id: string, label: string, ...items: HTMLElement[]) =>
-    h('div', { class: 'add-group' }, dropMenu({ id: `add-${id}`, label, items, cls: 'add-menu', data: { 'data-add-group': id } }));
+  const group = (id: 'devices' | 'network' | 'files' | 'test', label: string, ...items: HTMLElement[]) =>
+    h('div', { class: 'add-group' }, dropMenu({ id: `add-${id}`, label, items, icon: symbolIcon(id), cls: 'add-menu', data: { 'data-add-group': id } }));
   $('#add').replaceChildren(
     // the buttons fold away once the sources are set up (kept per user)
     h('button', { type: 'button', class: 'add-title', 'aria-expanded': String(!addClosed()), title: t('main.add.fold'), onclick: () => { try { localStorage.setItem(ADD_KEY, addClosed() ? '' : '1'); } catch { /* ignore */ } renderAddMenu(); } }, `${addClosed() ? '▸' : '▾'} ${t('main.add.source')}`),
@@ -1682,7 +1682,7 @@ function fillHead(v: PanelView) {
   if (!v.pop || v.popScope !== p.scope) {
     v.pop?.remove();
     // "Settings" next to the ⚙ from 360 px panel width (CSS container query)
-    v.pop = popover({ label: ['⚙', h('span', { class: 'plabel' }, t('common.settings'))], title: t('panel.settingsOf', { scope: SCOPE_LABELS[p.scope] }), heading: SCOPE_LABELS[p.scope], align: 'end', cls: 'psettings', content: () => panelSettings(state.panels[idx]),
+    v.pop = popover({ label: [symbolIcon('settings'), h('span', { class: 'plabel' }, t('common.settings'))], title: t('panel.settingsOf', { scope: SCOPE_LABELS[p.scope] }), heading: SCOPE_LABELS[p.scope], align: 'end', cls: 'psettings', content: () => panelSettings(state.panels[idx]),
       // tablets: a sheet over this panel (#185); the head may sit in the dock's group header (#261)
       over: () => v.el.getBoundingClientRect() });
     v.popScope = p.scope;
@@ -1691,7 +1691,7 @@ function fillHead(v: PanelView) {
   const wantHelp = helpOn() && hasHelp(p.scope);
   if (v.help && (!wantHelp || v.helpScope !== p.scope)) { v.help.remove(); v.help = undefined; }
   if (wantHelp && !v.help) {
-    v.help = popover({ label: '?', title: t('help.open', { scope: SCOPE_LABELS[p.scope] }), heading: SCOPE_LABELS[p.scope], align: 'end', cls: 'scopehelp', triggerCls: 'icon pop-trigger help-trigger', content: () => helpCard(state.panels[idx].scope, Object.keys(SCOPE_LABELS)),
+    v.help = popover({ label: symbolIcon('help'), title: t('help.open', { scope: SCOPE_LABELS[p.scope] }), heading: SCOPE_LABELS[p.scope], align: 'end', cls: 'scopehelp', triggerCls: 'icon pop-trigger help-trigger', content: () => helpCard(state.panels[idx].scope, Object.keys(SCOPE_LABELS)),
       // beside the panel, so the card does not cover the trace it explains (#256)
       beside: (tr) => tr.closest('.dv-groupview, .panel')?.getBoundingClientRect() });
     v.helpScope = p.scope;
@@ -2357,6 +2357,7 @@ function syncZoomChip(idx: number) {
   v.zoom.hidden = !on;
   v.zoom.textContent = on ? `${zoomLabel(z)} ⟲` : '';
   v.zoom.dataset.zoom = String(Math.round(z * 1000) / 1000);
+  v.body.classList.toggle('show-hint', idx === 0);
   v.body.dataset.zoomable = viewLimits(p.scope) && !is3d(p.scope) ? '1' : '';
 }
 
@@ -2856,7 +2857,7 @@ interface LayoutConfig {
   dock: unknown; panels: PanelState[];
   /** overlay scenes (#1); older files have none */
   scenes?: OverlayScene[]; activeScene?: string;
-  settings: Pick<Persisted, 'unit' | 'tint' | 'skin' | 'green' | 'falsePreset' | 'zebra' | 'zebraLow' | 'display' | 'hdrPreview' | 'maxSamples' | 'targets' | 'stage'> & { theme?: UiTheme };
+  settings: Pick<Persisted, 'unit' | 'tint' | 'skin' | 'green' | 'falsePreset' | 'zebra' | 'zebraLow' | 'display' | 'hdrPreview' | 'maxSamples' | 'targets' | 'stage'>;
   /** CST/LUT chain per source, by source name (LUT files themselves stay in the browser's LUT store) */
   chains?: Record<string, ChainSettings>;
   /**
@@ -2905,14 +2906,14 @@ function storeLayouts(l: Record<string, LayoutConfig>) {
   try { localStorage.setItem(LAYOUTS_KEY, JSON.stringify(l)); } catch { /* ignore */ }
 }
 function currentLayout(): LayoutConfig {
-  const { unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage, theme } = state;
+  const { unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage } = state;
   const chains = Object.fromEntries(sources.filter((s) => s.settings.chain).map((s) => [s.name, structuredClone(s.settings.chain!)]));
   const cams = allCameras();
   const cameras = cams.map((c) => { const { parent: _p, ...rest } = savedCamera(c, 0); return { ...rest, input: c.parent.name, name: c.name }; });
   const panelCameras = state.panels.map((p) => { const s = sources.find((x) => x.id === p.sourceId); return s instanceof CameraSource ? s.name : null; });
   const ref = refState();
   const reference = { source: sources.find(s => s.id === ref.sourceId)?.name ?? '', mode: ref.mode, opacity: ref.opacity };
-  return { dock: dock.layoutJSON(), ndi: structuredClone(state.ndi), reference, panels: structuredClone(state.panels), scenes: structuredClone(state.scenes), activeScene: state.activeScene, settings: structuredClone({ unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage, theme }), chains,
+  return { dock: dock.layoutJSON(), ndi: structuredClone(state.ndi), reference, panels: structuredClone(state.panels), scenes: structuredClone(state.scenes), activeScene: state.activeScene, settings: structuredClone({ unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage }), chains,
     ...(cams.length ? { cameras, panelCameras, cam: structuredClone(state.cam ?? {}) } : {}), saved: new Date().toISOString() };
 }
 function applyLayout(c: LayoutConfig) {
@@ -2920,9 +2921,7 @@ function applyLayout(c: LayoutConfig) {
   c.panels.forEach((p, i) => { if (state.panels[i]) { delete state.panels[i].stage; delete state.panels[i].probes; delete state.panels[i].probeInfo; Object.assign(state.panels[i], p); } else state.panels.push(p); });
   Object.assign(state, structuredClone(c.settings));
   state.ndi = structuredClone(c.ndi); // a layout never starts network transmission by itself
-  // older configurations have no skin: keep the current one
-  if (!isTheme(state.theme)) state.theme = DEFAULT_THEME;
-  applyTheme(state.theme);
+  neutralInterface(state);
   for (const [name, chain] of Object.entries(c.chains ?? {})) {
     const s = sources.find((x) => x.name === name);
     if (!s) continue;
@@ -3968,7 +3967,6 @@ if (!state.scenes.some((sc) => sc.id === state.activeScene)) state.activeScene =
 const menuState = (): MenuState => ({
   sidebar: state.sidebar, frozen, layout: state.layoutName ? '' : state.layout,
   layouts: Object.entries(PRESETS).map(([k, l]) => [k, l.label]),
-  theme: state.theme, themes: THEMES,
   stage: state.stage ?? 'signal', stages: STAGES.map((st) => [st, STAGE_LABELS[st]]),
   scopes: (Object.entries(SCOPE_LABELS) as [string, string][]),
   hasPattern: sources.some((x) => x.kind === 'pattern'),
@@ -3988,7 +3986,6 @@ const menuActions: MenuActions = {
   freeze: () => toggleFreeze(),
   stageNext: () => setStage(STAGES[(STAGES.indexOf(state.stage ?? 'signal') + 1) % STAGES.length]),
   stage: (id) => { if ((STAGES as string[]).includes(id)) setStage(id as Stage); },
-  theme: (id) => { if (isTheme(id)) { setTheme(id); refreshSettings(); } },
   fullscreen: () => toggleFullscreen(),
   addSource: (kind) => { if (SOURCE_ITEMS.some(([k]) => k === kind)) addSourceOfKind(kind); },
   output: () => openToolDialog('outmenu'),

@@ -13,14 +13,20 @@ test('NDI outputs are independent and a colour mask never dims the clean output'
       catch { return {frame:0,avg:0}; }
     };
     for(const slot of ['clean','scopes']) expectOk(await a.control({cmd:'ndi.start',slot}));
-    await expect.poll(()=>Math.min(sample('LZ Clean').avg,sample('LZ Scopes').avg),{timeout:15000}).toBeGreaterThan(5);
+    // SwiftShader starts two additional WebGL contexts on the Linux runners.
+    for (const name of ['LZ Clean', 'LZ Scopes']) {
+      await expect.poll(() => sample(name), { timeout: 45000, message: name }).toMatchObject({
+        frame: expect.any(Number), avg: expect.any(Number), width: 1280,
+      });
+      await expect.poll(() => sample(name).avg, { timeout: 15000, message: name }).toBeGreaterThan(5);
+    }
     const before=sample('LZ Clean');
     await a.page.evaluate(()=>{
       const host=(window as any).lzs;
       host.panelSource(host.panels[0]).qualifier={shape:'rect',points:[[0,0],[.01,.01]],luma:[0,1],hue:[0,1],saturation:[0,1]};
     });
-    await expect.poll(()=>sample('LZ Clean').frame,{timeout:8000}).toBeGreaterThan(before.frame+4);
-    await expect.poll(()=>sample('LZ Scopes').avg,{timeout:8000}).toBeLessThan(before.avg*.75);
+    await expect.poll(()=>sample('LZ Clean').frame,{timeout:20000}).toBeGreaterThan(before.frame+4);
+    await expect.poll(()=>sample('LZ Scopes').avg,{timeout:20000}).toBeLessThan(before.avg*.75);
     expect(sample('LZ Clean').avg).toBeCloseTo(before.avg,0);
     expectOk(await a.control({cmd:'ndi.stop',slot:'clean'}));
     const at=sample('LZ Scopes').frame;

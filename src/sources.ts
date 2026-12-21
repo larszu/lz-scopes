@@ -954,6 +954,7 @@ export class Source {
   crop: [number, number, number, number] | null = null;
   private cropCanvas: HTMLCanvasElement | null = null;
   private videoEl: HTMLVideoElement | null = null;
+  private videoMayHaveAlpha = false;
   private folderTimer: ReturnType<typeof setInterval> | null = null;
   /** Camera / capture device in use (webcam kind). */
   deviceId = '';
@@ -1062,6 +1063,9 @@ export class Source {
       return;
     }
     const v = document.createElement('video');
+    // Keep the full-resolution GPU reduction for opaque browser MP4 playback.
+    // Other containers (notably WebM) may carry alpha, which needs the RGBA path.
+    this.videoMayHaveAlpha = file.type !== 'video/mp4' && !/\.mp4$/i.test(file.name);
     v.muted = true; v.loop = true; v.playsInline = true; v.src = this.objectUrl;
     try {
       await v.play();
@@ -1264,6 +1268,7 @@ export class Source {
     if (this.audioEl) { this.audioEl.pause(); this.audioEl.removeAttribute('src'); this.audioEl = null; }
     if (this.generatorBound) { generator.setLoopback(null); this.generatorBound = false; }
     this.audio = null;
+    this.videoMayHaveAlpha = false;
     if (this.videoEl) { this.videoEl.pause(); this.videoEl.srcObject = null; this.videoEl = null; }
     if (this.objectUrl) { URL.revokeObjectURL(this.objectUrl); this.objectUrl = null; }
     this.history.clear();
@@ -1430,7 +1435,7 @@ export class Source {
     const seqKey = `${JSON.stringify(this.qualifier)}:${this.frameSeq}:${this.activeRois().flat().join(',')}`;
     if (!this.ready) return;
     const t0 = performance.now();
-    if (!this.qualifier && !this.data && this.kind !== 'file' && this.videoEl && debugFlags().stats !== 'cpu') {
+    if (!this.qualifier && !this.data && !this.videoMayHaveAlpha && this.videoEl && debugFlags().stats !== 'cpu') {
       if (this.gpuStats === undefined) this.gpuStats = GpuStats.create();
       const g = this.gpuStats;
       if (g) {

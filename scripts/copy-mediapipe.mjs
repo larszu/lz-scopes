@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const from = join('node_modules', '@mediapipe', 'tasks-vision', 'wasm');
 const to = join('public', 'mediapipe');
-if (!existsSync(from)) { console.warn('mediapipe wasm not found – face tracking disabled'); process.exit(0); }
+if (!existsSync(from)) throw new Error('MediaPipe WASM missing. Run npm ci before building.');
 mkdirSync(to, { recursive: true });
 for (const f of ['vision_wasm_internal.js', 'vision_wasm_internal.wasm', 'vision_wasm_nosimd_internal.js', 'vision_wasm_nosimd_internal.wasm']) {
   cpSync(join(from, f), join(to, f));

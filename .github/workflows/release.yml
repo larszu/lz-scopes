@@ -163,7 +163,7 @@ jobs:
             packages/bridge
             packages/nmos
       - run: node scripts/build-camera-bridge.mjs --required
-      # Dry runs may build unsigned. Release uploads require a verified signature.
+      # Dry runs may build unsigned. Only the two Windows packages of v1.20.0 may ship unsigned.
       - name: Prepare macOS signing
         if: runner.os == 'macOS'
         shell: bash
@@ -201,7 +201,7 @@ jobs:
         if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
-          REQUIRE_SIGNING: ${{ vars.LZS_REQUIRE_SIGNING }}
+          REQUIRE_SIGNING: ${{ github.ref == 'refs/tags/v1.20.0' && '0' || '1' }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
@@ -304,8 +304,10 @@ jobs:
         run: |
           set -eu
           if [[ "$RUNNER_OS" != Linux && "${DISTRIBUTION_SIGNED:-}" != 1 ]]; then
-            echo "::warning::Unsigned $RUNNER_OS package excluded from draft"
-            exit 0
+            if [[ "$RUNNER_OS" != Windows || "$GITHUB_REF" != refs/tags/v1.20.0 ]]; then
+              echo "::error::Missing verified signature for $RUNNER_OS"; exit 1
+            fi
+            echo "::warning::Windows v1.20.0 only: Authenticode pending identity validation"
           fi
           shopt -s nullglob
           files=(release/*.exe release/*.dmg release/*.zip release/*.AppImage release/*.deb release/*.blockmap release/latest*.yml)
@@ -338,8 +340,7 @@ jobs:
 
   publish:
     needs: [build, sources]
-    # A missing Windows identity keeps the draft private. Enable only with both signers.
-    if: startsWith(github.ref, 'refs/tags/v') && vars.LZS_REQUIRE_SIGNING == '1'
+    if: startsWith(github.ref, 'refs/tags/v')
     environment: update-signing
     runs-on: ubuntu-latest
     steps:
@@ -352,12 +353,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           LZS_UPDATE_PUBLIC_KEY: ${{ vars.LZS_UPDATE_PUBLIC_KEY }}
           LZS_UPDATE_SIGNING_KEY: ${{ secrets.LZS_UPDATE_SIGNING_KEY }}
-          REQUIRE_SIGNING: ${{ vars.LZS_REQUIRE_SIGNING }}
         run: |
           set -euo pipefail
           if [[ "$(gh release view "$GITHUB_REF_NAME" --json isPrerelease --jq .isPrerelease)" = true ]]; then exit 0; fi
           test -n "$LZS_UPDATE_PUBLIC_KEY" && test -n "$LZS_UPDATE_SIGNING_KEY" || { echo "::error::Update keys missing"; exit 1; }
-          test "$REQUIRE_SIGNING" = 1 || { echo "::error::Set LZS_REQUIRE_SIGNING=1 before publishing updates"; exit 1; }
           node scripts/release-datum.mjs
           gh release view "$GITHUB_REF_NAME" --json assets,body,tagName,isDraft,isPrerelease | node scripts/update-manifest.mjs
           gh release upload "$GITHUB_REF_NAME" lz-scopes-update.json --clobber

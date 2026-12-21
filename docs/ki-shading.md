@@ -20,7 +20,19 @@ Mit **MCP aus** oder durch Schließen von Touch Shading endet die Freigabe. Bere
 
 ## Verbindung
 
-Der Server läuft über [MCP mit stdio](https://modelcontextprotocol.io/specification/latest/basic/transports). Auf dem Rechner des Clients werden das ausgecheckte Projekt, die Node-Version des Projekts und die Abhängigkeiten einschließlich der Entwicklungsabhängigkeiten benötigt. Im Projektordner einmalig für Codex registrieren, falls der Eintrag fehlt.
+Ab 1.20 enthält die Desktop-App den [MCP-Server mit stdio](https://modelcontextprotocol.io/specification/latest/basic/transports). Im KI-Client die Programmdatei als Befehl und `--lz-scopes-mcp` als einziges Argument eintragen. Das startet den Server ohne zweites Fenster. Die App für die Bildfreigabe zusätzlich normal öffnen.
+
+Bei einer Installation im macOS-Programme-Ordner lässt sich die Verbindung für Codex so registrieren.
+
+```sh
+codex mcp add lz-scopes -- "/Applications/LZ Scopes.app/Contents/MacOS/LZ Scopes" --lz-scopes-mcp
+```
+
+Unter Windows die installierte `LZ Scopes.exe` wählen. Unter Linux eignet sich die ausführbare Datei der Installation. Vorhandene Verbindungen aus dem Quellordner bleiben gültig.
+
+### Aus dem Quellordner
+
+Für die Entwicklung mit Node.js und ausgechecktem Projekt im Projektordner ausführen.
 
 ```sh
 npm ci

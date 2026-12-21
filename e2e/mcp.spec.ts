@@ -8,7 +8,9 @@ test('MCP shares only by opt-in and shades the simulator with guarded undo', asy
   const a = await launchApp();
   const client = new Client({ name: 'scopes-test', version: '1' });
   try {
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, 'mcp/server.mjs')],
+    const executable = process.env.LZS_E2E_EXECUTABLE;
+    await client.connect(new StdioClientTransport({ command: executable || process.execPath,
+      args: executable ? ['--lz-scopes-mcp'] : [join(ROOT, 'mcp/server.mjs')],
       env: { ...getDefaultEnvironment(), LZS_USER_DATA: a.profile } }));
     const call = async (name: string, args = {}) => {
       const result = await client.callTool({ name: 'lz_scopes_' + name, arguments: args });

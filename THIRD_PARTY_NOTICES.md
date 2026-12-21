@@ -126,7 +126,7 @@ TypeScript, Vite, Vitest, electron-builder, concurrently, `@types/*`: MIT or Apa
 
 ## npm packages in the app (generated from package-lock.json)
 
-51 packages. Licences: MIT 45, ISC 2, Apache-2.0 1, Python-2.0 1, BlueOak-1.0.0 1, 0BSD 1.
+55 packages. Licences: MIT 46, Apache-2.0 4, ISC 2, Python-2.0 1, BlueOak-1.0.0 1, 0BSD 1.
 
 | Package | Version | Licence | Shipped in |
 |---|---|---|---|
@@ -134,6 +134,9 @@ TypeScript, Vite, Vitest, electron-builder, concurrently, `@types/*`: MIT or Apa
 | @capacitor/core | 8.6.3 | MIT | UI build (bundled) |
 | @leichtgewicht/ip-codec | 2.0.5 | MIT | desktop app (node_modules) |
 | @mediapipe/tasks-vision | 1.0.1 | Apache-2.0 | desktop app (node_modules) |
+| @modelcontextprotocol/core | 2.6.0 | Apache-2.0 | desktop app (node_modules) |
+| @modelcontextprotocol/server | 2.6.0 | Apache-2.0 | desktop app (node_modules) |
+| @opentelemetry/api | 1.9.1 | Apache-2.0 | desktop app (node_modules) |
 | @serialport/binding-mock | 10.2.2 | MIT | desktop app (node_modules) |
 | @serialport/bindings-cpp | 12.0.1 | MIT | desktop app (node_modules) |
 | @serialport/bindings-interface | 1.2.2 | MIT | desktop app (node_modules) |
@@ -181,3 +184,4 @@ TypeScript, Vite, Vitest, electron-builder, concurrently, `@types/*`: MIT or Apa
 | tslib | 2.8.1 | 0BSD | UI build (bundled) |
 | universalify | 2.0.1 | MIT | desktop app (node_modules) |
 | ws | 8.23.2 | MIT | desktop app (node_modules) |
+| zod | 4.6.7 | MIT | desktop app (node_modules) |

@@ -4,6 +4,18 @@
 const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session, shell } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+// The installed executable doubles as the stdio transport. Do not start a second
+// bridge, load the GUI profile or take the desktop single-instance lock.
+if (process.argv.includes('--lz-scopes-mcp')) {
+  app.dock?.hide();
+  app.disableHardwareAcceleration();
+  process.stdin.once('end', () => app.exit(0));
+  import('../mcp/server.mjs').catch(err => {
+    console.error('MCP startup failed:', err.message);
+    app.exit(1);
+  });
+  return;
+}
 const { setupDisplayProfiles } = require('./displayProfile.cjs');
 const { setAppMenu } = require('./menu.cjs');
 const { text, setLang } = require('./i18n.cjs');
@@ -197,7 +209,8 @@ async function createWindow() {
         overrideBrowserWindowOptions: {
           x: b.x + (fs ? 0 : 60), y: b.y + (fs ? 0 : 60), width: fs ? b.width : 1280, height: fs ? b.height : 720,
           fullscreen: fs, frame: !fs, backgroundColor: '#000000', autoHideMenuBar: true, title: text('output'),
-          webPreferences: { contextIsolation: true, sandbox: true },
+          // NDI output has to keep delivering frames while another output covers it.
+          webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: !q.has('ndi') },
         },
       };
     }

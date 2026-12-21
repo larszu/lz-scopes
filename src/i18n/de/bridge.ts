@@ -6,11 +6,12 @@ export default {
   'bridge.input.missing': 'Keine Quelle angegeben',
   'bridge.input.badDevice': 'Ungültige Geräteangabe (device:<api>:<Name>[#audio=<Name>] oder audio:<api>:<Name>[#ch=<n>])',
   'bridge.input.invalid': 'Ungültige Quelle',
-  'bridge.input.scheme': 'Nur rtsp://, rtsps://, rtmp://, rtp://, udp://, srt://, tcp://, http(s)://, resolve: oder test:*',
+  'bridge.input.scheme': 'Nur rtsp://, rtsps://, rtmp://, rtp://, udp://, srt://, rist://, tcp://, http(s)://, resolve: oder test:*',
   'bridge.input.deviceUrl': 'device:-URL erwartet',
 
   'bridge.ffmpeg.missing': 'ffmpeg nicht gefunden',
   'bridge.ffmpeg.none': 'ffmpeg nicht gefunden – Desktop-App verwenden, npm run ffmpeg:fetch ausführen oder FFMPEG setzen',
+  'bridge.ffmpeg.noRist': 'kein ffmpeg mit RIST (librist) gefunden – FFMPEG auf ein ffmpeg mit --enable-librist setzen',
   'bridge.ffmpeg.noSrt': 'kein ffmpeg mit SRT gefunden – npm run ffmpeg:fetch ausführen oder FFMPEG auf ein ffmpeg mit libsrt setzen',
   'bridge.ffmpeg.exit': 'ffmpeg beendet ({code})',
   'bridge.ffmpeg.spawn': 'ffmpeg nicht startbar: {reason}',
@@ -106,6 +107,7 @@ export default {
   'bridge.st2110.broken': 'ST 2110: {n} unvollständige Bilder in der letzten Sekunde (bisher {lost} Pakete verloren)',
   'bridge.st2110.recovered': 'ST 2110: wieder vollständige Bilder',
 
+  'bridge.lizenz.pro': '{funktion}: nur in LZ Scopes Pro',
   'bridge.record.denied': 'Aufnahme nur aus der lokalen App (gleiche Herkunft) oder mit dem Steuer-Token',
   'bridge.record.unsupported': 'Diese Quelle lässt sich in der Bridge nicht aufnehmen',
   'bridge.record.badTarget': 'Aufnahme-Ordner nicht freigegeben',

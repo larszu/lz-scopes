@@ -3,6 +3,11 @@ import type en from '../en/main';
 import type { Translation } from '../types';
 
 export default {
+  'main.ristStats': 'RIST · {recovered} wiederhergestellt · {lost} verloren · RTT {rtt} ms',
+  'main.ndiStart': 'Senden',
+  'main.ndiReconnect': 'Neu verbinden',
+  'main.ndiInvalid': 'Zwei unterschiedliche Namen mit je 1 bis 48 Zeichen wählen.',
+  'main.updates': 'Auf Updates prüfen…',
   'main.side.toggle': 'Seitenleiste (Quellen) ein/aus (B)',
   'main.freeze': '❚❚ Einfrieren',
   'main.resume': '▶ Weiter',
@@ -266,6 +271,7 @@ export default {
   'main.out.sceneNew': '+ Neu',
   'main.out.sceneCopyTitle': 'Gewählte Szene kopieren',
   'main.out.sceneCopy': 'Kopie',
+  'main.out.float': 'Schwebend', 'main.out.floatText': 'über anderen Programmen', 'main.out.floatTitle': 'Rahmenlos, immer im Vordergrund, Deckkraft rechts. Strg/Cmd+Alt+O blendet aus und ein, Strg/Cmd+Alt+P lässt die Maus hindurch. Position und Größe werden je Bildschirm gemerkt.',
   'main.out.bg': 'Overlay-Hintergrund',
   'main.out.bgPicture': 'Bild',
   'main.out.bgBlack': 'Schwarz (für Luma-Key am Mischer)',

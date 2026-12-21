@@ -10,6 +10,7 @@ import type { Source } from '../sources';
 import { button, field, h, hint, numberInput, row, select, type Option } from '../ui';
 import type { SettingsSection } from '../menu/settings';
 import { BrowserRecorder } from './browser';
+import { gesperrtFunktion, gesperrtText } from '../lizenz';
 
 export type RecordCodec = 'prores' | 'dnxhr' | 'hevc' | 'ffv1';
 export interface RecordPrefs { root: string; codec: RecordCodec; container: 'mkv' | 'mov'; segmentMin: number; ringPre: number; ringPost: number }
@@ -40,7 +41,7 @@ export function takeName(d = new Date()) {
 /** Where a source can be recorded: in the bridge, in the page, or not at all. */
 export function recordKind(s: Pick<Source, 'kind' | 'url' | 'status'> & { isVideoFile?: boolean }): 'bridge' | 'browser' | null {
   if (s.status !== 'live') return null;
-  if (s.kind === 'stream') return /^(test:|device:|decklink:|aja:|ndi:|wincap:|(rtsps?|rtmps?|rtp|udp|srt|https?|tcp):\/\/)/i.test(s.url) ? 'bridge' : null;
+  if (s.kind === 'stream') return /^(test:|device:|decklink:|aja:|ndi:|wincap:|(rtsps?|rtmps?|rtp|udp|srt|rist|https?|tcp):\/\/)/i.test(s.url) ? 'bridge' : null;
   if (s.kind === 'webcam' || s.kind === 'screen' || s.kind === 'pattern' || (s.kind === 'file' && s.isVideoFile)) return 'browser';
   return null;
 }
@@ -101,6 +102,8 @@ function settingsOf(s: Source) {
 
 export function startRecording(s: Source, take = takeName()): boolean {
   if (!ctx || isRecording(s)) return false;
+  // Free/Pro: recording is Pro (the bridge checks it too, server/recorder.mjs)
+  if (gesperrtFunktion('aufnahme')) { ctx.hud(gesperrtText('aufnahme')); return false; }
   const kind = recordKind(s);
   if (!kind) return false;
   const latencyMs = ctx.latencyOf(s);
@@ -232,9 +235,15 @@ export function recordRow(s: Source): HTMLElement | null {
   if (!kind && !r) return null;
   const on = isRecording(s);
   const ring = ringOn(s);
+  const info = s.info;
+  const rate = info?.sourceFps;
+  const scan = kind === 'bridge' && info?.interlaced && rate
+    ? info.sourceHeight + (info.deinterlaced ? 'p' : 'i') + Math.round(rate * (info.deinterlaced && !info.perField ? 100 : 200)) / 100
+    : '';
   return row(
     ...(kind === 'bridge' || s.settings.ring ? [button(t('ring.toggle'), () => setRing(s, !s.settings.ring), { small: true, pressed: !!s.settings.ring, title: t('ring.toggleTitle', { pre: prefs.ringPre }), attrs: { 'data-ring': s.id } }),
       h('span', { class: ['rec-status', rings.get(s.id)?.state === 'error' ? 'bad' : ''], 'data-ringstat': s.id }, ring || rings.has(s.id) ? ringText(s) : '')] : []),
+    scan ? h('span', { class: 'rec-status', 'data-rec-scan': s.id }, t('record.scan', { format: scan })) : '',
     button(h('span', { class: 'rec-label' }, on ? t('record.stop') : t('record.rec')), () => toggleRecording(s),
       { small: true, pressed: on, title: kind === 'browser' ? t('record.titleBrowser') : t('record.title'), attrs: { class: ['btn', 'mini', 'rec', on ? 'on' : ''], 'data-rec': s.id } }),
     h('span', { class: ['rec-status', r?.state === 'error' ? 'bad' : ''], 'data-recstat': s.id, role: r?.state === 'error' ? 'alert' : null }, statusText(s)),
@@ -279,6 +288,7 @@ export const anyRing = () => !!ctx?.sources().some(ringOn);
 
 /** Ring buffer on/off for one source; the choice is kept with the source and applied when it is live. */
 export function setRing(s: Source, on: boolean) {
+  if (on && gesperrtFunktion('aufnahme')) { ctx?.hud(gesperrtText('aufnahme')); return; }
   s.settings.ring = on;
   ctx?.save();
   if (on && !ringOn(s) && recordKind(s) === 'bridge') {

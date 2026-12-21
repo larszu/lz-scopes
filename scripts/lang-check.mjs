@@ -27,6 +27,7 @@ const EXT = /\.(ts|mts|cts|js|mjs|cjs)$/;
 export const ALLOW_FILES = {
   'src/i18n/': 'the dictionaries themselves',
   'src/vendor/': 'third-party code',
+  'server/vendor/': 'vendor copy of lz-lizenz (German licence messages, larszu/lz-lizenz)',
   'electron/i18n.cjs': 'texts of the Electron main process, which cannot import src/i18n',
   'electron/camera-bridge.cjs': 'generated bundle of lz-camera-bridge (scripts/build-camera-bridge.mjs), its own messages',
 };
@@ -51,6 +52,18 @@ const GERMAN_WORDS = new Set([
 ]);
 
 const UMLAUT = /[äöüÄÖÜß]/;
+
+/**
+ * Identifiers, not texts: the Free/Pro function names of LZ Scopes (lz-lizenz katalog, German by
+ * origin, never shown – src/i18n/en/lizenz.ts names them) and the i18n keys of that area.
+ */
+const KATALOG = (() => {
+  try {
+    const k = JSON.parse(readFileSync(join(ROOT, 'server/vendor/lz-lizenz/produkte.json'), 'utf8')).produkte['lz-scopes'];
+    return new Set([...(k.free ?? []), ...(k.pro ?? [])]);
+  } catch { return new Set(); }
+})();
+const isIdentifier = (text) => KATALOG.has(text) || /^lizenz\.[\w.-]+$/.test(text);
 
 /** Does this text look German? Returns the reason or ''. */
 export function germanReason(text) {
@@ -143,7 +156,7 @@ export function check(root = ROOT) {
       const src = readFileSync(f, 'utf8');
       const lines = src.split('\n');
       for (const s of strings(src)) {
-        const why = germanReason(s.text);
+        const why = isIdentifier(s.text) ? '' : germanReason(s.text);
         if (!why) continue;
         if (/lang-ok:/.test(lines[s.line - 1] ?? '') || /lang-ok:/.test(lines[s.line - 2] ?? '')) continue;
         found.push({ file: rel, line: s.line, text: s.text.trim().slice(0, 90), why });

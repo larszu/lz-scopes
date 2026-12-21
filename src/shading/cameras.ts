@@ -77,13 +77,13 @@ export function formOf(cameraNumber: number, cfg: Record<string, unknown>): Came
 export const freeNumber = (taken: number[]) => { let n = 1; while (taken.includes(n)) n++; return n; };
 
 const label = (k: FieldKey) => t(`shading.cam.field.${k}` as Key);
-const modeLabel = (m: string) => t(`shading.cam.mode.${m}` as Key);
+const modeLabel = (m: string) => m === 'sony-700' ? 'Sony 700' : m === 'sony-cna1' ? 'Sony CNA-1' : t(`shading.cam.mode.${m}` as Key);
 
 /** The dialog. `link` is the Touch Shading connection to the bridge. */
 export function openCameraDialog(link: ShadingLink, onTarget?: (cameraNumber: number) => void): Modal {
   let form: CameraForm | null = null;
   let note = '';
-  const m = openModal({ title: t('shading.cam.title'), id: 'cameras', cls: 'cameras', size: 'lg', sticky: true });
+  const m = openModal({ title: t('shading.cam.title'), id: 'cameras', cls: 'cameras', size: 'md', sticky: true });
   const render = () => {
     const rows: Kid[] = [];
     if (link.status !== 'open') rows.push(hint(t('shading.cam.noBridge')));

@@ -2,6 +2,7 @@
 // GPU by scattering every sampled pixel as a point into a float accumulation buffer
 // (additive blending), then tone-mapped into the panel's plot rectangle.
 
+import { QUALIFIER_GLSL } from './qualifier';
 import { glDeepBuffer } from './deep';
 import { GAMUTS, HDR_PREVIEW_GLSL, LUMA, hexToRgb, rgbToXyzMatrix, type FalseColorBand, type HdrPreview } from './color';
 import { CHAIN_GLSL, baseOf, chainOf, linearGlsl, setChainUniforms, setLinearUniforms, type LutTex } from './chain';
@@ -40,6 +41,7 @@ export type Roi = [number, number, number, number] | null;
 export type Rois = [number, number, number, number][];
 const MAX_ROIS = 8;
 const ROI_GLSL = `
+${QUALIFIER_GLSL}
 uniform ivec4 uRois[8]; uniform int uRoiCount;
 bool inRoi(ivec2 p) {
   for (int i = 0; i < 8; i++) {
@@ -90,7 +92,9 @@ const FETCH = (k: TexKind) => (k === 'yuv' ? YUV_FETCH_GLSL : k === '16'
   ? `uniform highp usampler2D uSrc;
      vec3 fetchRaw(ivec2 p) { return vec3(texelFetch(uSrc, p, 0).rgb) / 65535.0; }`
   : `uniform highp sampler2D uSrc;
-     vec3 fetchRaw(ivec2 p) { return texelFetch(uSrc, p, 0).rgb; }`) + CHAIN_GLSL;
+     vec3 fetchRaw(ivec2 p) { return texelFetch(uSrc, p, 0).rgb; }`) + CHAIN_GLSL + `
+float fetchAlpha(ivec2 p) { return ${k === 'yuv' ? 'float(texelFetch(uSrc, p, 0).r) / 65535.0' : k === '16' ? 'float(texelFetch(uSrc, p, 0).a) / 65535.0' : 'texelFetch(uSrc, p, 0).a'}; }
+`;
 
 /** Shared by the point scatter and the CRT beam (crt.ts): uniforms and plotSample(). */
 const SAMPLE_GLSL = (k: TexKind) => `
@@ -106,6 +110,7 @@ uniform mat3 uToXYZ;
 uniform vec4 uCie;
 ${ROI_GLSL}
 uniform vec4 uSkin;
+uniform int uAlpha;
 uniform float uLowPass; // waveform filter "Low Pass" (Tek, #246): Gaussian σ in analysis px, 0 = Flat
 uniform int uRecon; // waveform "Flat reconstructed" (#257): points per sample (1 = samples only, 4 = Lanczos-3)
 float gSub = 0.0; // position between this sample and the next (0 … 1), set by the scatter for uRecon > 1
@@ -200,6 +205,8 @@ bool plotSample(ivec2 p, int ch, out vec2 pos, out vec3 col) {
   vec3 srcCol = mx > 0.002 ? clamp(rgb / mx, 0.0, 1.0) : vec3(1.0);
   col = mono;
   // only one band of the picture (#180): shadows, mids or highlights of the same frame
+  if (uShape != 0 && (!qualified((vec2(p)+0.5)/vec2(uSize), rgb, Y) || (uRoiCount > 0 && !inRoi(p)))) return false;
+  if (uAlpha == 1) { pos = vec2(x * 2.0 - 1.0, waveY(fetchAlpha(p))); col = vec3(0.3, 0.9, 0.85); return true; }
   if (Y < uLumaWin.x || Y > uLumaWin.y) return false;
 
   if (uMode == 7) {
@@ -362,6 +369,7 @@ ${r103 ? R103_GLSL : ''}
 ${RGC_GLSL}
 uniform ivec2 uSize; uniform int uMode; uniform vec2 uK;
 uniform vec4 uBand[12]; uniform int uBands;
+uniform int uAlphaBg; uniform vec3 uAlphaColor;
 uniform float uZebra, uZebraLow;
 uniform vec4 uNeutral;
 uniform vec4 uPeak; // focus peaking (focus.ts): threshold, colour
@@ -509,7 +517,13 @@ void main() {
     if (lvl == 2) c = vec3(1.0, 0.1, 0.2);
     else if (lvl == 1) c = vec3(1.0, 0.7, 0.1);
   }` : ''}
+  if (uAlphaBg > 0) {
+    float checker = mod(floor(gl_FragCoord.x / 16.0) + floor(gl_FragCoord.y / 16.0), 2.0);
+    vec3 bg = uAlphaBg == 1 ? vec3(0.18 + 0.3 * checker) : uAlphaBg == 2 ? uAlphaColor : vec3(vUv.x);
+    c = mix(bg, c, fetchAlpha(p));
+  }
   if (uRoiCount > 0 && !inRoi(p)) c *= 0.55;
+  if (uShape != 0 && !qualified((vec2(p)+0.5)/vec2(uSize), rgb, Y)) c *= 0.18;
   o = vec4(c, 1.0);
 }`;
 
@@ -523,6 +537,7 @@ interface Accum { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number
 export interface ScatterParams {
   /** colorize: false/0 mono, true/1 channel colours (or source colours for luma/vector), 2 source colours in parades */
   mode: ScatterMode; gain: number; colorize: boolean | 0 | 1 | 2; zoom: number; tint: [number, number, number]; maxSamples: number;
+  alpha?: boolean;
   roi: Rois; skin: SkinRange;
   /** CIE scope in CIE 1976 u′v′ instead of 1931 xy */
   cieUv?: boolean;
@@ -561,6 +576,8 @@ export interface DisplayParams {
   hdr?: { mode: HdrPreview; peak: number; to2020: number[]; from2020: number[] };
 }
 export interface PictureParams {
+  clean?: boolean;
+  alphaBg?: number; alphaColor?: string;
   mode: PictureMode; bands: FalseColorBand[]; zebra: number; zebraLow: number; roi: Rois; skin: SkinRange; display: DisplayParams;
   /** draw flipped left/right (butterfly split of the A/B comparison, match/crop.ts) */
   mirror?: boolean;
@@ -951,7 +968,7 @@ export class Renderer {
     const intensity = ((wave ? 0.9 : 0.6) * area) / n / (dot * dot) * (p.mode === 'cube' ? 6 : p.mode === 'surface' ? 4 : 1) * (p.density ?? 1);
 
     // Only re-scatter when the frame or a parameter changed; otherwise reuse the accumulation.
-    const sig = `${ghost?.snapshot ? `snap:${ghost.snapshot}:${t.seq}` : `${src.id}:${src.frameSeq}`}:${t.w}x${t.h}:${acc.w}x${acc.h}:${src.colorspace}:${src.transfer}:${src.gamut}:${src.hlgLw}:${chainOf(src)?.sig ?? ''}:${JSON.stringify(baseOf(src).yuv)}:${baseOf(src).colorspace}:${this.dpr}:${JSON.stringify(p)}`;
+    const sig = `${ghost?.snapshot ? `snap:${ghost.snapshot}:${t.seq}` : `${src.id}:${src.frameSeq}`}:${t.w}x${t.h}:${acc.w}x${acc.h}:${src.colorspace}:${src.transfer}:${src.gamut}:${src.hlgLw}:${chainOf(src)?.sig ?? ''}:${JSON.stringify(baseOf(src).yuv)}:${baseOf(src).colorspace}:${this.dpr}:${JSON.stringify(src.qualifier)}:${JSON.stringify(p)}`;
     const fresh = this.sigs.get(key) !== sig;
     this.sigs.set(key, sig);
     if (fresh) {
@@ -995,6 +1012,8 @@ export class Renderer {
       gl.uniformMatrix3fv(this.u(prog, 'uToXYZ'), false, colMajor(rgbToXyzMatrix(GAMUTS[src.gamut])));
       const cv = p.cieUv ? CIE_VIEW_UV : CIE_VIEW;
       gl.uniform4f(this.u(prog, 'uCie'), cv.x0, cv.x1, cv.y0, cv.y1);
+      this.setQualifier(prog, src);
+      gl.uniform1i(this.u(prog, 'uAlpha'), p.alpha ? 1 : 0);
       this.setRois(prog, p.roi);
       gl.uniform4f(this.u(prog, 'uSkin'), p.skin.lo, p.skin.hi, p.skin.tol, p.skin.hue ?? 123);
       gl.uniform1i(this.u(prog, 'uSmooth'), p.smooth ?? 0);
@@ -1201,6 +1220,10 @@ precision highp float; uniform vec4 uColor; out vec4 o; void main() { o = uColor
     gl.uniform2i(this.u(prog, 'uSize'), t.w, t.h);
     gl.uniform1i(this.u(prog, 'uMode'), PICTURE_ID[p.mode]);
     gl.uniform2f(this.u(prog, 'uK'), kr, kb);
+    if (p.clean) gl.uniform1i(this.u(prog, 'uShape'), 0);
+    else this.setQualifier(prog, src);
+    gl.uniform1i(this.u(prog, 'uAlphaBg'), p.alphaBg ?? 0);
+    gl.uniform3fv(this.u(prog, 'uAlphaColor'), hexToRgb(p.alphaColor ?? '#00ff00'));
     gl.uniform1f(this.u(prog, 'uZebra'), p.zebra);
     gl.uniform1f(this.u(prog, 'uZebraLow'), p.zebraLow);
     gl.uniform4f(this.u(prog, 'uPeak'), p.peaking?.threshold ?? 0.12, ...(p.peaking?.colour ?? [1, 0.15, 0.15]));
@@ -1268,6 +1291,17 @@ void main() {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.activeTexture(gl.TEXTURE0);
     return true;
+  }
+
+  private setQualifier(prog: WebGLProgram, src: Source) {
+    const q = src.qualifier, gl = this.gl;
+    gl.uniform1i(this.u(prog, 'uShape'), q ? { rect: 1, ellipse: 2, free: 3 }[q.shape] : 0);
+    if (!q) return;
+    gl.uniform2fv(this.u(prog, 'uHue'), q.hue);
+    gl.uniform2fv(this.u(prog, 'uSat'), q.saturation);
+    gl.uniform2fv(this.u(prog, 'uYRange'), q.luma);
+    gl.uniform1i(this.u(prog, 'uPoints'), q.points.length);
+    if (q.points.length) gl.uniform2fv(this.u(prog, 'uMask'), q.points.flat());
   }
 
   private setRois(prog: WebGLProgram, rois: Rois) {

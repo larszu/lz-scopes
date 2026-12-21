@@ -29,8 +29,8 @@ function cleanSettings(s) {
 export class StreamRecorder {
   /**
    * @param {{ url: string, send: (m: object) => void, allowed: boolean, roots: () => {name: string, dir: string}[],
-   *   ffmpeg: string, restart: () => void, clock?: () => { seconds: number, ref: string }, platform?: string,
-   *   media: () => { width: number, height: number, fps: number, codec?: string, audioMap: string | null } }} o
+   *   ffmpeg: string, restart: () => void, pro?: () => object | null, clock?: () => { seconds: number, ref: string }, platform?: string,
+   *   media: () => { width: number, height: number, fps: number, filter?: string, codec?: string, audioMap: string | null } }} o
    */
   constructor(o) {
     this.o = o;
@@ -46,7 +46,10 @@ export class StreamRecorder {
     this.oldRings = [];
     this.timer = setInterval(() => this.check(), 5000);
   }
-  get mode() { return recordMode(this.o.url); }
+  get mode() {
+    const mode = recordMode(this.o.url);
+    return mode === 'copy' && this.o.media().filter ? 'encode' : mode;
+  }
   get active() { return !!this.rec; }
   get ringActive() { return !!this.ring; }
 
@@ -77,6 +80,7 @@ export class StreamRecorder {
 
   async startRing(m) {
     if (this.ring) return this.o.send(this.ringStatus());
+    { const lock = this.o.pro?.(); if (lock) return this.ringError(lock); }
     if (!this.o.allowed) return this.ringError(bmsg('record.denied', 'Recording only from the local app (same origin) or with the control token'));
     const mode = this.mode;
     if (!mode) return this.ringError(bmsg('record.unsupported', 'This source cannot be recorded in the bridge'));
@@ -163,7 +167,7 @@ export class StreamRecorder {
       source: { name: String(m.name ?? g.name).slice(0, 120), url: stripCredentials(this.o.url) },
       settings: cleanSettings(m.settings) ?? g.settings, latencyMs,
       window: { atUtcMs: at, preSeconds: pre, postSeconds: post, fromUtcMs: Math.round(from), toUtcMs: Math.round(to), complete: sel.complete },
-      video: { mode: g.mode, codec: g.mode === 'copy' ? `copy (${media.codec ?? '?'})` : g.codec, encoder: g.encoder || null, hardware: g.hardware, container: 'mkv', width: media.width, height: media.height, fps: media.fps, audio: !!media.audioMap },
+      video: { mode: g.mode, codec: g.mode === 'copy' ? `copy (${media.codec ?? '?'})` : g.codec, encoder: g.encoder || null, hardware: g.hardware, container: 'mkv', width: media.width, height: media.height, fps: media.fps, ...(media.filter ? { deinterlace: media.filter } : {}), audio: !!media.audioMap },
     });
     const c = this.o.clock?.();
     sc.setStart(startUtc, c ? c.seconds - (Date.now() - startUtc) / 1000 : null, c?.ref ?? null);
@@ -188,6 +192,7 @@ export class StreamRecorder {
 
   async start(m) {
     if (this.rec) return this.o.send(this.status());
+    { const lock = this.o.pro?.(); if (lock) return this.error(lock); }
     if (!this.o.allowed) return this.error(bmsg('record.denied', 'Recording only from the local app (same origin) or with the control token'));
     const mode = this.mode;
     if (!mode) return this.error(bmsg('record.unsupported', 'This source cannot be recorded in the bridge'));
@@ -216,7 +221,7 @@ export class StreamRecorder {
       settings: cleanSettings(m.settings),
       latencyMs: Number.isFinite(Number(m.latencyMs)) ? Number(m.latencyMs) : null,
       video: { mode, codec: mode === 'copy' ? `copy (${media.codec ?? '?'})` : codec, encoder: encoder || null, hardware, container: cont,
-        width: media.width, height: media.height, fps: media.fps, audio: !!media.audioMap, segmentSeconds },
+        width: media.width, height: media.height, fps: media.fps, ...(media.filter ? { deinterlace: media.filter } : {}), audio: !!media.audioMap, segmentSeconds },
     });
     this.rec = {
       target, mode, codec, encoder, hardware, container: cont, segmentSeconds, rate, sidecar, note, segments: 0,
@@ -278,7 +283,7 @@ export class StreamRecorder {
     const listFile = this.platform === 'win32' ? join(g.dir, `ring${gen}.csv`) : null;
     const args = segmentOutputArgs({
       mode: g.mode, codec: g.codec, encoder: g.encoder, container: 'mkv', audioMap: media.audioMap, sourceCodec: media.codec,
-      width: media.width, height: media.height, fps: media.fps, segmentSeconds: RING_SEGMENT, wrap: g.wrap, gopSeconds: RING_SEGMENT,
+      width: media.width, height: media.height, fps: media.fps, filter: media.filter, segmentSeconds: RING_SEGMENT, wrap: g.wrap, gopSeconds: RING_SEGMENT,
       list: listFile ?? `pipe:${fd}`, pattern: join(escapePattern(g.dir), `ring${gen}_%03d.mkv`),
     });
     return { args, pipes: listFile ? 0 : 1, sessions: [{ ring: g, gen, fd: listFile ? null : fd, listFile }] };
@@ -292,7 +297,7 @@ export class StreamRecorder {
     const pattern = join(r.target.dir, `${escapePattern(r.target.base)}_%03d.${r.container}`);
     const args = [...segmentOutputArgs({
       mode: r.mode, codec: r.codec, encoder: r.encoder, container: r.container, audioMap: media.audioMap, sourceCodec: media.codec,
-      width: media.width, height: media.height, fps: media.fps, segmentSeconds: r.segmentSeconds,
+      width: media.width, height: media.height, fps: media.fps, filter: media.filter, segmentSeconds: r.segmentSeconds,
       list: listFile ?? `pipe:${fd}`, pattern,
       metadata: { creation_time: new Date().toISOString(), comment: `lz-scopes take ${r.sidecar.data.take}`, title: r.sidecar.data.source.name },
     })];
@@ -386,12 +391,14 @@ export class StreamRecorder {
  *   ws://…/record-upload?root=<name>&take=<take>&name=<source>&ext=webm|mp4&part=<n>
  *   binary = next chunk of the file <name>_<part>.<ext>;  text {type:'sidecar', data} = companion file
  */
-export async function handleUploadSocket(ws, q, { roots, allowed }) {
+export async function handleUploadSocket(ws, q, { roots, allowed, pro }) {
   // chunks that arrive while the folder is being prepared are kept, in order
   const early = [];
   const keep = (data, isBinary) => early.push([data, isBinary]);
   ws.on('message', keep);
   const fail = (m) => { if (ws.readyState === ws.OPEN) { ws.send(JSON.stringify({ type: 'error', ...toMsg(m) })); ws.close(); } };
+  const lock = pro?.();
+  if (lock) return fail(lock);
   if (!allowed) return fail(bmsg('record.denied', 'Recording only from the local app (same origin) or with the control token'));
   const target = resolveTarget(roots, q.get('root') ?? '', q.get('take'), q.get('name'));
   if (!target) return fail(roots.length ? bmsg('record.badTarget', 'Recording folder not released') : bmsg('record.noRoot', 'No recording folder released – start the bridge with --record-dir <folder>'));

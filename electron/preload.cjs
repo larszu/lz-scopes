@@ -3,6 +3,17 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('lzsDesktop', {
   /** app.getLocale() (#94): the UI language when the user has not chosen one. */
   locale: (() => { try { return String(ipcRenderer.sendSync('lzs:locale') || ''); } catch { return ''; } })(),
+  shadingMcp: {
+    share: (on) => ipcRenderer.invoke('lzs:ai-share', on),
+    listen: (handler) => {
+      ipcRenderer.on('lzs:ai', async (_event, id, command) => {
+        let reply;
+        try { reply = await handler(command); }
+        catch (err) { reply = { error: err.message || 'Shading failed' }; }
+        ipcRenderer.send('lzs:ai-result', id, reply);
+      });
+    },
+  },
   displays: () => ipcRenderer.invoke('lzs:displays'),
   /** Built-in camera bridge (electron/cameraBridge.cjs): status, and start when Touch Shading needs it. */
   cameraBridge: {
@@ -12,6 +23,7 @@ contextBridge.exposeInMainWorld('lzsDesktop', {
   /** VISCA over IP (UDP, electron/viscaIp.cjs) for the colour match; → { ok, reply } | { ok: false, error, code }. */
   visca: { send: (host, port, bytes) => ipcRenderer.invoke('lzs:visca-send', host, port, bytes) },
   /** Feedback report: OS, CPU, RAM, GPU, screens (no host or user name). */
+  checkUpdates: () => ipcRenderer.invoke('lzs:updates'),
   sysinfo: () => ipcRenderer.invoke('lzs:sysinfo'),
   /** Windows and screens for capture (Resolve, Lightroom, Capture One …) with thumbnails. */
   captureSources: () => ipcRenderer.invoke('lzs:capture-sources'),

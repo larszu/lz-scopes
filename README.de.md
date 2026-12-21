@@ -128,10 +128,32 @@ Ja. Die Web-Fassung unter https://larszu.github.io/lz-scopes/ arbeitet mit Testb
 **Kann ein Software-Waveform-Monitor ein Hardware-Scope ersetzen?**  
 LZ Scopes misst das dekodierte Bild in Software, auch unbeschnittenes Y′CbCr (Sub-Black, Super-White) bis 16 bit, HDR (PQ/HLG in cd/m²) und Log-Kurven. Was es zeigt, hängt von Quelle und Aufnahmeweg ab, und nicht jeder Eingang ist an echter Hardware bestätigt. Vor dem Einsatz an einer bestimmten Signalkette den Prüfstand in docs/details.de.md ansehen.
 
+## Bedienung und KI-Shading ab Version 1.20
+
+- Ziehe ein Panel am freien Teil der Kopfzeile. In der Mitte eines anderen Panels tauschen beide den Platz. Am Rand teilst du die Fläche. Esc bricht den Vorgang ab.
+- **1080i50** liefert 50 Halbbilder pro Sekunde. **25p** erzeugt ein Bild pro Halbbildpaar, **50p · Jedes Halbbild** nutzt beide Bewegungsphasen. Die Aufnahme und der Ringpuffer übernehmen die Auswahl in Quellauflösung. Das fps-Limit der Vorschau wirkt sich auf beide nicht aus. **Aus · Original** erhält die Halbbilder.
+
+- Unter **Bildinfos** schaltet **Technische Messwerte rechts einblenden** die Werte je Bildpanel um. Die Markierungen bleiben sichtbar. Bis zu neun Messpunkte können Namen tragen. Eine Farbmaske lässt sich mit einer gezeichneten Fläche kombinieren.
+- **Touch Shading** kann einen gewählten Eingang für [die lokale MCP-Anbindung](docs/ki-shading.md) freigeben. Die KI erhält erst mit **KI darf shaden** Schreibzugriff. Für den ersten Versuch eignet sich der Simulator.
+- Das schwebende Overlay lässt sich mit **⌘/Strg + Alt + O** ausblenden und mit **⌘/Strg + Alt + P** für Klicks durchlässig machen. NDI® gibt bei Bedarf ein sauberes Bild und das Messlayout getrennt aus.
+- Das enthaltene FFmpeg unterstützt RIST Simple und Main. Details zur Aufnahme, zu QC-Schwarzbalken, Alpha und den noch offenen Geräteprüfungen stehen im [Prüfbericht](docs/pruefbericht.md).
+
 ## Lizenz
 
 Proprietär, © 2026 Lars Zumpe, alle Rechte vorbehalten. Nutzung der veröffentlichten Builds ist kostenlos; Weiterverbreitung und abgeleitete Werke sind es nicht ([LICENSE](LICENSE)). Kein Open Source: der Code ist öffentlich zum Lesen. Fremdkomponenten behalten ihre Lizenzen ([THIRD_PARTY.md](THIRD_PARTY.md)); jeder Installer enthält die vollständige Liste als `THIRD_PARTY_NOTICES.md` ([erzeugt](THIRD_PARTY_NOTICES.md) mit `npm run notices`). Logo und Signet sind Marke und nicht frei verwendbar.
 
-**Edition:** Diese Version enthält keine Lizenzprüfung; jede Funktion läuft ohne Freischaltung. Updates, Absturzverhalten und die Lizenzseite des Installers: [Einzelheiten → Updates, Abstürze, Lizenz](docs/details.de.md#updates-abstürze-lizenz).
+**Edition (Free / Pro):** Free umfasst RTSP- und RTMP-Eingänge mit Waveform, Parade, Vektorskop und Histogramm. Alle anderen Eingänge (Kamera, Bildschirm, Dateien, SRT, Testbilder, SDI, NDI®, DeckLink, AJA, ST 2110), alle Funktionen der LZ Camera Bridge, HDR, CIE, Log/LUT, Kamera-Abgleich, QC-Log, Aufnahme und Fernsteuerung (Steuer-API, Companion) gehören zu Pro; Pro-Funktionen tragen ein leises Etikett „Pro“. **Die Lizenzpflicht ist noch aus: Bis zum Verkaufsstart läuft jede Funktion ohne Freischaltung.** Die Lizenzprüfung läuft offline (signierte Lizenzdatei, *Hilfe → Lizenz …*, kein Konto, keine Telemetrie); die Bridge prüft dieselben Funktionen wie die Oberfläche. Vorschau des späteren Verhaltens: `LZ_LIZENZPFLICHT=1` für Bridge/Desktop-App, `?lizenzpflicht=1` in der Seite. Die Web-Fassung lässt die Lizenzpflicht aus. Updates, Absturzverhalten und die Lizenzseite des Installers: [Einzelheiten → Updates, Abstürze, Lizenz](docs/details.de.md#updates-abstürze-lizenz).
 
 NDI® is a registered trademark of Vizrt NDI AB.
+
+### Direkter ColorChecker-Abgleich
+
+Scopes → Touch Shading → ColorChecker-Abgleich. Zwei Bildquellen und die
+verbundene Zielkamera auswählen. Classic 24 mit der Graureihe unten und Weiß
+links filmen. Die Pfeiltaste vertauscht beide Bilder. Steuerung vor jedem
+Start prüfen. Bei fehlender Erkennung die Ecken setzen. Abbrechen fordert
+die Ausgangswerte wieder an. Die Wirkung am Livebild prüfen.
+
+### Ein Eingang und gespeicherter Screenshot
+
+Im ColorChecker-Abgleich „1 Eingang · Screenshot“ wählen. Capture-Eingang, Referenzkamera und optional die Lichtstimmung angeben. Der Screenshot mit 24 Messwerten, Farbraum, Bittiefe und Zeit bleibt lokal im Profil. PNG exportiert nur das Bild. Den AUX jeweils auf die nächste Kamera schalten, Livebild und Bridge-Ziel bestätigen und automatisch abgleichen. „Nächste Kamera“ behält die Referenz. Die AUX-Belegung wird nicht erkannt.

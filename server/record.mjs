@@ -79,7 +79,7 @@ export function resolveTarget(roots, rootName, take, name) {
 }
 
 /** Is this an already compressed network input that is copied rather than encoded? */
-export const isNetworkUrl = (url) => /^(rtsps?|rtmps?|rtp|udp|srt|http|https|tcp):\/\//i.test(url ?? '');
+export const isNetworkUrl = (url) => /^(rtsps?|rtmps?|rtp|udp|srt|rist|http|https|tcp):\/\//i.test(url ?? '');
 
 /** copy | encode | null (not recordable: stills, audio only, Resolve). */
 export function recordMode(url) {
@@ -90,7 +90,8 @@ export function recordMode(url) {
 
 /** Credentials out of a URL before it goes into a file. */
 export function stripCredentials(url) {
-  return String(url ?? '').replace(/^([a-z][\w+.-]*:\/\/)[^@/?#]*@/i, '$1');
+  const s = String(url ?? '').replace(/^([a-z][\w+.-]*:\/\/)[^@/?#]*@/i, '$1');
+  return /^(srt|rist):/i.test(s) ? s.split(/[?#]/,1)[0] : s;
 }
 
 /** `%` is special in ffmpeg's segment pattern. */
@@ -136,13 +137,24 @@ export function videoCodecArgs(codec, { encoder = '', width = 1920, height = 108
  *   metadata { key: value }.
  */
 export function segmentOutputArgs({ mode, codec = 'prores', encoder = '', container = 'mkv', videoMap = '0:v:0', audioMap = null, sourceCodec = '',
-  width = 1920, height = 1080, fps = 25, segmentSeconds = 300, wrap = 0, list, pattern, metadata = {}, gopSeconds = 0 }) {
+  width = 1920, height = 1080, fps = 25, filter = '', segmentSeconds = 300, wrap = 0, list, pattern, metadata = {}, gopSeconds = 0 }) {
   const a = ['-map', videoMap];
   if (audioMap) a.push('-map', audioMap);
   if (mode === 'copy') {
     a.push('-c:v', 'copy');
     if (container === 'mov' && /^(hevc|h265)$/i.test(sourceCodec)) a.push('-tag:v', 'hvc1');
-  } else a.push(...videoCodecArgs(codec, { encoder, width, height, fps, container, gopSeconds }));
+  } else {
+    const encode = videoCodecArgs(codec, { encoder, width, height, fps, container, gopSeconds });
+    if (filter) {
+      // The recording keeps the original resolution. Apply deinterlacing ahead of a
+      // hardware upload, without adding a second competing -vf option.
+      const vf = encode.indexOf('-vf');
+      if (vf >= 0) encode[vf + 1] = filter + ',' + encode[vf + 1];
+      else a.push('-vf', filter);
+      a.push('-fps_mode', 'passthrough');
+    }
+    a.push(...encode);
+  }
   if (audioMap) a.push('-c:a', mode === 'copy' && container === 'mkv' ? 'copy' : 'pcm_s24le');
   a.push('-sn', '-dn');
   for (const [k, v] of Object.entries(metadata)) a.push('-metadata', `${k}=${v}`);

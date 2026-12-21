@@ -74,12 +74,16 @@ export function interlaceRow(s: Source, ui: BridgeUi): Node | null {
   const set = s.settings, info = s.info;
   const field = set.fieldOrder ?? 'auto';
   const reported = info?.sourceFields ? t(info.sourceFields === 'bff' ? 'bridgeui.fieldsBff' : 'bridgeui.fieldsTff') : info ? t('bridgeui.fieldsProgressive') : '';
+  const fps = info?.sourceFps || (info?.fps ?? 0) / (info?.perField ? 2 : 1);
+  const rate = (n: number) => fps ? Math.round(fps * n * 100) / 100 + 'p' : (n === 1 ? '1×' : '2×');
   const interlaced = !!info?.interlaced || field === 'tff' || field === 'bff' || !!set.deinterlace;
   return row(
     select(field, [['auto', `${t('bridgeui.fieldsAuto')}${reported ? ` (${reported})` : ''}`], ['progressive', t('bridgeui.fieldsProgressive')], ['tff', t('bridgeui.fieldsTff')], ['bff', t('bridgeui.fieldsBff')]],
       (v) => ui.upd({ fieldOrder: v as SourceSettings['fieldOrder'] }, true), t('bridgeui.fieldsTitle')),
-    interlaced ? select(set.deinterlace ? '1' : '0', [['0', t('bridgeui.deintOff')], ['1', t('bridgeui.deintOn')]],
-      (v) => ui.upd({ deinterlace: v === '1' }, true), t('bridgeui.deintTitle')) : '');
+    interlaced ? select(set.deinterlace === 'fields' ? '2' : set.deinterlace ? '1' : '0', [
+      ['0', t('bridgeui.deintOff')], ['1', rate(1) + ' · ' + t('bridgeui.deintOn')], ['2', rate(2) + ' · ' + t('bridgeui.deintFields')]],
+      (v) => ui.upd({ deinterlace: v === '2' ? 'fields' : v === '1' }, true), t('bridgeui.deintTitle'),
+      { 'data-deint': s.id, 'aria-label': t('bridgeui.deintOn'), disabled: field === 'progressive' }) : '');
 }
 
 /**
@@ -280,7 +284,9 @@ export function wincapRow(s: Source): Node | null {
 /** Link and trademark notice on NDI sources (NDI SDK licence). */
 export function ndiRow(s: Source): Node | null {
   if (!s.url.startsWith('ndi:')) return null;
-  return h('div', { class: 'row hint' }, `${t('bridgeui.ndiVia')} · `, ndiLink(), ` · ${NDI_NOTICE}`);
+  return h('div', { class: 'row hint' }, `${t('bridgeui.ndiVia')} · `, ndiLink(), ` · ${NDI_NOTICE}`,
+    // sender metadata (#306): text is written in place by updateSourceText() (src/main.ts)
+    h('details', { 'data-ndimeta-box': s.id, style: 'display:none' }, h('summary', {}, t('bridgeui.ndiMeta')), h('div', { 'data-ndimeta-fields': s.id }), h('pre', { 'data-ndimeta': s.id, style: 'max-height:12em;overflow:auto;font-size:11px' })));
 }
 
 /** Watch folders of the bridge (released with --watch-dir, in the desktop app by dialog). */

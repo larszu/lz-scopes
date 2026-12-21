@@ -2,6 +2,11 @@
 import type { Messages } from '../types';
 
 export default {
+  'main.ristStats': 'RIST · {recovered} recovered · {lost} lost · RTT {rtt} ms',
+  'main.ndiStart': 'Send',
+  'main.ndiReconnect': 'Reconnect',
+  'main.ndiInvalid': 'Choose two different names of 1–48 characters.',
+  'main.updates': 'Check for updates…',
   'main.side.toggle': 'Sidebar (sources) on/off (B)',
   'main.freeze': '❚❚ Freeze',
   'main.resume': '▶ Resume',
@@ -265,6 +270,7 @@ export default {
   'main.out.sceneNew': '+ New',
   'main.out.sceneCopyTitle': 'Copy the selected scene',
   'main.out.sceneCopy': 'Copy',
+  'main.out.float': 'Floating', 'main.out.floatText': 'above other programs', 'main.out.floatTitle': 'Frameless, always on top, opacity on the right. Ctrl/Cmd+Alt+O hides and shows, Ctrl/Cmd+Alt+P lets the mouse pass through. Position and size are remembered per screen.',
   'main.out.bg': 'Overlay background',
   'main.out.bgPicture': 'Picture',
   'main.out.bgBlack': 'Black (for a luma key on the switcher)',

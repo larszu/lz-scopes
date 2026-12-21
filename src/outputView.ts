@@ -72,6 +72,17 @@ export function runOutputView() {
   const root = h('div', { style: 'position:fixed;inset:0;display:grid;gap:2px;background:#000' }, glCanvas);
   document.body.replaceChildren(root);
   const renderer = new Renderer(glCanvas, { deep: true });
+  const floatingScene = q.get('float') === '1' && view === 'overlay';
+  if (floatingScene) {
+    for (const element of [root,document.body,document.documentElement]) element.style.background = 'transparent';
+  }
+  if (q.get('float') === '1') {
+    // frameless floating window (#302): a strip at the top to move it, shown while the mouse is over it
+    const grip = h('div', { style: 'position:fixed;left:0;right:0;top:0;height:22px;z-index:9;-webkit-app-region:drag;background:rgba(0,0,0,.55);opacity:0;transition:opacity .15s;color:#ddd;font:11px system-ui;line-height:22px;padding-left:8px', title: t('output.floatGrip') }, t('output.floatGrip'));
+    grip.addEventListener('mouseenter', () => { grip.style.opacity = '1'; });
+    grip.addEventListener('mouseleave', () => { grip.style.opacity = '0'; });
+    document.body.append(grip);
+  }
 
   const cells: Cell[] = [];
   const sigs = new Map<number, string>();
@@ -105,13 +116,14 @@ export function runOutputView() {
   } else {
     const state = defaultPanel('picture');
     const srcId = q.get('src') ?? '';
-    addCell(state, () => host.source(srcId) ?? host.panelSource(host.panels[0]));
+    addCell(state, () => srcId ? host.source(srcId) : host.panelSource(host.panels[0]));
   }
 
-  const blackBg = q.get('bg') === 'black';
+  const blackBg = floatingScene || q.get('bg') === 'black';
   const scene = () => host.sceneFor(outName, q.get('scene') ?? '');
   const editor = view === 'overlay' ? createEditor(host, root, scene, () => cells[0]?.src() ?? null) : null;
 
+  let lastAreas = '';
   const frame = () => {
     requestAnimationFrame(frame);
     const g = root.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
@@ -126,6 +138,18 @@ export function runOutputView() {
       const body: Rect = { x: b.left - g.left, y: b.top - g.top, w: b.width, h: b.height };
       let sig = panelSignature(c.state, src, body, o) + dpr + view + blackBg;
       const sc = view === 'overlay' ? scene() : null;
+      if (floatingScene) {
+        const pic = pictureRect(body,src);
+        const boxes = editor?.editing() ? null : (sc?.elements ?? []).filter(el => el.opacity > 0).map(el => elementRect(el,pic));
+        const key = JSON.stringify(boxes);
+        if (key !== lastAreas) {
+          lastAreas = key;
+          const path = boxes?.map(({x,y,w,h}) => 'M'+x+' '+y+'h'+w+'v'+h+'h-'+w+'Z').join(' ');
+          const clip = boxes === null ? '' : path ? 'path("'+path+'")' : 'inset(100%)';
+          glCanvas.style.clipPath = c.overlay.style.clipPath = clip;
+          (window as unknown as { lzsFloatAreas?:(areas:Rect[]|null) => void }).lzsFloatAreas?.(boxes);
+        }
+      }
       if (sc) {
         sig += JSON.stringify(sc);
         for (const el of sc.elements) {
@@ -143,11 +167,11 @@ export function runOutputView() {
       if (view === 'overlay') drawOverlay(renderer, ctx, src, body, sc?.elements ?? [], blackBg, o, host);
       else if (view === 'clean') {
         // picture without probe/ROI/legend markings
+        renderer.clearRect(body);
         if (!src?.ready) return;
         const r = plotRect('picture', body.w, body.h, src.width / src.height);
-        renderer.clearRect({ x: body.x, y: body.y, w: body.w, h: body.h });
         renderer.drawPicture(src, { x: body.x + r.x, y: body.y + r.y, w: r.w, h: r.h }, {
-          mode: 'normal', bands: [], zebra: 2, zebraLow: 0, roi: [], skin: o.skin, display: displayOf(o, src),
+          clean: true, mode: 'normal', bands: [], zebra: 2, zebraLow: 0, roi: [], skin: o.skin, display: displayOf(o, src),
         });
       } else drawPanel(renderer, ctx, `o${i}`, c.state, src, body, o);
     });
@@ -163,7 +187,7 @@ export function runOutputView() {
   document.body.append(hud);
   let hudT = 0, streamMsg = '';
   const showHud = () => {
-    if (editor?.editing()) { hud.style.opacity = '0'; return; }
+    if (floatingScene || editor?.editing()) { hud.style.opacity = '0'; return; }
     const sc = view === 'overlay' ? scene() : null;
     const buf = renderer.bufferFormat === 'RGBA16F' ? 'WebGL RGBA16F' : t('output.webgl8');
     hud.replaceChildren(
@@ -197,6 +221,13 @@ export function runOutputView() {
   };
   (window as unknown as { lzsOut: OutputWindowApi }).lzsOut = api;
   const name = q.get('stream');
+  const ndi = q.get('ndi');
+  if (ndi) {
+    const stop = startNdi(host, glCanvas, cells, ndi, Number(q.get('width')), view === 'clean', msg => {
+      streamMsg = 'NDI · '+msg; showHud();
+    });
+    window.addEventListener('pagehide',stop,{ once:true });
+  }
   if (name) api.startStream(name, q.get('target') ?? '', q.get('codec') ?? '');
 }
 
@@ -392,6 +423,48 @@ function createEditor(host: OutputHost, root: HTMLElement, scene: () => OverlayS
       });
     },
   };
+}
+
+// NDI: one request per frame. Never forward the HUD, editing layer or clean-feed measuring marks.
+function startNdi(host: OutputHost, gl: HTMLCanvasElement, cells: Cell[], name: string, width: number, clean: boolean, status: (s: string) => void) {
+  const height = width*9/16;
+  const canvas = h('canvas',{ width,height });
+  const ctx = canvas.getContext('2d',{ alpha:false,willReadFrequently:true })!;
+  let stopped = false, retry = 0, pending = 0, socket: WebSocket | undefined;
+  const connect = () => {
+    const q = new URLSearchParams({ name, width:String(width) });
+    const ws = socket = new WebSocket(host.bridgeUrl()+'/ndi-out?'+q);
+    let live = false;
+    ws.onmessage = event => {
+      if (event.data !== 'ready' || stopped) return;
+      if (!live) status(name);
+      live = true;
+      pending = requestAnimationFrame(() => {
+        if (ws.readyState !== WebSocket.OPEN || stopped) return;
+        const g = gl.getBoundingClientRect();
+        ctx.fillStyle = '#000'; ctx.fillRect(0,0,width,height);
+        if (gl.width && gl.height && g.width && g.height) {
+          const scale = Math.min(width/g.width,height/g.height);
+          const x = (width-g.width*scale)/2, y = (height-g.height*scale)/2;
+          ctx.drawImage(gl,x,y,g.width*scale,g.height*scale);
+          if (!clean) for (const cell of cells) {
+            const b = cell.body.getBoundingClientRect();
+            if (cell.overlay.width && cell.overlay.height)
+              ctx.drawImage(cell.overlay,x+(b.left-g.left)*scale,y+(b.top-g.top)*scale,b.width*scale,b.height*scale);
+          }
+        }
+        ws.send(ctx.getImageData(0,0,width,height).data.buffer);
+      });
+    };
+    ws.onclose = e => {
+      cancelAnimationFrame(pending);
+      if (stopped) return;
+      status(e.reason || t('output.bridgeUnreachable'));
+      if (![4000,4004,4010].includes(e.code)) retry = window.setTimeout(connect,3000);
+    };
+  };
+  connect();
+  return () => { stopped = true; clearTimeout(retry); cancelAnimationFrame(pending); socket?.close(); };
 }
 
 /** Composite GL + overlays, send JPEG frames to the bridge (MJPEG pull URL, optional push). Returns stop(). */

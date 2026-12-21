@@ -42,7 +42,7 @@ h1{font-size:20px}h2{font-size:16px;margin-top:20px}.bad{color:#b00020}img{max-w
 ${sum.length ? `<table><tr><th>${esc(t('qcr.check'))}</th><th>${esc(t('qcr.count'))}</th><th>${esc(t('qcr.total'))}</th><th>${esc(t('qcr.worst'))}</th></tr>${sum.map((r) => `<tr><td>${esc(QC_LABELS[r.type])}</td><td class="bad">${r.count}</td><td>${r.totalS.toFixed(1)} s</td><td>${esc(r.worstEvent?.detail ?? '')}</td></tr>`).join('')}</table>` : `<p>${esc(t('qcr.clean'))}</p>`}
 <h2>${esc(t('qcr.events'))}</h2>
 <table><tr><th>${esc(t('qcr.time'))}</th><th>TC</th><th>${esc(t('qcr.check'))}</th><th>${esc(t('qcr.duration'))}</th><th>${esc(t('qcr.worst'))}</th><th>${esc(t('qcr.still'))}</th></tr>
-${events.map((e) => `<tr><td>${esc(when(e.start))}</td><td>${esc(e.tcStart ?? '–')}</td><td>${esc(QC_LABELS[e.type])}</td><td>${e.end ? `${((e.end - e.start) / 1000).toFixed(2)} s` : esc(t('qcr.active'))}</td><td>${esc(e.detail)}</td><td>${meta.shots?.[e.id] ? `<img alt="" src="${esc(meta.shots[e.id])}">` : ''}</td></tr>`).join('')}</table>
+${events.map((e) => `<tr><td>${esc(when(e.start))}</td><td>${esc(e.tcStart ?? '–')}</td><td>${esc(QC_LABELS[e.type])}</td><td>${e.end ? `${((e.end - e.start) / 1000).toFixed(2)} s` : esc(t('qcr.active'))}</td><td>${esc(e.detail)}</td><td>${(e.shot ?? meta.shots?.[e.id]) ? `<img alt="" src="${esc((e.shot ?? meta.shots?.[e.id]) as string)}">` : ''}</td></tr>`).join('')}</table>
 </body></html>`;
 }
 

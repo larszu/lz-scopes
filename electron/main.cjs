@@ -1,7 +1,7 @@
 // Desktop shell: starts the bridge (server/index.mjs) inside the main process on a
 // free local port and shows the UI from it. CommonJS on purpose – the packaged
 // package.json is forced to `type: commonjs` (see electron-builder.js).
-const { app, BrowserWindow, desktopCapturer, ipcMain, screen, session, shell } = require('electron');
+const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session, shell } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { setupDisplayProfiles } = require('./displayProfile.cjs');
@@ -9,6 +9,7 @@ const { setAppMenu } = require('./menu.cjs');
 const { text, setLang } = require('./i18n.cjs');
 const { registerScheme, setupTestVideos } = require('./testVideos.cjs');
 const { setupUpdater } = require('./updater.cjs');
+const { setupFloatOverlay } = require('./floatOverlay.cjs');
 const { watchRenderer } = require('./crash.cjs');
 const { setupCameraBridge } = require('./cameraBridge.cjs');
 const { setupVisca } = require('./viscaIp.cjs');
@@ -59,11 +60,12 @@ async function createWindow() {
   try { ({ port } = await startBridge({ ...opts, port: Number(process.env.LZS_PORT) || 4192 })); }
   catch { ({ port } = await startBridge({ ...opts, port: 0 })); }
   origin = `http://127.0.0.1:${port}`;
+  const localPage = (url) => { try { return new URL(url).origin === origin; } catch { return false; } };
   console.log(`bridge ${origin}, ffmpeg: ${ffmpegCandidates()[0] ?? 'missing'}`);
 
   const ses = session.defaultSession;
   // Camera and screen capture only for our own page.
-  ses.setPermissionRequestHandler((wc, permission, cb) => cb(wc.getURL().startsWith(origin) && ['media', 'display-capture', 'fullscreen'].includes(permission)));
+  ses.setPermissionRequestHandler((wc, permission, cb) => cb(localPage(wc.getURL()) && ['media', 'display-capture', 'fullscreen'].includes(permission)));
   ses.setDisplayMediaRequestHandler((_req, cb) => {
     desktopCapturer.getSources({ types: ['screen', 'window'] }).then((sources) => cb({ video: sources[0] })).catch(() => cb({}));
   }, { useSystemPicker: true });
@@ -76,6 +78,7 @@ async function createWindow() {
   });
   // renderer crash: ask to reload or quit instead of leaving an empty window (electron/crash.cjs)
   watchRenderer(mainWindow);
+  require('./shadingMcp.cjs').setupShadingMcp({ win: mainWindow, ipcMain, origin });
   // Application menu (#53): the page sends its menu model, clicks go back as command ids.
   ipcMain.on('lzs:menu-set', (e, model, lang) => {
     if (e.sender !== mainWindow.webContents) return;
@@ -87,7 +90,9 @@ async function createWindow() {
   // System display profile / monitor mode (#17): restored on quit and after a crash.
   setupDisplayProfiles(ipcMain, app);
   // Built-in camera bridge for Touch Shading (electron/cameraBridge.cjs): starts when wanted
-  setupCameraBridge(ipcMain, app);
+  // Free/Pro: the built-in camera bridge is Pro (camera-bridge); same gate as the bridge (server/lizenz.mjs)
+  const lizenz = await import(pathToFileURL(path.join(__dirname, '..', 'server', 'lizenz.mjs')).href);
+  setupCameraBridge(ipcMain, app, { sperre: () => lizenz.sperre('camera-bridge') });
   setupVisca(ipcMain);
   // feedback report: hardware, OS and GPU – no host name, user name or paths
   ipcMain.handle('lzs:sysinfo', async () => {
@@ -175,8 +180,13 @@ async function createWindow() {
     if (btPrefer && bt.found.has(btPrefer)) { const id = btPrefer; btPrefer = null; btFinish(id); return; }
     btSend({ devices: [...bt.found].map(([id, name]) => ({ id, name })), scanning: true });
   });
+  // floating scope overlay above other programs (#302): output windows opened with float=1
+  const floating = setupFloatOverlay({ app, screen, globalShortcut, ipcMain });
+  mainWindow.webContents.on('did-create-window', (win, details) => { if (localPage(details.url)) floating.attach(win, details.url); });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(origin) && url.includes('view=')) {
+    const fl = localPage(url) ? floating.options(url, { backgroundColor: '#000000', autoHideMenuBar: true, title: text('output'), webPreferences: { contextIsolation: true, sandbox: true } }) : null;
+    if (fl) return { action: 'allow', overrideBrowserWindowOptions: fl };
+    if (localPage(url) && url.includes('view=')) {
       // Scope/picture output on a chosen screen, fullscreen if asked.
       const q = new URL(url).searchParams;
       const d = screen.getAllDisplays().find((x) => String(x.id) === q.get('display'));
@@ -191,7 +201,7 @@ async function createWindow() {
         },
       };
     }
-    if (url.startsWith(origin) && url.includes('out=')) {
+    if (localPage(url) && url.includes('out=')) {
       // Pattern output: open on another display if there is one, e.g. the projector.
       const here = screen.getDisplayMatching(mainWindow.getBounds());
       const other = screen.getAllDisplays().find((d) => d.id !== here.id);
@@ -208,10 +218,10 @@ async function createWindow() {
     if (/^(https?:\/\/|mailto:)/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  mainWindow.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(origin)) { e.preventDefault(); shell.openExternal(url); } });
+  mainWindow.webContents.on('will-navigate', (e, url) => { if (!localPage(url)) { e.preventDefault(); shell.openExternal(url); } });
   await mainWindow.loadURL(origin);
   // Linux AppImage only: update in the background from the GitHub release (latest-linux.yml)
-  setupUpdater();
+  setupUpdater(mainWindow, origin);
 }
 
 app.on('second-instance', () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });

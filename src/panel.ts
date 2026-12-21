@@ -1207,7 +1207,9 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
   const note = smoothNote(p, src);
   if (note) {
     ctx.fillStyle = '#ffb300'; ctx.font = FONT; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
-    ctx.fillText(note, body.w - 6, body.h - 6);
+    const room = Math.max(1, body.w - 12);
+    const label = ctx.measureText(note).width <= room ? note : smoothNote(p, src, true);
+    ctx.fillText(label, body.w - 6, body.h - 6, room);
   }
   if (ref) drawGhostDeltas(ctx, p.scope === 'hist' ? { ...frame, y: frame.y + 16 } : frame, p.scope, src, ref, o);
 }
@@ -1231,12 +1233,12 @@ export function waveLowPass(src: Source | null): number {
  * away – and a real single-pixel spike with it – and a smoothed trace is older than this frame.
  * Empty when nothing is smoothed; the CRT look is a look, not a filter, and says so itself.
  */
-export function smoothNote(p: PanelState, src?: Source | null): string {
+export function smoothNote(p: PanelState, src?: Source | null, compact = false): string {
   const parts: string[] = [];
   // a reduced analysis width is a low-pass too (area scaling in the bridge): the waveform looks
   // smoother than on a hardware scope in Flat (feedback 11/2026)
   const sw = src?.info?.sourceWidth ?? 0;
-  if (isWaveform(p.scope) && src && src.width > 0 && sw > src.width) parts.push(t('panel.sig.noteScaled', { w: src.width, sw }));
+  if (isWaveform(p.scope) && src && src.width > 0 && sw > src.width) parts.push(compact ? `${src.width} / ${sw} px` : t('panel.sig.noteScaled', { w: src.width, sw }));
   if (isWaveform(p.scope) && p.waveFilter === 'lowpass') parts.push(t('panel.sig.noteLowPass'));
   if (p.smooth) parts.push(t('panel.sig.noteSignal', { grid: p.smooth === 2 ? '5×5' : '3×3' }));
   if (p.persist && !p.crt?.on) parts.push(t('panel.sig.noteTrace', { s: p.persist < 0 ? '∞' : num(p.persist / 1000, 1) }));

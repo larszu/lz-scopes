@@ -140,7 +140,7 @@ body { background: var(--surface-0); overflow: hidden; }
 .add-group.found[hidden] { display: none; }
 .side-scrim { display: none; }
 /* narrow windows: the sidebar is a drawer over the scopes */
-@media (max-width: 800px) {
+@media (max-width: 940px) {
   .side { position: absolute; z-index: 20; top: 0; bottom: 0; left: 0; width: min(340px, 92vw); box-shadow: var(--elev-float); }
   .side:not(.hidden) + .side-scrim { display: block; position: absolute; inset: 0; z-index: 19; background: var(--scrim); }
 }
@@ -330,37 +330,78 @@ button.fav.on { color: var(--text); border-color: var(--sel-line); }
   border: 1px solid var(--line-1); border-radius: var(--radius); container: panel / inline-size;
 }
 .phead {
+  container: controls / inline-size;
   display: flex; align-items: center; gap: 5px; padding: 3px 4px; background: var(--surface-2);
   border-bottom: 1px solid var(--line-1); position: relative; z-index: 1; user-select: none; overflow: hidden;
   touch-action: none; /* the swipe on the head (src/headSwipe.ts) is ours, not the browser's */
 }
 .phead .plead { display: contents; }
+.phead .picker { flex: 0 1 auto; min-width: 62px; max-width: min(33%, 220px); }
+.phead .picker-trigger { width: 100%; padding: 1px 6px; min-height: calc(var(--control-h) - 4px); gap: 4px; }
+.picker-trigger .pk-number { display: none; }
+.phead .opts > .pop, .phead > button.icon { flex: none; }
 .phead .pchips { display: flex; gap: 4px; align-items: center; min-width: 0; }
 .phead .plead > select { min-height: 22px; padding: 1px 4px; min-width: 48px; max-width: 150px; flex: 0 1 auto; text-overflow: ellipsis; }
 .phead .opts { display: flex; gap: 4px; align-items: center; flex: 1 0 auto; justify-content: flex-end; }
 .phead input[type='range'] { width: 56px; flex: none; }
 .phead button.icon { min-width: 0; min-height: 22px; padding: 1px 6px; }
 @media (pointer: coarse) {
-  .phead .plead > select, .phead button.icon { min-height: 36px; }
+  .phead .plead > select, .phead button.icon, .phead .picker-trigger { min-height: 36px; }
 }
 /* tablets (#185): finger-sized panel heads; phones keep 36 px for the scope area */
 @media (pointer: coarse) and (min-width: 641px) {
-  .phead .plead > select, .phead button.icon { min-height: 44px; }
+  .phead .plead > select, .phead button.icon, .phead .picker-trigger { min-height: 44px; }
   .phead button.icon { min-width: 44px; }
 }
 /* narrow panels: chips give way, the source select shrinks first */
 /* Reserve room for the scope name before spelling out Settings. */
 .phead .pop-trigger .plabel { display: none; }
-@container panel (min-width: 460px) {
+@container controls (min-width: 530px) {
   .phead .pop-trigger:not(.help-trigger) { display: inline-flex; align-items: center; gap: 4px; }
   .phead .pop-trigger .plabel { display: inline; font-size: var(--fs-sm); }
 }
-@container panel (max-width: 360px) {
-  .phead .stagechip, .phead .llchip { display: none; }
-  .phead .plead > select { max-width: 110px; }
+/* Measure the space left after Dockview tabs, not the entire panel. */
+@container controls (max-width: 480px) {
+  .phead .stagechip, .phead .pchips { display: none; }
+  .phead .plead > select { max-width: 140px; }
+  .phead button.icon { padding-inline: 3px; }
+  .phead .opts { gap: 2px; }
 }
-@container panel (max-width: 240px) {
-  .phead .plead > select + select, .phead button.pin { display: none; }
+@container controls (max-width: 395px) {
+  .phead .picker { min-width: 44px; }
+  .phead .picker-trigger { padding-inline: 4px; gap: 3px; justify-content: center; }
+  .phead .picker-trigger:has(.pk-number) .pk-label { display: none; }
+  .phead .picker-trigger .pk-number { display: inline; font-variant-numeric: tabular-nums; }
+  .phead .plead > select { max-width: 122px; }
+}
+@container controls (max-width: 302px) {
+  .phead button:is(.pin,.srcgroup) { display: none; }
+  .lzs-dock .dock-head .phead .opts::before { flex-basis: 12px; }
+}
+@container controls (max-width: 228px) {
+  .phead .splitbtn, .phead .picker-trigger .dot { display: none; }
+  .phead .picker { min-width: 36px; }
+  .lzs-dock .dock-head .phead .opts::before { display: none; }
+}
+@container panel (max-width: 260px) {
+  .dock-head > .phead { gap: 2px; padding-inline: 1px; }
+}
+@container controls (max-width: 160px) {
+  .phead .plead > select { min-width: 30px; padding-inline: 1px; }
+  .phead .picker { min-width: 28px; }
+  .phead .picker-trigger .pk-caret { display: none; }
+}
+@container controls (max-width: 183px) {
+  .phead .help-trigger { display: none; }
+}
+@media (pointer: coarse) {
+  @container controls (max-width: 460px) {
+    .phead button:is(.pin,.srcgroup), .phead .splitbtn { display: none; }
+    .lzs-dock .dock-head .phead .opts::before { display: none; }
+  }
+  @container controls (max-width: 266px) {
+    .phead .help-trigger { display: none; }
+  }
 }
 .body { flex: 1; position: relative; min-height: 0; background: var(--scope-bg); }
 .body .overlay, .body canvas.blit, .body canvas.overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -372,8 +413,8 @@ button.fav.on { color: var(--text); border-color: var(--sel-line); }
 .body[data-zoomable="1"].show-hint .gesture-hint { display: block; }
 .gestures-seen .body .gesture-hint { display: none; }
 .body .zoomchip:hover, .body .zoomchip:focus-visible { opacity: 1; }
-button.pin { opacity: 0.35; filter: grayscale(1); }
-button.pin.on { opacity: 1; filter: none; background: transparent; border-color: transparent; }
+button.pin { color: var(--text-muted); }
+button.pin.on { background: var(--sel-bg); border-color: var(--sel-line); }
 .stagechip { max-width: 40%; }
 /* A/B split in the picture panel head (#177): pressed = on */
 button.splitbtn.on { background: var(--sel-bg); border-color: var(--sel-line); color: var(--sel-text); }
@@ -494,7 +535,7 @@ dialog.lutlib table td.hint { margin: 0; }
 .opple .cmp { font-size: var(--fs-sm); margin-top: 6px; line-height: 1.45; }
 .opple td .meta { font-size: var(--fs-xs); color: var(--text-muted); }
 /* Bluetooth device chooser of the desktop app (light meter and LED wall) */
-.picker { border: 1px solid var(--line-3); border-radius: var(--radius); padding: 6px; margin-top: 6px; }
+.picker:not(.pop) { border: 1px solid var(--line-3); border-radius: var(--radius); padding: 6px; margin-top: 6px; }
 .picker button.pick { display: block; width: 100%; text-align: left; margin-top: 3px; }
 
 /* display calibration dialog (src/calib/ui.ts, a modal from src/ui); grade colours are measurement colours, not brand */
@@ -567,7 +608,8 @@ dialog.ledtool ul { margin: 4px 0; padding-left: 18px; }
 .shading-stop { background: var(--signal); color: #fff; font-weight: 700; padding: 0 16px; border: 0; }
 .shading-values { display: flex; flex-wrap: wrap; gap: 4px 10px; font-family: var(--mono); font-size: var(--fs-sm); max-width: 520px; }
 .shading-values .changed { color: var(--warn-text); }
-.shading-msg { color: var(--meas-bad); max-width: 360px; }
+.shading-msg { color: var(--err-text); max-width: 360px; }
+.shading-msg.simulation { color: var(--text-soft); }
 .shading-more .hint { max-width: 420px; }
 .shading-url { width: 220px; font-family: var(--mono); flex: none; }
 /* setup steps while no camera is reachable (src/shading/ui.ts) */

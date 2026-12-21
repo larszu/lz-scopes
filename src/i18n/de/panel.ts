@@ -7,6 +7,8 @@ export default {
   'panel.srcSearch': 'Quellen suchen',
   'panel.srcRecent': 'Zuletzt benutzt',
   'panel.srcNone': 'Keine Quelle passt',
+  'panel.keepSource': 'Quelle anheften',
+  'panel.groupLabel': 'Quellengruppe',
   'panel.pinned': 'Angeheftet: behält seine Quelle',
   'panel.pin': 'Anheften: Panel behält seine Quelle bei „Alle Panels“ und neuen Geräten',
   'panel.group': 'Quellengruppe: dieses Panel mit den Panels einer Gruppe (A–D) fest an eine Quelle binden – sie teilen sich eine Quelle',

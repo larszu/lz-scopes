@@ -46,6 +46,13 @@ describe('waveform Low Pass like Tektronix (#246)', () => {
     const s = waveLowPass(src(960, 1920));
     expect(s).toBeLessThan(1.2); expect(s).toBeGreaterThan(0.9);
   });
+  it('shows both resolutions on a narrow panel', () => {
+    const p = panel({ scope: 'wf-luma', waveFilter: 'lowpass' } as never);
+    const small = smoothNote(p, src(960, 1920), true);
+    expect(small).toContain('960 / 1920 px');
+    expect(small).toMatch(/Tiefpass|Low Pass/);
+    expect(small.length).toBeLessThan(smoothNote(p, src(960, 1920)).length);
+  });
   it('the note says the trace is filtered', () => {
     expect(smoothNote(panel({ scope: 'wf-luma', waveFilter: 'lowpass' } as never))).toMatch(/Tiefpass|Low Pass/);
   });

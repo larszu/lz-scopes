@@ -83,8 +83,8 @@ meaning. Settings can be filtered by section name. Escape clears a nonempty sear
 | Width | Header | Sources | Dock | Popovers / dialogs |
 |---|---|---|---|---|
 | > 1000 px | menu bar, layout presets, scale, fps, freeze, ⚙, full screen | side column (toggle ◧, B) | dockview, drag to split/stack | anchored popovers, centred dialogs |
-| 801–1000 px | menu bar ≤ 900 px behind ☰; presets and scale move into the "⋯" overflow popover | side column | dockview | anchored |
-| 641–800 px | as above | drawer over the scopes with scrim, starts closed, not saved as closed | dockview | anchored |
+| 941–1000 px | presets and scale under ⋯ | side column | dockview | anchored |
+| 641–940 px | menu bar behind ☰ up to 900 px, presets and scale under ⋯ | drawer over the scopes with scrim, starts closed, not saved as closed | dockview | anchored |
 | ≤ 640 px (phones; also ≤ 900 × 500 landscape) | product name and fps hidden; ≤ 440 px full screen only in the View menu | drawer | **compact**: all open panels as tabs of one group, dragging off; the full layout is kept aside and comes back unchanged when the window gets wide | **bottom sheets**, dialogs full screen |
 
 - The header reacts to its own width (container query `bar`), panel heads to the panel width
@@ -142,7 +142,7 @@ Einstellungen-Fenster, in den ⚙-Popovern der Panels und in der Steuer-API (Bef
 Companion-Aktion „Set a setting“). Dunkel bleibt die Vorgabe; Hell und „Wie das System“ sind
 wählbar, die Scopes selbst bleiben immer dunkel.
 
-Responsiv: Unter 1000 px wandern Layout-Vorlagen und Skala in das „⋯“-Menü, unter 800 px werden
+Responsiv: Unter 1000 px wandern Layout-Vorlagen und Skala in das „⋯“-Menü, bis 940 px werden
 die Quellen eine Schublade über den Scopes, unter 640 px zeigt das Dock alle Panels als Tabs
 einer Gruppe (Ziehen nur auf breiten Bildschirmen), Popover werden Bottom Sheets und Dialoge
 bildschirmfüllend. Touch bekommt 44-px-Bedienflächen. Auf Tablets (Touch, ab 641 px) liegen die

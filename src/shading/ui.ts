@@ -703,7 +703,7 @@ export class ShadingControl {
       chosen ? h('div', { class: 'sh-buttons' }, arm,
         this.active ? button(T.undo, () => this.undo(), { title: T.undoTitle, disabled: !this.undoStack.length, attrs: { class: 'btn shading-undo' } }) : null,
         this.active ? button(T.stop, () => this.emergencyStop(), { title: T.stopTitle, attrs: { class: 'btn shading-stop', 'data-shading-stop': '' } }) : null) : null,
-      h('span', { class: 'shading-msg', 'data-shading-msg': '', role: 'status' }, this.message),
+      h('span', { class: ['shading-msg', this.message === T.simNote ? 'simulation' : ''], 'data-shading-msg': '', role: 'status' }, this.message),
       chosen ? this.ai.controls() : null, chosen ? this.valuesEl : null,
       h('div', { class: 'sh-buttons' }, quick,
         chosen ? button(this.looping ? T.loopStop : t('cm.level'), () => { void this.matchToReference(); }, { title: T.loopTitle, attrs: { class: 'btn shading-loop', 'data-shading-loop': '' } }) : null),

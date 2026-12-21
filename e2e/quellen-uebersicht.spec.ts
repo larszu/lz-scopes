@@ -83,3 +83,33 @@ test('Quellenwahl im Panelkopf: Gruppen, Suche, Tastatur, zuletzt benutzt oben',
   await page.keyboard.press('Escape');
   await expect(page.locator('.picker-pop:popover-open')).toHaveCount(0);
 });
+
+test('Long source names keep the scope picker, settings and solo control inside the header', async () => {
+  const { page } = a;
+  const name = 'Blackmagic UltraStudio Recorder 3G – Hauptkamera auf der Bühne';
+  const input = page.locator('#source-list .src .name').first();
+  await input.fill(name, { timeout: 5000 });
+  await input.press('Tab');
+  const renamed = await until(async () => (await a.state()).sources.find(s => s.name === name), 5000, 'rename source');
+  expect((await a.control({ cmd: 'source.select', source: renamed.id })).ok).toBe(true);
+  for (const width of [1440, 1280, 1024, 944, 850]) {
+    await page.setViewportSize({ width, height: 800 });
+    const headers = page.locator('.dock-head .phead:visible');
+    await expect(headers).toHaveCount(6, {timeout: 5000});
+    await expect.poll(() => headers.evaluateAll(els => els.map(el => {
+      const area = el.getBoundingClientRect();
+      return [...el.querySelectorAll('.picker-trigger, .plead > select, .pop-trigger:not(.help-trigger), :scope > button.icon')].every(c => {
+        const r = c.getBoundingClientRect();
+        return r.width > 0 && r.left >= area.left - 1 && r.right <= area.right + 1;
+      });
+    })), { timeout: 5000 }).toEqual(Array(6).fill(true));
+    await expect(headers.first().locator('.picker-trigger')).toHaveAttribute('title', new RegExp(name), {timeout: 5000});
+  }
+  await page.setViewportSize({width:1024, height:800});
+  const compact = page.locator('.dock-head .phead:has(button.pin:not(:visible))').first();
+  await compact.locator('.pop-trigger:not(.help-trigger)').click({ timeout: 5000 });
+  const settings = page.locator('.psettings:popover-open');
+  await expect(settings.getByText('Quelle anheften')).toBeVisible({timeout: 5000});
+  await expect(settings.getByText('Quellengruppe', { exact: true })).toBeVisible({timeout: 5000});
+  await page.keyboard.press('Escape');
+});

@@ -6,6 +6,8 @@ export default {
   'panel.srcSearch': 'Search sources',
   'panel.srcRecent': 'Recently used',
   'panel.srcNone': 'No source matches',
+  'panel.keepSource': 'Pin source',
+  'panel.groupLabel': 'Source group',
   'panel.pinned': 'Pinned: keeps its source',
   'panel.pin': 'Pin: the panel keeps its source on “All panels” and new devices',
   'panel.group': 'Source group: bind this panel to the panels of a group (A–D) – they share one source',

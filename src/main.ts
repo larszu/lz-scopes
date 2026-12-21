@@ -509,7 +509,7 @@ function openToolDialog(id: 'laymenu' | 'outmenu') {
 }
 
 /** Narrow windows (drawer): the sidebar starts closed and is not saved as closed. */
-const narrowQuery = matchMedia('(max-width: 800px)');
+const narrowQuery = matchMedia('(max-width: 940px)');
 let drawerOpen = false;
 function toggleSidebar(on?: boolean) {
   if (narrowQuery.matches) drawerOpen = on ?? !drawerOpen;
@@ -1655,15 +1655,15 @@ function fillHead(v: PanelView) {
       const pf = funktionFuerScope(m.scope);
       if (pf && gesperrtFunktion(pf)) { alertHud(gesperrtText(pf)); fillHead(v); return; }
       p.scope = m.scope; if (m.picture) p.picture = m.picture; p.view = undefined; if (m.scope === 'vector' || m.scope === 'hls' || m.scope === 'cie') p.colorize = true; save(); fillHead(v); dock.setTitle(idx);
-    }, '', { 'aria-label': t('ui.scope') }),
+    }, SCOPE_LABELS[p.scope], { 'aria-label': t('ui.scope') }),
     multi && picker({
       value: p.follow !== undefined && followable.includes(p.follow) ? `follow:${p.follow}` : panelSource(p)?.id ?? '',
       title: t('panel.sourceTitle'), cls: 'srcsel', style: `--src-col:${sourceColour(panelSource(p))}`, recentKey: 'lzs.recentSources',
       searchLabel: t('panel.srcSearch'), recentLabel: t('panel.srcRecent'), emptyLabel: t('panel.srcNone'),
       items: [
         // the level in the header (#262): cameras or inputs; the panel's own source always stays listed
-        ...groupSources(sources, (s) => ({ kind: s.kind, url: s.url, derived: isDerived(s) })).flatMap((g) => g.items).filter(({ item: s }) => listed(s) || s === panelSource(p)).map(({ item: s, index: i }): PickItem => ({ value: s.id, label: `${i + 1} ${s.name}`, group: t(`main.srcg.${sourceGroup({ kind: s.kind, url: s.url, derived: isDerived(s) })}` as 'main.srcg.devices'), colour: sourceColour(s), status: s.status, meta: shortFormat(s) })),
-        ...followable.map((j): PickItem => ({ value: `follow:${j}`, label: t('panel.followPanel', { n: j + 1 }), group: t('panel.followGroup') })),
+        ...groupSources(sources, (s) => ({ kind: s.kind, url: s.url, derived: isDerived(s) })).flatMap((g) => g.items).filter(({ item: s }) => listed(s) || s === panelSource(p)).map(({ item: s, index: i }): PickItem => ({ value: s.id, label: `${i + 1} ${s.name}`, compactLabel: String(i + 1), group: t(`main.srcg.${sourceGroup({ kind: s.kind, url: s.url, derived: isDerived(s) })}` as 'main.srcg.devices'), colour: sourceColour(s), status: s.status, meta: shortFormat(s) })),
+        ...followable.map((j): PickItem => ({ value: `follow:${j}`, compactLabel: `↳${j + 1}`, label: t('panel.followPanel', { n: j + 1 }), group: t('panel.followGroup') })),
         ...sources.map((s, i) => [s, i] as const).filter(([s]) => listed(s)).map(([s, i]): PickItem => ({ value: `all:${s.id}`, label: t('panel.allPanelsTo', { n: i + 1, name: s.name }), group: t('panel.allPanels') })),
       ],
       onChange: (val) => (val.startsWith('all:') ? switchAll(val.slice(4)) : val.startsWith('follow:') ? followPanel(p, Number(val.slice(7))) : switchSource(p, val)),
@@ -1681,8 +1681,8 @@ function fillHead(v: PanelView) {
   (opts.firstChild as HTMLElement).replaceChildren(...[latencyChip(p), cameraChip(p), roiChip(p)].filter((x): x is HTMLElement => !!x));
   if (!v.pop || v.popScope !== p.scope) {
     v.pop?.remove();
-    // "Settings" next to the ⚙ from 360 px panel width (CSS container query)
-    v.pop = popover({ label: [symbolIcon('settings'), h('span', { class: 'plabel' }, t('common.settings'))], title: t('panel.settingsOf', { scope: SCOPE_LABELS[p.scope] }), heading: SCOPE_LABELS[p.scope], align: 'end', cls: 'psettings', content: () => panelSettings(state.panels[idx]),
+    // In small panels pin and group move here to keep the picker and settings reachable.
+    v.pop = popover({ label: [symbolIcon('settings'), h('span', { class: 'plabel' }, t('common.settings'))], title: t('panel.settingsOf', { scope: SCOPE_LABELS[p.scope] }), heading: SCOPE_LABELS[p.scope], align: 'end', cls: 'psettings', content: () => [...compactSourceSettings(v), ...panelSettings(state.panels[idx])],
       // tablets: a sheet over this panel (#185); the head may sit in the dock's group header (#261)
       over: () => v.el.getBoundingClientRect() });
     v.popScope = p.scope;
@@ -2248,6 +2248,17 @@ function setGroup(p: PanelState, group: string) {
   }
   save(); renderPanels();
 }
+function compactSourceSettings(v: { idx: number; head: HTMLElement }): Node[] {
+  const p = state.panels[v.idx];
+  const pin = v.head.querySelector('button.pin');
+  if (!pin || pin.getClientRects().length) return [];
+  return [
+    checkbox(!!p.pin, t('panel.keepSource'), value => { p.pin = value; save(); refreshHeads(); }, t('panel.pin')),
+    field(t('panel.groupLabel'), select(p.group || '', [['', t('common.off')], ...PANEL_GROUPS.map(g => [g, g] as const)],
+      value => { setGroup(p, value); refreshPanelSettings(p); }, t('panel.group'))),
+  ];
+}
+
 /** Every panel that is not pinned (and not bound in a group) shows this source (the old behaviour, now an explicit command). */
 function switchAll(id: string) {
   for (const q of state.panels) if (!q.pin && !inGroup(q)) { q.sourceId = id; delete q.follow; }

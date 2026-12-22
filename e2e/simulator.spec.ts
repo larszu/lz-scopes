@@ -234,7 +234,7 @@ test('Bildregie in 3D: Standorte, seitlich am Hebel ist Schwarz, zurück zur ein
   await enterRoom(page, '#match');
   await page.keyboard.press('7'); await still(page);
   expect(await place(page)).toBe('panel');
-  await expect(page.locator('.places button[aria-pressed="true"]')).toHaveText('Bedienfeld');
+  await expect(page.locator('.places button[aria-pressed="true"]').first()).toHaveText('Bedienfeld');
   await drag(page, 'masterBlack', 40, 0);
   const black = page.locator('[data-ctl="masterBlack"] .kn-dial'), whiteR = page.locator('[data-ctl="whiteR"] .kn-dial');
   expect(Number(await black.getAttribute('aria-valuenow'))).toBeGreaterThan(Number(await page.locator('[data-ctl="blackR"] .kn-dial').getAttribute('aria-valuenow')) + 10);

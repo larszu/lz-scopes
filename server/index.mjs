@@ -495,18 +495,16 @@ function videoOut({ codec, vfPts, depth, pixFmt, gop, frames = 0 }) {
  * Per-frame time code from ffmpeg's showinfo filter (`showinfo=checksum=0`, log level
  * `level+info`). Frame lines carry `n:` and `pts_time:`, side-data lines the time code of the
  * frame: "GOP timecode" (MPEG-2 GOP header) or "SMPTE 12-1 timecode" (H.264/HEVC SEI,
- * AV_FRAME_DATA_S12M_TIMECODE). Returns the parsed item or null.
+ * AV_FRAME_DATA_S12M_TIMECODE). Returns the items of the line in their order, usually one.
+ * A sound record (ashowinfo) printed into the line is left out: its time is not the picture's.
  */
 export function parseShowinfo(line) {
-  if (!/Parsed_showinfo_\d+/.test(line)) return null;
-  const f = /\bn:\s*(\d+)\s+pts:\s*(\S+)\s+pts_time:(\S+)/.exec(line);
-  if (f) return { frame: Number(f[1]), pts: f[3] === 'NOPTS' ? NaN : Number(f[3]) };
+  if (!/Parsed_a?showinfo_\d+/.test(line)) return [];
+  const items = parsePtsRecords(line).filter((r) => !r.audio).map((r) => ({ at: r.at, item: { frame: r.n, pts: r.pts } }));
   const sd = /side data - ([^:]*timecode[^:]*):\s*(.*)$/i.exec(line);
-  if (sd) {
-    const tc = /(\d{2}:\d{2}:\d{2}[:;.,]\d{2})/.exec(sd[2])?.[1];
-    if (tc) return { timecode: tc, kind: /gop/i.test(sd[1]) ? 'gop' : 's12m' };
-  }
-  return null;
+  const tc = sd && /(\d{2}:\d{2}:\d{2}[:;.,]\d{2})/.exec(sd[2])?.[1];
+  if (tc) items.push({ at: sd.index, item: { timecode: tc, kind: /gop/i.test(sd[1]) ? 'gop' : 's12m' } });
+  return items.sort((a, b) => a.at - b.at).map((i) => i.item);
 }
 
 /**
@@ -524,12 +522,14 @@ export class ShowinfoTracker {
     for (const l of lines) this.line(l);
   }
   line(l) {
-    const r = parseShowinfo(l);
-    if (!r) {
+    const items = parseShowinfo(l);
+    if (!items.length) {
       const m = /\[(error|fatal|panic)\]\s*(.*)$/.exec(l);
       if (m) this.onError(m[2]);
-      return;
     }
+    for (const r of items) this.item(r);
+  }
+  item(r) {
     if ('frame' in r) {
       this.pts = r.pts;
       if (!Number.isFinite(this.first)) this.first = r.pts;
@@ -542,11 +542,12 @@ export class ShowinfoTracker {
   }
 }
 
-const PTS_RECORD = /(?:\[Parsed_(a?)showinfo_(\d+) @ [^\]]+\]\s+(?:\[info\]\s*)?)?\bn:\s*(\d+)\s+pts:\s*(?:-?\d+|NOPTS)\s+pts_time:\s*(NOPTS|-?[\d.e+-]+)(.*?)(?=(?:\[Parsed_a?showinfo_\d+ @ [^\]]+\]\s+(?:\[info\]\s*)?)?\bn:\s*\d+\s+pts:|$)/g;
+const PTS_RECORD = /(?:\[Parsed_(a?)showinfo_(\d+) @ [^\]]+\]\s+(?:\[info\]\s*)?)?n:\s*(\d+)\s+pts:\s*(?:-?\d+|NOPTS)\s+pts_time:\s*(NOPTS|-?[\d.e+-]+)(.*?)(?=(?:\[Parsed_a?showinfo_\d+ @ [^\]]+\]\s+(?:\[info\]\s*)?)?n:\s*\d+\s+pts:|$)/g;
 /**
- * All showinfo/ashowinfo frame records of one stderr line → [{ audio, inst, n, pts, samples }].
- * Usually one. ffmpeg prints a record in several pieces, picture and sound come from two threads:
- * when they meet, two records share a line and the second has no `[Parsed_…]` prefix (inst −1).
+ * All showinfo/ashowinfo frame records of one stderr line → [{ at, audio, inst, n, pts, samples }],
+ * `at` = position in the line. Usually one. ffmpeg prints a record in several pieces, picture and
+ * sound come from two threads: when they meet, two records share a line and the second has no
+ * `[Parsed_…]` prefix (inst −1). It can follow without a space (`color_range:tvn:6 pts:…`).
  * `inst` is the filter instance (Parsed_showinfo_<inst>); with two showinfo filters in the
  * chain the last one (highest number) counts the frames that leave ffmpeg.
  */
@@ -554,7 +555,7 @@ export function parsePtsRecords(line) {
   if (!line.includes('pts_time:')) return [];
   return [...line.matchAll(PTS_RECORD)].map((m) => {
     const samples = Number(/nb_samples:(\d+)/.exec(m[5])?.[1] ?? 0), named = m[2] !== undefined;
-    return { audio: named ? m[1] === 'a' : samples > 0, inst: named ? Number(m[2]) : -1, n: Number(m[3]), pts: m[4] === 'NOPTS' ? NaN : Number(m[4]), samples };
+    return { at: m.index, audio: named ? m[1] === 'a' : samples > 0, inst: named ? Number(m[2]) : -1, n: Number(m[3]), pts: m[4] === 'NOPTS' ? NaN : Number(m[4]), samples };
   });
 }
 /** First frame record of a line (null for other lines). */
@@ -566,12 +567,15 @@ export const parsePtsLine = (line) => parsePtsRecords(line)[0] ?? null;
  * first frame, after a jump of more than 5 ms (capture devices jitter by a few ms) and at
  * least every 5 s. A lost sound line is made up for by the frame number: otherwise every sample
  * after it would carry a time that is too late, and the A/V offset would be off by whole frames.
+ * `filters`: how many showinfo filters the picture chain has (showinfoCount). With two, both count
+ * frames from 0; only the last one counts those that leave ffmpeg, so nothing is answered until
+ * both have shown up, and a record without its prefix is left out: it could belong to either.
  */
 export class PtsTracker {
-  constructor(sampleRate, onAnchor) {
-    this.fs = sampleRate; this.onAnchor = onAnchor;
-    this.video = new Map(); this.inst = -1; this.samples = 0; this.last = null; this.lastAt = -Infinity; this.rest = '';
-    this.several = false; this.audioN = -1; this.frameSize = 0;
+  constructor(sampleRate, onAnchor, filters = 1) {
+    this.fs = sampleRate; this.onAnchor = onAnchor; this.filters = filters;
+    this.video = new Map(); /* filter instance → (frame number → PTS) */ this.samples = 0; this.last = null; this.lastAt = -Infinity; this.rest = '';
+    this.audioN = -1; this.frameSize = 0;
   }
   /** Feed raw stderr text; returns the lines that are not showinfo output. */
   feed(text) {
@@ -586,11 +590,12 @@ export class PtsTracker {
     return other;
   }
   picture(r) {
-    if (r.inst < 0) { if (this.several) return; } // no prefix: only clear with a single showinfo
-    else if (r.inst < this.inst) { this.several = true; return; }
-    else if (r.inst > this.inst) { if (this.inst >= 0) this.several = true; if (this.several) this.video.clear(); this.inst = r.inst; }
+    const inst = this.filters > 1 ? r.inst : 0;
+    if (inst < 0) return;
+    if (!this.video.has(inst)) this.video.set(inst, new Map());
     if (!Number.isFinite(r.pts)) return;
-    this.video.set(r.n, r.pts); if (this.video.size > 600) this.video.delete(this.video.keys().next().value);
+    const times = this.video.get(inst);
+    times.set(r.n, r.pts); if (times.size > 600) times.delete(times.keys().next().value);
   }
   sound(r) {
     if (r.n > this.audioN + 1) this.samples += (r.n - this.audioN - 1) * (this.frameSize || r.samples);
@@ -602,8 +607,15 @@ export class PtsTracker {
     }
     this.samples += r.samples;
   }
-  videoPts(n) { const v = this.video.get(n); if (v !== undefined) this.video.delete(n); return v; }
+  videoPts(n) {
+    if (!this.video.size || this.video.size < this.filters) return undefined;
+    const times = this.video.get(Math.max(...this.video.keys())), v = times.get(n);
+    times.delete(n);
+    return v;
+  }
 }
+/** Number of showinfo filters in the picture chain (`-vf`) of an ffmpeg argument list. */
+export const showinfoCount = (args) => (args[args.indexOf('-vf') + 1]?.match(/(^|,)showinfo=/g) ?? []).length;
 
 export { packetHeader, AudioPacketizer } from './proto2.mjs';
 import { packetHeader, AudioPacketizer } from './proto2.mjs';
@@ -920,7 +932,7 @@ async function startStream(ws, params) {
     const tileArgs = tilePlan ? ['-filter_complex', tilePlan.graph, ...tileOutputArgs(outs, tilePixFmt, tileFd, paused ? 1 : 0)] : [];
     const args = ffmpegArgs({ url, transport, vf: vf.join(','), depth, video, audio: sound ? mode : 'none', pts: withPts, device, pixFmt: yp?.yuv ? 'ayuv64le' : '', log: wantTc || wantSignal ? 'level+info' : 'error',
       codec: h264 ? 'h264' : 'raw', gop: Math.max(10, Math.round((rates.preview || 25) * 2)), ownInput: own?.inputArgs ?? null, extra: [...rec.args, ...tileArgs], clip: clipIn });
-    pts = withPts ? new PtsTracker(audioInfo.sampleRate, (index, t) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'apts', index, pts: t })); }) : null;
+    pts = withPts ? new PtsTracker(audioInfo.sampleRate, (index, t) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'apts', index, pts: t })); }, showinfoCount(args.main)) : null;
     const t0 = Date.now();
     let audioBytes = 0;
     const onAudio = (c) => { audioBytes += c.length; packetizer.push(c); };

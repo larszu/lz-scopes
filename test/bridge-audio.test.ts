@@ -111,10 +111,10 @@ describe('bridge: PTS and local audio devices (#24)', () => {
     // @ts-expect-error plain JS module
     const { PtsTracker, parsePtsLine, lastProblem } = await import('../server/index.mjs');
     // lines as printed by ffmpeg 6.0 (ffmpeg-static) for lavfi input
-    expect(parsePtsLine('[Parsed_showinfo_1 @ 0x6000002f82c0] n:   1 pts:      1 pts_time:0.04    duration:      1 duration_time:0.04')).toEqual({ audio: false, inst: 1, n: 1, pts: 0.04, samples: 0 });
+    expect(parsePtsLine('[Parsed_showinfo_1 @ 0x6000002f82c0] n:   1 pts:      1 pts_time:0.04    duration:      1 duration_time:0.04')).toEqual({ at: 0, audio: false, inst: 1, n: 1, pts: 0.04, samples: 0 });
     // with -loglevel level+info (time code, #28)
     expect(parsePtsLine('[Parsed_showinfo_3 @ 0x1] [info] n:   7 pts:      7 pts_time:0.28 duration: 1')?.n).toBe(7);
-    expect(parsePtsLine('[Parsed_ashowinfo_0 @ 0x6000002ecb00] n:0 pts:0 pts_time:0 pos:-1 fmt:s16 channels:1 chlayout:mono rate:48000 nb_samples:1024 checksum:911BE30C')).toEqual({ audio: true, inst: 0, n: 0, pts: 0, samples: 1024 });
+    expect(parsePtsLine('[Parsed_ashowinfo_0 @ 0x6000002ecb00] n:0 pts:0 pts_time:0 pos:-1 fmt:s16 channels:1 chlayout:mono rate:48000 nb_samples:1024 checksum:911BE30C')).toEqual({ at: 0, audio: true, inst: 0, n: 0, pts: 0, samples: 1024 });
     const anchors: [number, number][] = [];
     const t = new PtsTracker(48000, (i: number, p: number) => anchors.push([i, p]));
     const line = (n: number, pts: number) => `[Parsed_ashowinfo_0 @ 0x1] n:${n} pts:${Math.round(pts * 48000)} pts_time:${pts} pos:-1 nb_samples:1024\n`;
@@ -126,12 +126,12 @@ describe('bridge: PTS and local audio devices (#24)', () => {
   });
   it('picture and sound lines printed into each other (two ffmpeg threads): nothing is lost', async () => {
     // @ts-expect-error plain JS module
-    const { PtsTracker } = await import('../server/index.mjs');
+    const { PtsTracker, ffmpegArgs, showinfoCount } = await import('../server/index.mjs');
     const sound = (n: number) => `n:${n} pts:${n * 1920} pts_time:${n * 0.04} fmt:s16 channels:2 chlayout:stereo rate:48000 nb_samples:1920 checksum:73C05097 `;
     const picture = (n: number) => `n: ${String(n).padStart(3)} pts: ${String(n).padStart(6)} pts_time:${n * 0.04}    duration:      1 duration_time:0.04    fmt:yuv420p cl:left sar:1/1 s:320x180 i:P iskey:0 type:P `;
     const A = '[Parsed_ashowinfo_0 @ 0x70f042580] [info] ', V = '[Parsed_showinfo_1 @ 0x70f0425c0] [info] ', end = 'plane_checksums: [ 73C05097 ]\n';
-    const run = (text: string) => {
-      const anchors: [number, number][] = [], t = new PtsTracker(48000, (i: number, p: number) => anchors.push([i, p]));
+    const run = (text: string, filters = 1) => {
+      const anchors: [number, number][] = [], t = new PtsTracker(48000, (i: number, p: number) => anchors.push([i, p]), filters);
       const rest = t.feed(text);
       return { anchors, pictures: Array.from({ length: 4 }, (_, n) => t.videoPts(n)), rest };
     };
@@ -141,8 +141,19 @@ describe('bridge: PTS and local audio devices (#24)', () => {
     expect(mixed.pictures).toEqual([0, 0.04, 0.08, 0.12]);
     // two sound lines unreadable: their samples are counted all the same (they used to shift the sound by 80 ms)
     expect(run(A + sound(0) + end + A + sound(3) + end).anchors).toEqual([[0, 0]]);
-    // two showinfo filters: a record without its prefix could belong to either, so it is left out
-    const two = run(`[Parsed_showinfo_0 @ 0x1] ${picture(0)}\n[Parsed_showinfo_3 @ 0x2] ${picture(0)}\n` + A + sound(0) + picture(1) + end);
-    expect(two.pictures).toEqual([0, undefined, undefined, undefined]);
+    // ffmpeg ends the colour fields without a space: the sound record follows directly
+    const glued = run(A + sound(0) + end + V + picture(0) + 'color_range:tv' + sound(1).replace('nb_samples:1920', 'nb_samples:960') + '\n' + A + 'n:2 pts:2880 pts_time:0.06 nb_samples:1920 ' + end);
+    expect(glued.anchors).toEqual([[0, 0]]); // 960 samples counted, not guessed from the frame before
+    // two showinfo filters (time code + limited frame rate): a record without its prefix could belong to either
+    const first = (n: number) => `[Parsed_showinfo_0 @ 0x1] ${picture(n)}\n`;
+    const last = (n: number, src: number) => `[Parsed_showinfo_3 @ 0x2] ${picture(src).replace(/n: +\d+/, `n: ${n}`)}\n`;
+    expect(run(first(0) + last(0, 0) + A + sound(0) + picture(1) + end, 2).pictures).toEqual([0, undefined, undefined, undefined]);
+    // … also right after the start, before the second filter has printed anything
+    expect(run(A + sound(0) + picture(0) + end + first(1), 2).pictures).toEqual([undefined, undefined, undefined, undefined]);
+    // the last filter counts the frames that go out, whichever prints first
+    expect(run(first(0) + first(1) + first(2) + last(0, 0) + last(1, 2), 2).pictures).toEqual([0, 0.08, undefined, undefined]);
+    expect(run(last(0, 0) + last(1, 2) + first(3), 2).pictures).toEqual([0, 0.08, undefined, undefined]);
+    const args = (vf: string) => showinfoCount(ffmpegArgs({ url: 'rtsp://cam/1', vf, audio: 'fd3', pts: true }).main);
+    expect([args('scale=960:540'), args('showinfo=checksum=0,scale=960:540'), args('showinfo=checksum=0,scale=960:540,fps=25')]).toEqual([1, 1, 2]);
   });
 });

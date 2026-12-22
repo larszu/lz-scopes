@@ -39,7 +39,7 @@ import type { Command } from '../server/control.mjs';
 import type { GenConfig } from './audio/dsp/signals';
 import { burstName } from './audio/dsp/s337';
 import { audioPanelSettings, audioRow, audioSourceControls, mountGenerator, setDolbyEDecoder } from './audio/ui';
-import { dolbyEUrl, linkDolbyE } from './audio/dolbyeLink';
+import { dolbyEKey, dolbyEUrl, linkDolbyE } from './audio/dolbyeLink';
 import { setAvPathProvider } from './audio/panels';
 import { setClockHooks } from './clock/panel';
 import { genlockPanelSettings, setGenlockBridge } from './genlock';
@@ -608,6 +608,12 @@ setDolbyEDecoder((origin, pair, bits, programs) => {
   s.connectStream(url, bridgeUrl());
   linkDolbyE(origin, s, pair, bits, () => sources.includes(s) && sources.includes(origin));
 });
+// the detector finds the pair only after the card was drawn: draw the cards again when that changes
+let dolbyESeen = '';
+setInterval(() => {
+  const key = dolbyEKey(sources);
+  if (key !== dolbyESeen) { dolbyESeen = key; renderSources(); }
+}, 1000);
 
 /**
  * A capture device (DeckLink, AJA, NDI, capture card) just went live: the unpinned panels switch to it,
@@ -840,7 +846,7 @@ function syncDerived() {
   // cameras that are not shown take a new picture at most five times a second (load in steps, #217)
   const now = performance.now(), slow = now - lastSlowSync >= 200;
   if (slow) lastSlowSync = now;
-  for (const s of sources) if (s instanceof CameraSource && (slow || wantedCams.has(s))) moved = s.sync() || moved;
+  for (const s of sources) if (s instanceof CameraSource && (slow || wantedCams.has(s) || s.id === lampSource?.())) moved = s.sync() || moved;
   for (const s of sources) if (s instanceof SplitSource) moved = s.sync() || moved;
   if (moved) renderSources();
 }
@@ -3837,7 +3843,8 @@ function controlState() {
 // ---------------------------------------------------------------- keys & boot
 
 document.addEventListener('keydown', (e) => {
-  if ((e.target as HTMLElement).closest('input, select, textarea')) return;
+  // an open dialog has the keys to itself, also while nothing in it has the focus (src/ui/modal.ts)
+  if ((e.target as HTMLElement).closest('input, select, textarea') || document.querySelector('dialog.modal:modal')) return;
   const keys = Object.keys(PRESETS);
   // ⌥1 … ⌥9: all unpinned panels to source 1 … 9 (#256); e.code, because ⌥ changes e.key on a Mac
   const digit = /^Digit([1-9])$/.exec(e.code);
@@ -3987,8 +3994,8 @@ if (camFollow() !== 'off') ensureFollowLink();
 registerMenuCommand('output', { id: 'tonegen', label: `${t('main.toneGen')} …` }, () => genDialog.open());
 // lamp colour match (src/lightmatch): Output → Match lamps …, and the control commands light.*
 const lampHost = { sources: () => sources, active: () => activeSource() ?? undefined, bridgeHttp: () => bridgeUrl().replace(/^ws/, 'http') };
-let lampState: (() => LampMatchState) | null = null;
-const lampMatch = () => import('./lightmatch/ui').then((m) => { lampState = m.lampMatchState; return m; });
+let lampState: (() => LampMatchState) | null = null, lampSource: (() => string | null) | null = null;
+const lampMatch = () => import('./lightmatch/ui').then((m) => { lampState = m.lampMatchState; lampSource = m.lampMatchSource; return m; });
 registerMenuCommand('output', { id: 'lampmatch', label: t('lm.menu') }, () => {
   if (gesperrtFunktion('abgleich')) return alertHud(gesperrtText('abgleich'));
   void lampMatch().then((m) => m.openLampMatch(lampHost));

@@ -339,6 +339,8 @@ export function isLoopback(address) {
  * @param {{ remote?: string, token?: string, presented?: string | null, origin?: string, host?: string }} r
  * @returns {null | { status: number, error: string }}
  */
+export const isLoopbackHost = (host) => /^(127(\.\d{1,3}){3}|localhost|\[::1\])(:\d+)?$/i.test(host ?? '');
+
 export function controlAccess({ remote, token, presented, origin, host }) {
   if (origin && host) {
     let o = '';
@@ -346,5 +348,7 @@ export function controlAccess({ remote, token, presented, origin, host }) {
     if (o !== host) return { status: 403, error: 'Foreign web origin' };
   }
   if (token) return presented === token ? null : { status: 401, error: 'Token missing or wrong' };
-  return isLoopback(remote) ? null : { status: 403, error: 'Control only from 127.0.0.1 (or with a token, see docs/control-api.md)' };
+  // Host has to be a name of this computer: a foreign page whose own name was pointed at 127.0.0.1
+  // (DNS rebinding) has a matching Origin and Host as well
+  return isLoopback(remote) && (!host || isLoopbackHost(host)) ? null : { status: 403, error: 'Control only from 127.0.0.1 (or with a token, see docs/control-api.md)' };
 }

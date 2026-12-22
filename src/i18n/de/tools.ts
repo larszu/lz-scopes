@@ -3,6 +3,9 @@ import type en from '../en/tools';
 import type { Translation } from '../types';
 
 export default {
+  'tools.qc.alphaEdge': 'Teiltransparentes Alpha',
+  'tools.qc.alphaRange': 'Alpha außerhalb 0–100 %',
+  'tools.qc.jump': 'Zum Bild',
   'tools.lat.label': 'Latenz',
   'tools.lat.reception': 'Empfang',
   'tools.lat.notMeasured': 'Low Latency an · keine gestempelten Testbilder, nicht gemessen',
@@ -37,6 +40,8 @@ export default {
   'tools.qc.tout': 'Ausreißer in der Zeit (TOUT)',
   'tools.qc.vrep': 'Wiederholte Zeilen (VREP)',
   'tools.qc.brng': 'Außerhalb 16–235 (BRNG)',
+  'tools.qc.bars': 'Unerwartete Schwarzbalken',
+  'tools.qc.barsExpect': 'Erwarteter Rand', 'tools.qc.barsTol': 'Toleranz Schwarzrand', 'tools.qc.barsFrames': 'Schwarzrand muss halten', 'tools.qc.barsFramesUnit': 'Prüfungen (4 pro s)',
   'tools.qc.ofLines': '{v} der Zeilen',
   'tools.qc.signal': 'Brücken-Metriken',
   'tools.qc.signalText': 'TOUT, VREP und Broadcast-Range von der Brücke holen',
@@ -46,6 +51,11 @@ export default {
   'tools.qc.signalOn': 'QC-Metriken (TOUT/VREP/BRNG)',
   'tools.qc.ofLinesShort': '% der Zeilen',
   'tools.qc.empty': 'Keine Ereignisse. Geprüft werden alle laufenden Quellen viermal pro Sekunde.',
+ 'qcr.title': 'QC-Bericht', 'qcr.source': 'Quelle', 'qcr.format': 'Format', 'qcr.transfer': 'Transfer', 'qcr.matrix': 'Matrix',
+  'qcr.range': 'Zeitraum', 'qcr.device': 'Bridge / Gerät', 'qcr.print': 'Drucken / als PDF sichern', 'qcr.summary': 'Zusammenfassung je Prüfung',
+  'qcr.check': 'Prüfung', 'qcr.count': 'Ereignisse', 'qcr.total': 'Gesamtdauer', 'qcr.worst': 'Schlechtester Wert', 'qcr.clean': 'Keine Ereignisse aufgezeichnet.',
+  'qcr.events': 'Ereignisse', 'qcr.time': 'Zeit', 'qcr.duration': 'Dauer', 'qcr.still': 'Standbild', 'qcr.active': 'läuft',
+  'panel.qc.stills': 'Ereignisse mit Standbild', 'panel.qc.html': 'Bericht (HTML/PDF)', 'panel.qc.sqlite': 'SQLite exportieren', 'panel.qc.sqliteFail': 'SQLite-Export braucht die Bridge: {e}',
   'tools.qc.ofArea': '{v} der Fläche',
   'tools.qc.ofPixels': '{v} der Pixel',
   'tools.qc.unchanged': '{s} s unverändert',

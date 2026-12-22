@@ -28,13 +28,13 @@ export function sourceGroup(s: GroupInput): SourceGroup {
 /** What shortFormat reads of a source: the picture size and, from the stream info, the source frame rate. */
 export interface FormatInput { width: number; height: number; info?: { sourceHeight?: number; sourceFps?: number; fps?: number; interlaced?: boolean } | null }
 
-/** Short format of a source: "1080p25", "1080i25" (interlaced), or "960×540" when the rate is unknown; empty while nothing is decoded. */
+/** Short format of a source: "1080p25", "1080i50" (field rate), or "960×540" when the rate is unknown; empty while nothing is decoded. */
 export function shortFormat(s: FormatInput): string {
   if (!s.width || !s.height) return '';
   const fps = s.info?.sourceFps ?? s.info?.fps ?? 0;
   const h = s.info?.sourceHeight || s.height;
   if (!(fps > 0)) return `${s.width}×${s.height}`;
-  const r = Math.round(fps * 100) / 100;
+  const r = Math.round(fps * (s.info?.interlaced ? 2 : 1) * 100) / 100;
   return `${h}${s.info?.interlaced ? 'i' : 'p'}${Number.isInteger(r) ? r : r.toFixed(2)}`;
 }
 

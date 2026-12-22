@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20web-1D324F" alt="Platforms" />
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20web-1D324F" alt="Platforms" />
   <img src="https://img.shields.io/badge/license-proprietary%2C%20free%20to%20use-5C6B85" alt="License" />
   <img src="https://img.shields.io/badge/node-%E2%89%A520-132040" alt="Node 20+" />
   <img src="https://img.shields.io/badge/WebGL2-renderer-132040" alt="WebGL2" />
@@ -56,6 +56,29 @@ Scopes that measure instead of guessing: waveform, parade, vectorscope, histogra
 
 Linux packages, iPhone/iPad, Android and the fine print: [details → install](docs/details.md#download-and-install).
 
+## System requirements
+
+| | Requirement |
+|---|---|
+| macOS | 13 Ventura or later, Apple Silicon or Intel (one universal app). Electron 44, on which the app runs, needs macOS 13. |
+| Windows | 10 or 11, x64. There is no build for Windows on ARM. |
+| Linux x64 | glibc 2.38 or later (Ubuntu 24.04, Debian 13, Fedora 39 or later), because of the shipped ffmpeg |
+| Linux arm64 | glibc 2.35 or later (Raspberry Pi 5 with 64-bit Raspberry Pi OS 12, Jetson with JetPack 6, Ubuntu 22.04 or later) |
+| Graphics | WebGL2 with float render targets (`EXT_color_buffer_float` or `EXT_color_buffer_half_float`); without them the app reports it instead of drawing scopes |
+| Processor, memory | No minimum has been measured. *Help → Performance test* checks display, graphics card, processor and ffmpeg on your computer and gives a verdict. |
+| Web edition | A current browser with WebGL2 (test patterns, camera, screen, files) |
+
+Optional hardware and the software it needs (not shipped, installed by you):
+
+| Device | Needs | Tested |
+|---|---|---|
+| Blackmagic DeckLink / UltraStudio | Blackmagic Desktop Video | not tested with hardware; the Windows helper is only compiled |
+| AJA KONA, Io, U-TAP | AJA driver | not tested with hardware |
+| NDI® sources | NDI runtime 6 | not tested with real network sources |
+| Cameras, capture cards (UVC, V4L2), screens | the system's drivers | Windows and Linux on real hardware: not tested |
+
+CI builds the app for macOS, Windows and Linux (x64 and arm64) and runs the end-to-end tests and a start test on Linux. The open hardware tests are collected in [issue #116](https://github.com/larszu/lz-scopes/issues/116).
+
 ## Quick start
 
 1. Start the app – the first source is a test pattern. DeckLink, AJA and NDI inputs the app detects show at the top under *Found*; one click adds them.
@@ -73,7 +96,7 @@ Keys: `1`–`6` layout · `Space` freeze or play · `←`/`→` one frame · `J`
 - **Inputs**: camera, screen, file (through the bridge up to 16 bit, with transport), folder, RTSP, SRT, RTMP, NDI, the Windows screen in HDR, DeckLink/UltraStudio, AJA (KONA, Io, U-TAP), SDI VANC (SCTE 104, CEA-608/708 with captions on the picture, OP-47/OP-42 teletext, EDH), ST 2110-20/-22 (JPEG XS)/-30/-40 and 2022-6/-7 received in software, on Linux with kernel or hardware time stamps (RGB/4:4:4/UHD; with pcap, packet timing panel, generator, NMOS), DaVinci Resolve. Interlaced sources with field order and deinterlacing per source.
 - **Measuring properly**: unclipped Y′CbCr (sub-black, super-white; DeckLink/AJA at native width as v210 without ffmpeg), EBU R 103, PQ/HLG in cd/m², the manufacturers' log curves, CST and LUTs per source, scale in %, 8/10 bit, nits or stops.
 - **Matching cameras**: reference camera with ghost trace, colour chart match with ΔE and a matrix proposal, skin tones of every camera in one vectorscope, drift guard, green screen check (evenness, spill, key quality, live key), Touch Shading through the [LZ Camera Bridge](https://github.com/larszu/lz-camera-bridge), directly or over NMOS IS-12, or through a Bitfocus Companion module you installed yourself. Camera colour match that drives the camera itself (Blackmagic REST, Panasonic and Sony CGI, Sony VISCA over IP in the desktop app, bridge, or step-by-step guide) against built-in or imported chart definitions (JSON, kept locally).
-- **On the desk**: alarm frames per panel with a hold time, QC log as CSV, recording with ring buffer and synchronised playback, output window for the second screen, control from Companion.
+- **On the desk**: alarm frames per panel with a hold time, QC log as CSV, HTML/PDF report and SQLite file, recording with ring buffer and synchronised playback, output window for the second screen, control from Companion.
 - **Also**: *Help → Performance test* (display, graphics card, processor, ffmpeg per picture – with a verdict), test patterns (SMPTE, PLUGE, zone plate, HDR, LED wall), display calibration, light meter, clock and time code, audio with loudness, surround star, stereo field per band, sound level (dBA/dBC, Leq) and RTA, ST 337 (Dolby E decoding, AC-3, E-AC-3 + JOC), room meter 7.1.4/9.1.6/22.2, A/V offset over 24 h with a second counter, event log (SNMP traps, automatic pcap on events) and Prometheus metrics of the bridge.
 
 Every feature in detail, including what has been tried on real hardware: **[docs/details.md](docs/details.md)**.
@@ -106,8 +129,40 @@ Yes. The web edition at https://larszu.github.io/lz-scopes/ works with test patt
 **Can a software waveform monitor replace a hardware scope?**  
 LZ Scopes measures the decoded picture in software, including unclipped Y′CbCr (sub-black and super-white) up to 16 bit, HDR (PQ/HLG in cd/m²) and log curves. What it shows depends on the source and the capture path, and not every input has been verified on real hardware. Check the tested status in docs/details.md before relying on it for a given signal chain.
 
+## Controls and AI shading in version 1.20
+
+- **Since 1.20.4** DeckLink and UltraStudio scopes stay live while recording. Direct capture records video only. If the encoder or drive cannot keep up, the affected recording stops with a warning.
+- Open **Scopes → Touch Shading → Add camera**, then choose **Shade this one** and enable **Shading active**. To try it without a camera, use **Start simulator**. Drag the title bar to move the window. Double-click the title to reset its position.
+- The interface uses one neutral grey palette, including when you open older layouts. Search for a section at the top of **Settings**. Press Esc to clear the search. On a DeckLink source, the recording format appears next to **Pre-roll** and **Record**, above the preview controls. Narrow panels show the source number. Hover or open the picker to see its full name. Look under the gear for pinning and grouping when space is limited. The CIE diagram shows the percentage outside the target gamut below the axis labels.
+- Drag an empty part of a panel header. Drop in the centre of another panel to swap them or at an edge to split the area. Press Esc to cancel.
+- **1080i50** carries 50 fields per second. Select **25p** for one progressive frame per pair or **50p · Every field** to keep both phases of motion. Recording and pre-roll follow the setting at source resolution regardless of the preview fps cap. **Off · original** preserves both fields.
+
+- Toggle **Picture info → Show technical readings on the right** for each picture panel. Markers stay visible. Name up to nine probes and combine a colour qualifier with a drawn mask.
+- Open **Touch Shading**, select the simulator and share one input under **MCP off**. The [local MCP server](docs/ki-shading.md) needs **Allow AI shading** for changes. By default, inspection returns measurements only. Requesting an image also shares a JPEG with the AI client.
+- Use **Cmd/Ctrl + Alt + O** to hide or show the floating overlay and **Cmd/Ctrl + Alt + P** to toggle click-through. Send clean video and the scope layout to independent NDI® outputs.
+- The bundled FFmpeg supports RIST Simple and Main. The [test report in German](docs/pruefbericht.md) covers the preview build, alpha, black-bar QC and outstanding hardware checks.
+
 ## License
 
-Proprietary, &copy; 2026 Lars Zumpe, all rights reserved. Using the published builds is free; redistribution and derivative works are not ([LICENSE](LICENSE)). Not open source: the code is public to read. Bundled third-party components keep their own licences ([THIRD_PARTY.md](THIRD_PARTY.md)); logo and signet are a trademark and not free to use.
+Proprietary, &copy; 2026 Lars Zumpe, all rights reserved. Using the published builds is free; redistribution and derivative works are not ([LICENSE](LICENSE)). Not open source: the code is public to read. Bundled third-party components keep their own licences ([THIRD_PARTY.md](THIRD_PARTY.md)); every installer carries the full list as `THIRD_PARTY_NOTICES.md` ([generated](THIRD_PARTY_NOTICES.md) by `npm run notices`). Logo and signet are a trademark and not free to use.
+
+**Edition (Free / Pro):** Free covers RTSP and RTMP inputs with waveform, parade, vectorscope and histogram. Every other input (camera, screen, files, SRT, test patterns, SDI, NDI®, DeckLink, AJA, ST 2110), all LZ Camera Bridge functions, HDR, CIE, log/LUT, camera matching, QC log, recording and remote control (control API, Companion) are Pro; Pro functions carry a quiet "Pro" mark. **The licence duty is still off: every function works without activation until sales start.** The licence check runs offline (signed licence file, *Help → Licence …*, no account, no telemetry); the bridge checks the same functions as the page. Preview of the later behaviour: `LZ_LIZENZPFLICHT=1` for the bridge/desktop app, `?lizenzpflicht=1` in the page. The web edition keeps the licence duty off. Updates, crash behaviour and the installer's licence page: [details → updates, crashes, licence](docs/details.md#updates-crashes-licence).
 
 NDI® is a registered trademark of Vizrt NDI AB.
+
+### Direct ColorChecker match
+
+Open Scopes → Touch Shading → ColorChecker match. Use two picture sources
+and a connected target in the camera bridge. For Classic 24, keep the greys
+at the bottom, white on the left. Check the target camera assignment before
+starting. The arrow swaps the pictures and resolves the new control by
+name or previous assignment. Only the target is adjusted. Use Set corners
+when automatic detection fails. A reported program tally blocks writes.
+A serial Sony 700 needs known paint values first. Cancel requests restoration
+of the initial values. Check the live image because a command is not proof
+of camera response. Other charts and a single switched capture are available
+in the full colour match tool.
+
+### One capture input and saved screenshots
+
+Select 1 input · Screenshot in ColorChecker match. Identify the input and reference camera and optionally add the lighting setup. The local profile stores the screenshot, 24 patch values, colour space, bit depth and time. PNG export contains the picture only. Switch the AUX manually, confirm the live feed against the Bridge target and match automatically. Next camera keeps the screenshot. Scopes cannot infer AUX routing.

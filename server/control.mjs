@@ -50,10 +50,15 @@ export const COMMANDS = {
   'panel.maximize': 'Maximise a panel: panel, mode toggle|on|off (off without panel = back)',
   'freeze': 'Freeze: mode toggle|on|off',
   'qc.clear': 'Clear the QC log',
+  'probe.list': 'Read measuring points and signal values by panel',
+  'probe.set': 'Set panel, point (1..9), normalized x/y, optional name',
+  'probe.delete': 'Delete point (1..9) in a picture panel',
   'roi.clear': 'Clear the measuring frame and measuring point: source (optional; none = all)',
   'pattern.select': 'Select a test pattern: pattern (id or name), source (optional)',
   'pattern.next': 'Next test pattern: source (optional)',
   'pattern.prev': 'Previous test pattern: source (optional)',
+  'ndi.start': 'Start or reconnect the saved NDI output (slot clean or scopes)',
+  'ndi.stop': 'Stop the NDI output (slot clean or scopes)',
   'output.open': 'Open an output: name, view grid|panel|clean|overlay, panel, source, scene, bg picture|black, display, fullscreen, stream, target, codec (10 bit: hevc10|hevc422|v210|prores)',
   'output.close': 'Close an output: name (none = all)',
   'scene.select': 'Select an overlay scene: scene (name or id), output (optional; none = all overlay outputs and the default)',
@@ -183,9 +188,30 @@ export function validateCommand(raw) {
       break;
     case 'freeze': check(optMode()); break;
     case 'qc.clear': break;
+    case 'probe.list': check(reqRef('panel')); break;
+    case 'probe.set': case 'probe.delete':
+      check(reqRef('panel'));
+      if (typeof c.point !== 'number' || !Number.isInteger(c.point) || c.point < 1 || c.point > 9) return fail('point: 1..9');
+      out.point = c.point;
+      if (cmd === 'probe.set') {
+        for (const k of ['x','y']) {
+          const value = c[k];
+          if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) return fail(k + ': 0..1');
+          out[k] = value;
+        }
+        if (c.name !== undefined) {
+          if (typeof c.name !== 'string' || /[\x00-\x1f]/.test(c.name) || c.name.length > 24) return fail('name: max. 24 characters');
+          out.name = c.name.trim();
+        }
+      }
+      break;
     case 'roi.clear': check(optRef('source')); break;
     case 'pattern.select': check(reqRef('pattern')); check(optRef('source')); break;
     case 'pattern.next': case 'pattern.prev': check(optRef('source')); break;
+    case 'ndi.start': case 'ndi.stop':
+      if (c.slot !== 'clean' && c.slot !== 'scopes') return fail('slot: clean or scopes');
+      out.slot = c.slot;
+      break;
     case 'output.open': {
       const view = c.view ?? 'overlay';
       if (!OUTPUT_VIEWS.includes(/** @type {string} */ (view))) errors.push(`view: ${OUTPUT_VIEWS.join(', ')}`);

@@ -2,6 +2,9 @@
 import type { Messages } from '../types';
 
 export default {
+  'tools.qc.alphaEdge': 'Partial alpha',
+  'tools.qc.alphaRange': 'Alpha outside 0–100%',
+  'tools.qc.jump': 'Go to frame',
   'tools.lat.label': 'Latency',
   'tools.lat.reception': 'Reception',
   'tools.lat.notMeasured': 'Low Latency on · no stamped test patterns, not measured',
@@ -36,6 +39,8 @@ export default {
   'tools.qc.tout': 'Temporal outliers (TOUT)',
   'tools.qc.vrep': 'Repeated lines (VREP)',
   'tools.qc.brng': 'Outside 16–235 (BRNG)',
+  'tools.qc.bars': 'Unexpected black bars',
+  'tools.qc.barsExpect': 'Expected border', 'tools.qc.barsTol': 'Black border tolerance', 'tools.qc.barsFrames': 'Black border must hold', 'tools.qc.barsFramesUnit': 'checks (4 per s)',
   'tools.qc.ofLines': '{v} of the lines',
   'tools.qc.signal': 'Bridge metrics',
   'tools.qc.signalText': 'fetch TOUT, VREP and broadcast range from the bridge',
@@ -45,6 +50,11 @@ export default {
   'tools.qc.signalOn': 'QC metrics (TOUT/VREP/BRNG)',
   'tools.qc.ofLinesShort': '% of the lines',
   'tools.qc.empty': 'No events. All running sources are checked four times a second.',
+ 'qcr.title': 'QC report', 'qcr.source': 'Source', 'qcr.format': 'Format', 'qcr.transfer': 'Transfer', 'qcr.matrix': 'Matrix',
+  'qcr.range': 'Period', 'qcr.device': 'Bridge / device', 'qcr.print': 'Print / save as PDF', 'qcr.summary': 'Summary per check',
+  'qcr.check': 'Check', 'qcr.count': 'Events', 'qcr.total': 'Total duration', 'qcr.worst': 'Worst value', 'qcr.clean': 'No events recorded.',
+  'qcr.events': 'Events', 'qcr.time': 'Time', 'qcr.duration': 'Duration', 'qcr.still': 'Still', 'qcr.active': 'ongoing',
+  'panel.qc.stills': 'Events with stills', 'panel.qc.html': 'Report (HTML/PDF)', 'panel.qc.sqlite': 'Export SQLite', 'panel.qc.sqliteFail': 'SQLite export needs the bridge: {e}',
   'tools.qc.ofArea': '{v} of the area',
   'tools.qc.ofPixels': '{v} of the pixels',
   'tools.qc.unchanged': '{s} s unchanged',

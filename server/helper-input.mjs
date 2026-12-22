@@ -21,11 +21,12 @@
 // same scale step as for streams, so matrix/range handling is identical.
 
 import { spawn } from 'node:child_process';
+import { HelperWriters } from './helper-writers.mjs';
 import { PhaseTracker } from './phase.mjs';
 import { FrameAssembler } from './frames.mjs';
 import { BridgeError, bmsg, toMsg } from './messages.mjs';
 import { AudioPacketizer, packetHeader } from './proto2.mjs';
-import { defaultFieldOrder, interlaceInfo, interlaceOptions, interlacePlan } from './interlace.mjs';
+import { defaultFieldOrder, interlaceInfo, interlaceOptions, interlacePlan, scanRates } from './interlace.mjs';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +37,8 @@ export const HELPER_PIXELS = {
   // DeckLink bmdFormat10BitYUV = v210: 6 px per 16 bytes, rows padded to 48 px (128 bytes)
   v210: { args: ['-f', 'v210'], bytes: (w, h) => Math.ceil(w / 48) * 128 * h },
   // NDI P216: 16-bit Y plane, then interleaved 16-bit CbCr (4:2:2)
+  yuva422p: { args: ['-f', 'rawvideo', '-pix_fmt', 'yuva422p'], bytes: (w, h) => w * h * 3 },
+  yuva422p16le: { args: ['-f', 'rawvideo', '-pix_fmt', 'yuva422p16le'], bytes: (w, h) => w * h * 6 },
   p216le: { args: ['-f', 'rawvideo', '-pix_fmt', 'p216le'], bytes: (w, h) => w * h * 4 },
   rgb48le: { args: ['-f', 'rawvideo', '-pix_fmt', 'rgb48le'], bytes: (w, h) => w * h * 6 },
   // ST 2110-20 4:4:4 Y'CbCr (server/st2110/video.mjs): planes Y, Cb, Cr, codes shifted to 16 bit
@@ -91,9 +94,11 @@ export const HELPER_INPUT_FLAGS = ['-flags', 'low_delay', '-thread_type', 'slice
  * A stall (no output for `stallMs`, e.g. ffmpeg restarted or swallowed a picture) resets the count.
  */
 export class FrameGate {
-  constructor({ max = 2, fps = 0, limit = 0, stallMs = 1000, now = () => Date.now() } = {}) {
+  constructor({ max = 2, fps = 0, limit = 0, stallMs = 1000, lookahead = 0, now = () => Date.now() } = {}) {
     this.max = max; this.ratio = limit > 0 && fps > limit ? limit / fps : 1; this.stallMs = stallMs; this.now = now;
-    this.inFlight = 0; this.acc = 0; this.last = now();
+    this.lookahead = lookahead;
+    this.retryMs = Math.max(150, 4000 / (fps || 25));
+    this.inFlight = 0; this.acc = 0; this.last = now(); this.stalls = 0;
   }
   /** A picture arrives from the helper: 'write' it to ffmpeg, skip it for the 'rate' cap, or drop it ('busy'). */
   offer() {
@@ -103,8 +108,15 @@ export class FrameGate {
       this.acc -= 1;
     }
     if (this.inFlight >= this.max) {
-      if (this.now() - this.last < this.stallMs) return 'busy';
-      this.inFlight = 0;
+      // A filter can require an extra input before it emits anything. Feed one at a time
+      // after four missed periods instead of advancing just once per second (#308).
+      const elapsed = this.now() - this.last;
+      if (this.inFlight < this.max + this.lookahead && elapsed >= this.retryMs) {
+        this.last = this.now(); this.inFlight++; this.stalls++;
+        return 'write';
+      }
+      if (elapsed < this.stallMs) return 'busy';
+      this.inFlight = 0; this.stalls++;
     }
     if (this.inFlight === 0) this.last = this.now();
     this.inFlight++;
@@ -228,6 +240,9 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
   /** PTS (s) of the pictures handed to ffmpeg, in order; ffmpeg keeps the order (without fps= it keeps every picture) */
   let ptsQueue = [];
   let gate = new FrameGate();
+  let fieldPlan = interlacePlan(null), rates = scanRates(fieldPlan);
+  let second = false, firstPts = NaN, firstAt = 0, pendingField = null;
+  let previewGate = null;
   const maxWidth = Math.min(3840, Math.max(0, Number(params.get('width') ?? 960) || 0));
   const fpsLimit = Math.min(60, Math.max(0, Number(params.get('fps') ?? 0) || 0));
   const opts = ctx.deviceOptions(params);
@@ -239,12 +254,13 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
   let ff = null, fmt = null, outBytes = 0, asm = null, sent = 0, dropped = 0, closed = false, stderr = '', status = '';
   /** helper's own counters (NDI: received, ndiDropped, skipped, queue, connections per second) */
   let helperStats = null, helperDropped = 0, losing = false;
-  // local recording (server/recorder.mjs): encoded second output of this ffmpeg; toggling restarts it
+  // Capture is opened once. The display, recorder and ring have independent queues.
   let lastInfo = null;
   const recorder = ctx.recorder?.({
-    restart: () => { if (lastInfo && !closed) startFf(lastInfo); },
-    media: () => ({ width: fmt?.width ?? 0, height: fmt?.height ?? 0, fps: fmt?.fps ?? 0, codec: label, audioMap: null }),
+    restart: () => writers.sync(),
+    media: () => ({ width: fmt?.width ?? 0, height: fmt?.height ?? 0, fps: rates.full, filter: fieldPlan.filter, codec: label, audioMap: null }),
   }) ?? null;
+  const writers = new HelperWriters(recorder, ctx.ffmpeg, HELPER_INPUT_FLAGS);
   ws.on('message', (data, isBinary) => {
     if (isBinary || !recorder) return;
     let m;
@@ -254,22 +270,55 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
 
   const stopFf = () => {
     pack = false;
+    clearTimeout(pendingField?.timer);
+    pendingField = null;
+    second = false;
     if (!ff) return;
     const old = ff;
     ff = null;
-    if (old.recording) {
-      // let the recording close its segment: end of input, then ffmpeg exits by itself
-      old.stdout.removeAllListeners('data');
-      old.stdin.end();
-      setTimeout(() => { if (old.exitCode === null && old.signalCode === null) old.kill('SIGKILL'); }, 5000).unref();
-    } else { old.stdin.destroy(); old.kill('SIGKILL'); }
+    old.stdout.removeListener('data', onOut);
+    old.stdin.destroy();
+    old.kill('SIGKILL');
+  };
+  // Assemble directly into the final packet, leaving room for the protocol header.
+  const prefixBytes = proto === 2 ? 16 : 0;
+  const deliver = (frame, pts) => {
+    if (ws.readyState !== ws.OPEN) return;
+    const no = frameNo++;
+    if (ws.bufferedAmount >= outBytes * (fixedLatency ? 6 : 2)) { dropped++; return; }
+    if (prefixBytes) packetHeader('LZV1', no, pts).copy(frame);
+    ws.send(frame, { binary: true });
+    sent++;
+  };
+  // send_field produces two pictures in a burst for each woven input. Charge the
+  // gate once, retain the input PTS for both and spread the pair over one period.
+  const flushField = () => {
+    const held = pendingField;
+    if (!held) return;
+    clearTimeout(held.timer);
+    pendingField = null;
+    deliver(held.frame, held.pts);
   };
   const sendFrame = (frame) => {
     if (ws.readyState !== ws.OPEN) return;
-    gate.done();
-    const pts = ptsQueue.length ? ptsQueue.shift() : NaN;
-    const no = frameNo++;
-    if (ws.bufferedAmount < outBytes * (fixedLatency ? 6 : 2)) { ws.send(proto === 2 ? Buffer.concat([packetHeader('LZV1', no, pts), frame]) : frame, { binary: true }); sent++; } else dropped++;
+    if (!second) {
+      flushField();
+      firstPts = ptsQueue.length ? ptsQueue.shift() : NaN;
+      firstAt = performance.now();
+    }
+    const lateField = second;
+    second = fieldPlan.perField && !second;
+    if (!second) gate.done();
+    if (previewGate) {
+      if (previewGate.offer() === 'rate') return;
+      previewGate.done();
+    }
+    if (!lateField) return deliver(frame, firstPts);
+    const step = 1 / (rates.full || 50);
+    const delay = firstAt + step * 1000 - performance.now();
+    const pts = firstPts + step;
+    if (delay < 1 || fixedLatency) return deliver(frame, pts);
+    pendingField = { frame, pts, timer: setTimeout(flushField, delay) };
   };
   /** INFO.audio → packetizer (new one when the format changes), or null. */
   const audioFormat = (info) => {
@@ -326,13 +375,19 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
     lastFps = f.fps;
     ptsQueue = [];
     // INFO.interlaced: both fields woven in one frame; field order from the helper (DeckLink) or by line count
-    const fieldPlan = interlacePlan(info.interlaced ? (info.fieldOrder === 'tff' || info.fieldOrder === 'bff' ? info.fieldOrder : defaultFieldOrder(f.height)) : null, fieldOpts);
+    fieldPlan = interlacePlan(info.interlaced ? (info.fieldOrder === 'tff' || info.fieldOrder === 'bff' ? info.fieldOrder : defaultFieldOrder(f.height)) : null, fieldOpts);
+    rates = scanRates(fieldPlan, f.fps, fpsLimit);
+    // Never discard fields ahead of bwdif or shorten a recording by its preview cap.
+    writers.configure(f, fieldPlan.filter);
+    const capOutput = fieldPlan.deinterlace;
+    previewGate = capOutput && fpsLimit && fpsLimit < rates.full
+      ? new FrameGate({ fps: rates.full, limit: fpsLimit, max: Infinity }) : null;
     // bwdif holds one picture until the next arrives (it needs the later field): one more in flight
-    gate = new FrameGate({ fps: f.fps, limit: fpsLimit, max: (fixedLatency ? 6 : 2) + (fieldPlan.deinterlace ? 1 : 0) });
+    gate = new FrameGate({ fps: f.fps, limit: capOutput ? 0 : fpsLimit, lookahead: label === 'DeckLink' && !fixedLatency ? 2 : 0, max: (fixedLatency ? 6 : 2) + (fieldPlan.deinterlace ? 1 : 0) });
     phase = ctx.now && f.fps > 0 ? new PhaseTracker(Math.round(Number(info.fpsNum)), Math.round(Number(info.fpsDen) || 1)) : null;
-    // v210 passthrough (#258): Y′CbCr wanted, native width, no recording (that needs ffmpeg) –
+    // v210 passthrough (#258): Y′CbCr wanted, native width, even during recording –
     // the client unpacks it (src/v210.ts); about a third of 16-bit RGBA and no ffmpeg cost
-    if (wantYuv && info.pixel === 'v210' && !fieldPlan.deinterlace && (maxWidth === 0 || maxWidth >= f.width) && !recorder?.active && !recorder?.ringActive) {
+    if (wantYuv && info.pixel === 'v210' && !fieldPlan.deinterlace && (maxWidth === 0 || maxWidth >= f.width)) {
       pack = true;
       outBytes = f.bytes;
       gate = new FrameGate({ fps: f.fps, limit: fpsLimit, max: Infinity });
@@ -340,7 +395,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       const range = decodeRange === 'full' ? 'full' : 'limited';
       if (ws.readyState === ws.OPEN) {
         ws.send(JSON.stringify({
-          type: 'info', width: f.width, height: f.height, depth: 16, fps: fpsLimit || f.fps, sourceWidth: Number(info.sourceWidth) || f.width, sourceHeight: Number(info.sourceHeight) || f.height,
+          type: 'info', width: f.width, height: f.height, depth: 16, fps: rates.preview, sourceFps: f.fps, sourceWidth: Number(info.sourceWidth) || f.width, sourceHeight: Number(info.sourceHeight) || f.height,
           codec: `${label}${info.name ? ` · ${info.name}` : ''}`, pixFmt: info.pixel, decodeMatrix,
           transfer: info.transfer ?? 'unknown', primaries: info.primaries ?? 'unknown', matrix: info.matrix ?? 'unknown', range: info.range ?? 'unknown',
           format: 'yuv', yuvRange: range, bits: 10, pack: 'v210',
@@ -352,18 +407,16 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       return;
     }
     const { width, height } = ctx.outputSize(f.width, f.height, maxWidth);
-    outBytes = width * height * 4 * (depth / 8); asm = new FrameAssembler(outBytes, sendFrame);
+    outBytes = width * height * 4 * (depth / 8); asm = new FrameAssembler(outBytes, sendFrame, prefixBytes);
     const tags = { matrix: info.matrix ?? 'unknown', range: info.range ?? 'unknown', height: f.height };
     const { decodeMatrix, decodeRange } = ctx.applyDecodeOverride(ctx.decodeParams(tags), opts);
     // interlaced signal: scale field by field, or de-interlace first (server/interlace.mjs)
     const vf = [`scale=${width}:${height}:flags=area:in_color_matrix=${decodeMatrix}:in_range=${decodeRange}${fieldPlan.interl ? ':interl=1' : ''}`];
     if (fieldPlan.filter) vf.unshift(fieldPlan.filter);
-    // the frame rate cap is applied before ffmpeg (FrameGate), not with fps=
-    const rec = recorder?.outputs(3) ?? { args: [], pipes: 0, sessions: [] };
-    ff = spawn(ctx.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', ...HELPER_INPUT_FLAGS, ...f.input, '-map', '0:v:0', '-vf', vf.join(','), '-pix_fmt', depth === 16 ? 'rgba64le' : 'rgba', '-threads', '1', '-f', 'rawvideo', 'pipe:1', ...rec.args],
-      { stdio: ['pipe', 'pipe', 'pipe', ...Array(rec.pipes).fill('pipe')], windowsHide: true });
-    ff.recording = rec.sessions.length > 0;
-    if (rec.sessions.length) recorder.attach(ff, rec);
+    // The preview cap is applied by FrameGate, before or after decoding as needed.
+    ff = spawn(ctx.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', ...HELPER_INPUT_FLAGS, '-probesize', '32', '-analyzeduration', '1',
+      '-filter_threads', '2', ...f.input, '-map', '0:v:0', '-vf', vf.join(','), '-fps_mode', 'passthrough', '-pix_fmt', depth === 16 ? 'rgba64le' : 'rgba', '-threads', '1', '-f', 'rawvideo', 'pipe:1'],
+      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     ff.stdin.on('error', () => {});
     ff.stderr.on('data', (d) => { stderr = (stderr + d).slice(-1500); });
     ff.stdout.on('data', onOut);
@@ -372,7 +425,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
     if (ws.readyState === ws.OPEN) {
       ws.send(JSON.stringify({
         // the helper may have reduced the picture already (NDI --width): report the signal's size
-        type: 'info', width, height, depth, fps: fpsLimit || f.fps, sourceWidth: Number(info.sourceWidth) || f.width, sourceHeight: Number(info.sourceHeight) || f.height,
+        type: 'info', width, height, depth, fps: rates.preview, sourceFps: f.fps, sourceWidth: Number(info.sourceWidth) || f.width, sourceHeight: Number(info.sourceHeight) || f.height,
         codec: `${label}${info.name ? ` · ${info.name}` : ''}`, pixFmt: info.pixel, decodeMatrix,
         transfer: info.transfer ?? 'unknown', primaries: info.primaries ?? 'unknown', matrix: info.matrix ?? 'unknown', range: info.range ?? 'unknown',
         ...(info.timecode ? { timecode: info.timecode } : {}),
@@ -392,7 +445,13 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       let tcm;
       try { tcm = JSON.parse(payload.toString('utf8')); } catch { return; }
       lastDf = !!tcm.df;
-      if (typeof tcm.tc === 'string' && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'tc', tc: tcm.tc, kind: label.toLowerCase(), fps: lastFps || null, df: lastDf }));
+      if ((typeof tcm.tc === 'string' || tcm.tc === null) && ws.readyState === ws.OPEN) ws.send(JSON.stringify({
+        type: 'tc', tc: tcm.tc, kind: label.toLowerCase(), fps: lastFps || null, df: lastDf,
+        ...(label.toLowerCase() === 'ndi' ? { timestamp: tcm.timestamp ?? null, timecode: tcm.timecode ?? null } : {}),
+      }));
+    } else if (tag === 'NDIM') {
+      // NDI metadata frame (XML, #306): the helper limits it to four a second; shown by the client
+      if (ws.readyState === ws.OPEN && payload.length < 16384) ws.send(JSON.stringify({ type: 'ndimeta', xml: payload.toString('utf8') }));
     } else if (tag === 'AUDI') {
       onAudio(payload);
     } else if (tag === 'FPTS') {
@@ -416,12 +475,13 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       if (status && (status.code === 'decklink.noSignal' || status.code === 'aja.noSignal')) status = '';
       if ((!ff && !pack) || !fmt) return;
       if (!fmt.variable && payload.length !== fmt.bytes) { status = bmsg('helper.frameSize', `Picture size does not match (${payload.length} instead of ${fmt.bytes} bytes)`, { got: payload.length, want: fmt.bytes }); return; }
+      writers.write(payload);
       // newest picture wins: skip when ffmpeg is still busy with the previous ones
       const pts = nextPts; nextPts = NaN;
       if (pack) {
         if (gate.offer() === 'rate') return;
         ptsQueue = [pts];
-        sendFrame(Buffer.from(payload));
+        sendFrame(prefixBytes ? Buffer.concat([Buffer.alloc(prefixBytes), payload]) : payload);
         return;
       }
       if (ff.stdin.writableLength > fmt.bytes * (fixedLatency ? 4 : 2)) { dropped++; return; }
@@ -429,7 +489,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       if (go === 'rate') return;
       if (go === 'busy') { dropped++; return; }
       if (proto === 2) { ptsQueue.push(pts); if (ptsQueue.length > 64) ptsQueue.shift(); }
-      ff.stdin.write(Buffer.from(payload));
+      ff.stdin.write(payload);
     } else if (tag === 'STAT') {
       const m = helperText(payload);
       // DeckLink/AJA helper: pictures replaced by newer ones while the pipe was full, or dropped by the
@@ -488,17 +548,17 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
         ws.close();
       }
     };
-    recorder?.ended('end');
+    writers.end('end');
     // let ffmpeg convert what it already has, then end
     if (!ff || closed) return finish();
     const self = ff;
-    const timer = setTimeout(finish, self.recording ? 5000 : 2000);
+    const timer = setTimeout(finish, 2000);
     self.ending = true;
     self.on('close', () => { clearTimeout(timer); ff = null; finish(); });
     self.stdin.end();
   });
   const stats = setInterval(() => {
-    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, ...(status ? toMsg(status) : {}), ...(helperStats ? { helper: helperStats } : {}), ...(phase?.report() ? { phase: phase.report() } : {}), ...(recorder?.active ? { rec: recorder.status() } : {}), ...(recorder?.ringActive ? { ring: recorder.ringStatus() } : {}) }));
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'stats', sent, dropped: dropped + helperDropped, gateStalls: gate.stalls, ...(status ? toMsg(status) : {}), ...(helperStats ? { helper: helperStats } : {}), ...(phase?.report() ? { phase: phase.report() } : {}), ...(recorder?.active ? { rec: recorder.status() } : {}), ...(recorder?.ringActive ? { ring: recorder.ringStatus() } : {}) }));
   }, 1000);
-  ws.on('close', () => { closed = true; clearInterval(stats); recorder?.ended('closed'); stopFf(); helper.kill('SIGTERM'); });
+  ws.on('close', () => { closed = true; clearInterval(stats); writers.end('closed'); stopFf(); helper.kill('SIGTERM'); });
 }

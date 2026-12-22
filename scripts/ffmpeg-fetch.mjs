@@ -2,7 +2,7 @@
  * Fetches the redistributable ffmpeg build of scripts/ffmpeg-builds.json into
  * vendor/ffmpeg/<target>/ and checks it:
  *   - SHA-256 of every download against the manifest
- *   - configure line: no --enable-nonfree, and libsrt, libx264, libx265 present
+ *   - configure line: no --enable-nonfree, and libsrt, librist, libx264, libx265 present
  *
  *   node scripts/ffmpeg-fetch.mjs                     host target (macOS: darwin-universal)
  *   node scripts/ffmpeg-fetch.mjs win32-x64           any target, from any OS (no lipo needed)
@@ -63,7 +63,7 @@ export function configureFlags(files) {
 export function checkFlags(flags) {
   const problems = [];
   if (flags.has('--enable-nonfree')) problems.push('--enable-nonfree (nicht weitergebbar)');
-  for (const need of ['--enable-gpl', '--enable-libsrt', '--enable-libx264', '--enable-libx265']) if (!flags.has(need)) problems.push(`${need} fehlt`);
+  for (const need of ['--enable-gpl', '--enable-libsrt', '--enable-librist', '--enable-libx264', '--enable-libx265']) if (!flags.has(need)) problems.push(`${need} fehlt`);
   return problems;
 }
 

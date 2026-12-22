@@ -3,6 +3,8 @@
 LZ Scopes' own code is proprietary (© Lars Zumpe, see [LICENSE](LICENSE)). The components below keep their own licences; this licence covers only the parts authored by Lars Zumpe.
 Die Komponenten unten behalten ihre eigenen Lizenzen.
 
+Every desktop installer ships this list together with a table of all npm packages in the app, generated from `package-lock.json`, as `THIRD_PARTY_NOTICES.md` in its resources folder (`npm run notices`, [scripts/third-party-notices.mjs](scripts/third-party-notices.mjs)).
+
 ## Shipped in the app or the web build
 
 | Component | Version | Licence | Where | Note |
@@ -50,6 +52,7 @@ The desktop installers ship **ffmpeg and ffprobe** in `<resources>/ffmpeg/` and 
 | x264 | stable branch, commit b35605a | GPL-2.0-or-later |
 | x265 | 4.2 (10 bit) | GPL-2.0-or-later |
 | libsrt | 1.5.7 | MPL-2.0 |
+| librist (from lzs3, with LZ4 and cJSON) | 0.2.20 | BSD-2-Clause, MIT (see ffmpeg/licenses) |
 | mbedTLS | 3.6.7 | Apache-2.0 |
 | zlib | 1.3.2 | Zlib |
 | SVT-JPEG-XS (JPEG XS decoder; **only in the optional build** `LZS_FFMPEG_JPEGXS=1`, not shipped; on x86 with Google cpuinfo) | 0.10.0 | BSD-2-Clause-Patent; cpuinfo BSD-2-Clause |
@@ -62,10 +65,10 @@ The desktop installers ship **ffmpeg and ffprobe** in `<resources>/ffmpeg/` and 
 - Windows x64.
 - Linux x64 and Linux arm64, shipped in the Linux app (AppImage, deb). They link the system's glibc, libstdc++ and alsa-lib dynamically: x64 needs glibc 2.38+ (Ubuntu 24.04, Debian 13, Fedora 39 or later), arm64 glibc 2.35+ (Ubuntu 22.04, JetPack 6, Raspberry Pi OS 12 or later). Input devices: v4l2 and ALSA (`--enable-alsa`; all other autodetected libraries stay off).
 
-It tests each build on its own OS: licence, SRT, and 10-bit HEVC/v210 over TCP and SRT; on Linux also the ALSA input device, and linux-arm64 additionally encodes on an emulated ARMv8.0 CPU (QEMU Cortex-A72, a subset of the Raspberry Pi 5's Cortex-A76). Then it publishes the zips together with **every source archive and the build script** as the pre-release [ffmpeg-9.0.2-lzs2](https://github.com/larszu/lz-scopes/releases/tag/ffmpeg-9.0.2-lzs2). [scripts/ffmpeg-builds.json](scripts/ffmpeg-builds.json) pins those zips by SHA-256. `scripts/ffmpeg-fetch.mjs` rejects any binary built with `--enable-nonfree` or lacking libsrt, x264 or x265.
+It tests each build on its own OS: licence, SRT, and 10-bit HEVC/v210 over TCP and SRT; on Linux also the ALSA input device, and linux-arm64 additionally encodes on an emulated ARMv8.0 CPU (QEMU Cortex-A72, a subset of the Raspberry Pi 5's Cortex-A76). Then it publishes the zips together with **every source archive and the build script** as the pre-release [ffmpeg-9.0.2-lzs3](https://github.com/larszu/lz-scopes/releases/tag/ffmpeg-9.0.2-lzs3). [scripts/ffmpeg-builds.json](scripts/ffmpeg-builds.json) pins those zips by SHA-256. `scripts/ffmpeg-fetch.mjs` rejects any binary built with `--enable-nonfree` or lacking libsrt, librist, x264 or x265.
 
-- **Licence texts** (in the app under `ffmpeg/licenses/`, here in [licenses/ffmpeg/](licenses/ffmpeg/)): GPL-3.0, GPL-2.0, LGPL-3.0, LGPL-2.1, FFmpeg `LICENSE.md`, MPL-2.0 (libsrt), Apache-2.0 (mbedTLS), MIT (mingw-w64 winpthreads), BSD-2-Clause-Patent (SVT-JPEG-XS), BSD-2-Clause (cpuinfo).
-- **Source code (GPLv3 §6d):** every GitHub release of LZ Scopes carries all source archives above, plus `build.sh` and `sources.txt`. The same files are attached to [ffmpeg-9.0.2-lzs2](https://github.com/larszu/lz-scopes/releases/tag/ffmpeg-9.0.2-lzs2). FFmpeg: <https://ffmpeg.org/download.html>, <https://ffmpeg.org/legal.html>. For questions, open an issue at <https://github.com/larszu/lz-scopes/issues>.
+- **Licence texts** (in the app under `ffmpeg/licenses/`, here in [licenses/ffmpeg/](licenses/ffmpeg/)): GPL-3.0, GPL-2.0, LGPL-3.0, LGPL-2.1, FFmpeg `LICENSE.md`, MPL-2.0 (libsrt), Apache-2.0 (mbedTLS), MIT (mingw-w64 winpthreads), BSD-2-Clause-Patent (SVT-JPEG-XS), BSD-2-Clause (cpuinfo, librist and LZ4), MIT (cJSON).
+- **Source code (GPLv3 §6d):** every GitHub release of LZ Scopes carries all source archives above, plus `build.sh` and `sources.txt`. The same files are attached to [ffmpeg-9.0.2-lzs3](https://github.com/larszu/lz-scopes/releases/tag/ffmpeg-9.0.2-lzs3). FFmpeg: <https://ffmpeg.org/download.html>, <https://ffmpeg.org/legal.html>. For questions, open an issue at <https://github.com/larszu/lz-scopes/issues>.
 - The web build contains no ffmpeg. `npm start` uses the fetched build (`npm run ffmpeg:fetch`), otherwise `$FFMPEG` or an ffmpeg from the `PATH`.
 - Research and duties: [docs/research/ffmpeg-lizenz.md](docs/research/ffmpeg-lizenz.md). Up to 0.1.0 the app used `ffmpeg-static`, whose macOS arm64 binary is built with `--enable-nonfree` and is not redistributable; 1.0.0 to 1.3.0 shipped third-party GPL builds (Martin Riedl for macOS, BtbN for Windows).
 

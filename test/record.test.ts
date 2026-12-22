@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
-  LineSplitter, Sidecar, escapePattern, estimateRate, hevcBitrate, parseSegmentLine, pickHevcEncoder, recordMode, recordRoots,
+  LineSplitter, Sidecar, escapePattern, estimateRate, hevcBitrate, parseSegmentLine, pickHevcEncoder, proresHardware, recordMode, recordRoots,
   resolveTarget, safeName, segmentOutputArgs, spaceProblem, stripCredentials, validTake, videoCodecArgs, writeJsonAtomic,
 // @ts-expect-error plain JS module
 } from '../server/record.mjs';
@@ -15,6 +15,18 @@ import {
 import { recordAudioMap } from '../server/index.mjs';
 import { validateCommand } from '../server/control.mjs';
 import { shippedFfmpeg } from './shippedFfmpeg';
+
+it('checks ProRes hardware once per size, keeps 10-bit 4:2:2 and supports software fallback', async () => {
+  const calls: string[] = [];
+  const probe = async (_bin: string, encoder: string, w: number) => { calls.push(encoder); return w === 1920; };
+  const full = { width: 1920, height: 1080 };
+  expect(await proresHardware('mock', full, probe)).toBe(true);
+  expect(await proresHardware('mock', full, probe)).toBe(true);
+  expect(await proresHardware('mock', { width: 3840, height: 2160 }, probe)).toBe(false);
+  expect(calls).toEqual(['prores_videotoolbox', 'prores_videotoolbox']);
+  expect(videoCodecArgs('prores', { encoder: calls[0] })).toEqual(['-c:v','prores_videotoolbox','-profile:v','3','-realtime','1','-pix_fmt','p210le']);
+  expect(videoCodecArgs('prores')).toContain('prores_ks');
+});
 
 const ffmpeg = shippedFfmpeg ?? '';
 const ffprobe = ffmpeg.replace(/ffmpeg(\.exe)?$/, (m) => m.replace('ffmpeg', 'ffprobe'));

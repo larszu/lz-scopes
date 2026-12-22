@@ -15,21 +15,25 @@ const elfMachine = (file) => {
   try { readSync(fd, b, 0, 20, 0) } finally { closeSync(fd) }
   return b.readUInt32BE(0) === 0x7f454c46 ? b.readUInt16LE(18) : null
 }
+// THIRD_PARTY_NOTICES.md (scripts/third-party-notices.mjs, regenerated in beforePack) next to ffmpeg
+// in <resources>/ on every OS
+export const NOTICES = { from: 'THIRD_PARTY_NOTICES.md', to: 'THIRD_PARTY_NOTICES.md' }
 const ffmpegResources = (os, filter) => [
   { from: ffmpegDir[os], to: 'ffmpeg', filter },
   { from: 'licenses/ffmpeg', to: 'ffmpeg/licenses' },
+  NOTICES,
 ]
 
 // ArgyllCMS (AGPL-3) is never shipped: the app only calls a user-installed spotread
 // (docs/research/display-kalibrierung.md). Guard against a stray copy in helpers/bin or dist.
 export const ARGYLL_EXCLUDE = ['!**/spotread*', '!**/dispcal*', '!**/dispread*', '!**/colprof*', '!**/collink*', '!**/*[Aa]rgyll*', '!**/*.ccmx', '!**/*.ccss']
 
-export default {
+const basis = {
   appId: 'de.zumpelars.lzscopes',
   productName: 'LZ Scopes',
   copyright: `Copyright © ${year} Lars Zumpe`,
   publish: [{ provider: 'github', owner: 'larszu', repo: 'lz-scopes', releaseType: 'release' }],
-  files: ['dist/**/*', 'server/**/*', 'electron/**/*', 'licenses/**/*', 'helpers/bin/**/*', 'package.json', ...ARGYLL_EXCLUDE],
+  files: ['dist/**/*', 'server/**/*', 'mcp/server.mjs', 'electron/**/*', 'licenses/**/*', 'helpers/bin/**/*', 'package.json', ...ARGYLL_EXCLUDE],
   // The packaged package.json must NOT say `type: module` (cable-planner v0.1.1
   // crashed on exactly that: the @electron/universal entry shim is CommonJS).
   // `.mjs` files (server/) stay ESM by extension, electron/main.cjs is CommonJS.
@@ -47,6 +51,10 @@ export default {
   asarUnpack: ['server/resolve_helper.py', 'helpers/bin/**', '**/node_modules/serialport/**', '**/node_modules/@serialport/**', '**/*.node'],
   // no installer without the redistributable ffmpeg (a missing folder would be skipped silently)
   beforePack: async (ctx) => {
+    // the licence notice from THIRD_PARTY.md and the lockfile of this very build; throws on a
+    // licence that needs a decision (GPL/AGPL/SSPL/none in the npm part)
+    const { writeNotices } = await import('./scripts/third-party-notices.mjs')
+    writeNotices()
     const os = { darwin: 'mac', win32: 'win', linux: 'linux' }[ctx.electronPlatformName] ?? null
     if (!os) return
     let dir = ffmpegDir[os]
@@ -113,6 +121,9 @@ export default {
     shortcutName: 'LZ Scopes',
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
+    // licence page of the assisted installer (oneClick: false). DRAFT text (Fassung 0.1 from
+    // larszu/lz-lizenz, pending legal review), German and English; UTF-8 with BOM for NSIS.
+    license: 'build/LICENSE-ENTWURF.txt',
   },
   // Linux (AppImage + deb, x64 and arm64). File names without spaces: GitHub turns spaces in asset
   // names into dots, while latest-linux.yml / latest-linux-arm64.yml keep the electron-builder name;
@@ -142,3 +153,9 @@ export default {
   },
   portable: { artifactName: '${productName}-${version}-portable.${ext}' },
 }
+
+// Signierung (Developer ID + Notarisierung, Azure Artifact Signing): nur mit gesetzten Secrets,
+// sonst bleibt alles wie bisher (macOS ad hoc, Windows unsigniert). Siehe scripts/signierung.cjs.
+import { createRequire } from 'node:module'
+const { anwenden } = createRequire(import.meta.url)('./scripts/signierung.cjs')
+export default anwenden(basis, { entitlements: 'build/entitlements.mac.plist' })

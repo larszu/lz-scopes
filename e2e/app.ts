@@ -49,9 +49,11 @@ export async function launchApp(opts: { profile?: string; port?: number; lang?: 
   const profile = opts.profile ?? mkdtempSync(join(tmpdir(), 'lzs-e2e-'));
   const app = await electron.launch({
     // Linux CI (xvfb, no GPU): no SUID sandbox helper, WebGL through SwiftShader
-    args: [ROOT, ...(process.platform === 'linux' ? ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : process.env.LZS_E2E_SWIFTSHADER === '1' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])],
+    // A packaged executable already knows its app directory. Exercise the same UI and IPC tests on it.
+    executablePath: process.env.LZS_E2E_EXECUTABLE || undefined,
+    args: [...(process.env.LZS_E2E_EXECUTABLE ? [] : [ROOT]), ...(process.platform === 'linux' ? ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : process.env.LZS_E2E_SWIFTSHADER === '1' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])],
     cwd: ROOT,
-    env: { ...process.env, LZS_PORT: String(port), LZS_USER_DATA: profile, LZS_LANG: opts.lang ?? 'de', LZS_PTP_MONITOR: '0', ELECTRON_ENABLE_LOGGING: '0', ...(opts.hidden ? { LZS_HIDDEN: '1' } : {}), ...opts.env },
+    env: { ...process.env, LZS_PORT: String(port), LZS_USER_DATA: profile, LZS_TEST_CAMERA_PORT: String(await freePort()), LZS_LANG: opts.lang ?? 'de', LZS_PTP_MONITOR: '0', ELECTRON_ENABLE_LOGGING: '0', ...(opts.hidden ? { LZS_HIDDEN: '1' } : {}), ...opts.env },
     timeout: 120_000,
   });
   const page = await app.firstWindow({ timeout: 120_000 });

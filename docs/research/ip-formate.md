@@ -4,7 +4,7 @@ Stand 25.11.2026, JPEG XS/IPMX ergänzt 01.12.2026. Frage aus dem VB440-Vergleic
 
 ## Was die Bridge heute meldet
 
-`/api/health` enthält je ffmpeg `formats` (aus `ffmpeg -decoders` und `-demuxers`, `server/ffmpeg.mjs` `BROADCAST_FORMATS`). Die Einstellungen zeigen das unter *Bridge* als „liest … · nicht …“. Geprüft mit dem mitgelieferten Build `ffmpeg-9.0.2-lzs2` (darwin-arm64):
+`/api/health` enthält je ffmpeg `formats` (aus `ffmpeg -decoders` und `-demuxers`, `server/ffmpeg.mjs` `BROADCAST_FORMATS`). Die Einstellungen zeigen das unter *Bridge* als „liest … · nicht …“. Geprüft mit dem mitgelieferten Build `ffmpeg-9.0.2-lzs3` (darwin-arm64):
 
 | Format | Decoder im Build | Weg in lz-scopes |
 |---|---|---|
@@ -19,7 +19,7 @@ Stand 25.11.2026, JPEG XS/IPMX ergänzt 01.12.2026. Frage aus dem VB440-Vergleic
 
 ## JPEG XS
 
-**Decoder – nur optional:** `scripts/ffmpeg-build/build.sh` baut SVT-JPEG-XS 0.10.0 nur mit `LZS_FFMPEG_JPEGXS=1` mit (`--enable-libsvtjpegxs`, Revision mit Endung `jxs`; ffmpeg 9.0 verlangt `SvtJpegxs >= 0.10.0`). Der Standard- und Releasebau bleibt `lzs2` ohne JPEG XS, solange die Patentfrage unten offen ist. `ffmpeg-build.yml` hat dafür den Eingang `jpegxs` (Testbau aller fünf Ziele, `test/jpegxs.test.ts` mit `LZS_JPEGXS_REQUIRED=1`, wird nie veröffentlicht). Lizenz BSD-2-Clause-Patent, auf x86 dazu Googles cpuinfo (BSD-2-Clause); Texte in `licenses/ffmpeg/`, Einordnung in `ffmpeg-lizenz.md`. Ohne Decoder erkennt die Bridge -22-Flüsse trotzdem (SDP, Depacketizer, Paket-Timing) und meldet beim Öffnen „JPEG XS empfangen, aber der Decoder ist nicht in diesem ffmpeg-Bau“ (`st2110.noJpegxsDecoder`); `/api/health` zeigt JPEG XS als „nicht lesbar“.
+**Decoder – nur optional:** `scripts/ffmpeg-build/build.sh` baut SVT-JPEG-XS 0.10.0 nur mit `LZS_FFMPEG_JPEGXS=1` mit (`--enable-libsvtjpegxs`, Revision mit Endung `jxs`; ffmpeg 9.0 verlangt `SvtJpegxs >= 0.10.0`). Der Standard- und Releasebau bleibt `lzs3` ohne JPEG XS, solange die Patentfrage unten offen ist. `ffmpeg-build.yml` hat dafür den Eingang `jpegxs` (Testbau aller fünf Ziele, `test/jpegxs.test.ts` mit `LZS_JPEGXS_REQUIRED=1`, wird nie veröffentlicht). Lizenz BSD-2-Clause-Patent, auf x86 dazu Googles cpuinfo (BSD-2-Clause); Texte in `licenses/ffmpeg/`, Einordnung in `ffmpeg-lizenz.md`. Ohne Decoder erkennt die Bridge -22-Flüsse trotzdem (SDP, Depacketizer, Paket-Timing) und meldet beim Öffnen „JPEG XS empfangen, aber der Decoder ist nicht in diesem ffmpeg-Bau“ (`st2110.noJpegxsDecoder`); `/api/health` zeigt JPEG XS als „nicht lesbar“.
 
 **ST 2110-22 (RFC 9134):** `server/st2110/jpegxs.mjs`, eigener Depacketizer – ffmpegs `rtpdec` kennt `jxsv` nicht (im Quelltext von 9.0.2 nachgesehen).
 - SDP: `a=rtpmap:<pt> jxsv/90000` mit `packetmode`, `transmode`, `width`, `height`, `exactframerate`, `sampling`, `depth`, `colorimetry`, `TCS`, `RANGE`, `TP` (RFC 9134 §6, ST 2110-22). Ein Netz-Eingang mit einem solchen SDP öffnet den Depacketizer statt der 2110-20-Annahme (`receiver.mjs`).

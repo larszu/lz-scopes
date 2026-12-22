@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Plattform-macOS%20%7C%20Windows%20%7C%20Web-1D324F" alt="Plattformen" />
+  <img src="https://img.shields.io/badge/Plattform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Web-1D324F" alt="Plattformen" />
   <img src="https://img.shields.io/badge/Lizenz-propriet%C3%A4r%2C%20kostenlos%20nutzbar-5C6B85" alt="Lizenz" />
   <img src="https://img.shields.io/badge/node-%E2%89%A520-132040" alt="Node 20+" />
 </p>
@@ -55,6 +55,29 @@ Scopes, die messen statt schätzen: Waveform, Parade, Vectorscope, Histogramm, C
 
 Linux-Pakete, iPhone/iPad, Android und die Feinheiten: [Einzelheiten → Installation](docs/details.de.md#download-und-installation).
 
+## Systemanforderungen
+
+| | Anforderung |
+|---|---|
+| macOS | 13 Ventura oder neuer, Apple Silicon oder Intel (eine Universal-App). Electron 44, auf dem die App läuft, braucht macOS 13. |
+| Windows | 10 oder 11, x64. Für Windows auf ARM gibt es keinen Build. |
+| Linux x64 | glibc 2.38 oder neuer (Ubuntu 24.04, Debian 13, Fedora 39 oder neuer), wegen des mitgelieferten ffmpeg |
+| Linux arm64 | glibc 2.35 oder neuer (Raspberry Pi 5 mit 64-Bit-Raspberry-Pi-OS 12, Jetson mit JetPack 6, Ubuntu 22.04 oder neuer) |
+| Grafik | WebGL2 mit Float-Render-Targets (`EXT_color_buffer_float` oder `EXT_color_buffer_half_float`); fehlen sie, meldet die App das, statt Scopes zu zeichnen |
+| Prozessor, Arbeitsspeicher | Ein Minimum ist nicht gemessen. *Hilfe → Leistungstest* prüft Anzeige, Grafikkarte, Prozessor und ffmpeg auf dem eigenen Rechner und gibt ein Urteil. |
+| Web-Fassung | Ein aktueller Browser mit WebGL2 (Testbilder, Kamera, Bildschirm, Dateien) |
+
+Optionale Hardware und die Software, die sie braucht (nicht mitgeliefert, selbst zu installieren):
+
+| Gerät | Braucht | Geprüft |
+|---|---|---|
+| Blackmagic DeckLink / UltraStudio | Blackmagic Desktop Video | mit Hardware nicht geprüft; der Windows-Helfer ist nur kompiliert |
+| AJA KONA, Io, U-TAP | AJA-Treiber | mit Hardware nicht geprüft |
+| NDI®-Quellen | NDI-Runtime 6 | mit echten Quellen im Netz nicht geprüft |
+| Kameras, Capture-Karten (UVC, V4L2), Bildschirme | die Treiber des Systems | Windows und Linux auf echter Hardware: nicht geprüft |
+
+Die CI baut die App für macOS, Windows und Linux (x64 und arm64) und führt unter Linux die End-to-End-Tests und einen Starttest aus. Die offenen Hardware-Prüfungen sammelt [Issue #116](https://github.com/larszu/lz-scopes/issues/116).
+
 ## Schnellstart
 
 1. App starten – die erste Quelle ist ein Testbild. Erkannte DeckLink-, AJA- und NDI-Eingänge stehen oben unter *Gefunden* und sind mit einem Klick angelegt.
@@ -72,7 +95,7 @@ Tasten: `1`–`6` Layout · `Leertaste` Einfrieren bzw. Wiedergabe · `←`/`→
 - **Eingänge**: Kamera, Bildschirm, Datei (über die Brücke bis 16 bit, mit Transport), Ordner, RTSP, SRT, RTMP, NDI, der Windows-Bildschirm in HDR, DeckLink/UltraStudio, AJA (KONA, Io, U-TAP), SDI-VANC (SCTE 104, CEA-608/708 mit Untertiteln im Bild, Videotext OP-47/OP-42, EDH), ST 2110-20/-22 (JPEG XS)/-30/-40 und 2022-6/-7 als Software-Empfang, unter Linux mit Kernel- oder Hardware-Zeitstempeln (RGB/4:4:4/UHD; mit pcap, Paket-Timing-Panel, Generator, NMOS), DaVinci Resolve. Interlaced-Quellen mit Halbbild-Reihenfolge und Deinterlacing je Quelle.
 - **Richtig messen**: Y′CbCr unbeschnitten (Sub-Black, Super-White; DeckLink/AJA bei nativer Breite als v210 ohne ffmpeg), EBU R 103, PQ/HLG in cd/m², Log-Kurven der Hersteller, CST und LUTs je Quelle, Skala in %, 8/10 bit, nits oder Blenden.
 - **Kameras abgleichen**: Referenzkamera mit Geisterspur, Farbtafel-Match mit ΔE und Matrixvorschlag, Hautton aller Kameras in einem Vectorscope, Drift-Wächter, Green-Screen-Prüfung (Gleichmäßigkeit, Spill, Key-Qualität, Live-Key), Touch Shading über die [LZ Camera Bridge](https://github.com/larszu/lz-camera-bridge) oder ein selbst installiertes Bitfocus-Companion-Modul. Kamera-Farbabgleich, der die Kamera selbst nachstellt (Blackmagic REST, Panasonic- und Sony-CGI, Sony VISCA over IP in der Desktop-App, Bridge oder Anleitung), gegen eingebaute oder importierte Kartendefinitionen (JSON, lokal gespeichert).
-- **Im Betrieb**: Alarmrahmen je Panel mit Haltezeit, QC-Protokoll als CSV, Aufzeichnung mit Ringpuffer und synchroner Wiedergabe, Ausgabefenster für den zweiten Schirm, Steuerung über Companion.
+- **Im Betrieb**: Alarmrahmen je Panel mit Haltezeit, QC-Protokoll als CSV, HTML-/PDF-Bericht und SQLite-Datei, Aufzeichnung mit Ringpuffer und synchroner Wiedergabe, Ausgabefenster für den zweiten Schirm, Steuerung über Companion.
 - **Dazu**: *Hilfe → Leistungstest* (Darstellung, Grafikkarte, Prozessor, ffmpeg je Bild – mit Befund), Testbilder (SMPTE, PLUGE, Zonenplatte, HDR, LED-Wand), Display-Kalibrierung, Lichtmesser, Uhr und Timecode, Audio mit Lautheit, Surround-Stern, Stereofeld je Band, Schallpegel (dBA/dBC, Leq), RTA, ST 337 (Dolby E dekodieren, AC-3, E-AC-3 + JOC), Raum-Meter 7.1.4/9.1.6/22.2, A/V-Versatz über 24 h mit Sekundenzähler, Ereignisprotokoll (SNMP-Traps, automatisches pcap bei Ereignissen) und Prometheus-Metriken der Bridge.
 
 Jede Funktion im Einzelnen, mit dem, was an echter Hardware geprüft ist: **[docs/details.de.md](docs/details.de.md)**.
@@ -105,8 +128,35 @@ Ja. Die Web-Fassung unter https://larszu.github.io/lz-scopes/ arbeitet mit Testb
 **Kann ein Software-Waveform-Monitor ein Hardware-Scope ersetzen?**  
 LZ Scopes misst das dekodierte Bild in Software, auch unbeschnittenes Y′CbCr (Sub-Black, Super-White) bis 16 bit, HDR (PQ/HLG in cd/m²) und Log-Kurven. Was es zeigt, hängt von Quelle und Aufnahmeweg ab, und nicht jeder Eingang ist an echter Hardware bestätigt. Vor dem Einsatz an einer bestimmten Signalkette den Prüfstand in docs/details.de.md ansehen.
 
+## Bedienung und KI-Shading ab Version 1.20
+
+- **Ab 1.20.4** laufen bei DeckLink und UltraStudio die Scopes während der Aufnahme weiter. Der direkte Aufnahmeweg speichert Video ohne eingebetteten Ton. Wenn Encoder oder Laufwerk zu langsam sind, stoppt die betroffene Aufnahme mit einer Meldung.
+- Unter **Scopes → Touch Shading** öffnet **Kamera hinzufügen** das Formular. Wähle anschließend **Diese shaden** und schalte **Shading aktiv** ein. Zum Ausprobieren genügt **Simulator starten**. Ziehe die Titelleiste, um das Fenster zu verschieben. Ein Doppelklick setzt die Position zurück.
+- Alle Fenster und ältere Layouts verwenden festes Neutralgrau. Oben in den **Einstellungen** kannst du nach einem Bereich suchen. Esc leert die Suche. Bei DeckLink steht das Aufnahmeformat zwischen **Ringpuffer** und **Aufnahme** über den Einstellungen für die Vorschau. Schmale Panels zeigen die Quellennummer. Den Namen siehst du beim Darüberfahren oder in der Liste. Bei wenig Platz findest du „Quelle anheften“ und „Quellengruppe“ unter dem Zahnrad. Im CIE-Diagramm steht der Anteil außerhalb des Zielfarbraums unterhalb der Achsenbeschriftung.
+- Ziehe ein Panel am freien Teil der Kopfzeile. In der Mitte eines anderen Panels tauschen beide den Platz. Am Rand teilst du die Fläche. Esc bricht den Vorgang ab.
+- **1080i50** liefert 50 Halbbilder pro Sekunde. **25p** erzeugt ein Bild pro Halbbildpaar, **50p · Jedes Halbbild** nutzt beide Bewegungsphasen. Die Aufnahme und der Ringpuffer übernehmen die Auswahl in Quellauflösung. Das fps-Limit der Vorschau wirkt sich auf beide nicht aus. **Aus · Original** erhält die Halbbilder.
+
+- Unter **Bildinfos** schaltet **Technische Messwerte rechts einblenden** die Werte je Bildpanel um. Die Markierungen bleiben sichtbar. Bis zu neun Messpunkte können Namen tragen. Eine Farbmaske lässt sich mit einer gezeichneten Fläche kombinieren.
+- **Touch Shading** kann einen gewählten Eingang für [die lokale MCP-Anbindung](docs/ki-shading.md) freigeben. Die KI erhält erst mit **KI darf shaden** Schreibzugriff. Für den ersten Versuch eignet sich der Simulator.
+- Das schwebende Overlay lässt sich mit **⌘/Strg + Alt + O** ausblenden und mit **⌘/Strg + Alt + P** für Klicks durchlässig machen. NDI® gibt bei Bedarf ein sauberes Bild und das Messlayout getrennt aus.
+- Das enthaltene FFmpeg unterstützt RIST Simple und Main. Details zur Aufnahme, zu QC-Schwarzbalken, Alpha und den noch offenen Geräteprüfungen stehen im [Prüfbericht](docs/pruefbericht.md).
+
 ## Lizenz
 
-Proprietär, © 2026 Lars Zumpe, alle Rechte vorbehalten. Nutzung der veröffentlichten Builds ist kostenlos; Weiterverbreitung und abgeleitete Werke sind es nicht ([LICENSE](LICENSE)). Kein Open Source: der Code ist öffentlich zum Lesen. Fremdkomponenten behalten ihre Lizenzen ([THIRD_PARTY.md](THIRD_PARTY.md)), Logo und Signet sind Marke und nicht frei verwendbar.
+Proprietär, © 2026 Lars Zumpe, alle Rechte vorbehalten. Nutzung der veröffentlichten Builds ist kostenlos; Weiterverbreitung und abgeleitete Werke sind es nicht ([LICENSE](LICENSE)). Kein Open Source: der Code ist öffentlich zum Lesen. Fremdkomponenten behalten ihre Lizenzen ([THIRD_PARTY.md](THIRD_PARTY.md)); jeder Installer enthält die vollständige Liste als `THIRD_PARTY_NOTICES.md` ([erzeugt](THIRD_PARTY_NOTICES.md) mit `npm run notices`). Logo und Signet sind Marke und nicht frei verwendbar.
+
+**Edition (Free / Pro):** Free umfasst RTSP- und RTMP-Eingänge mit Waveform, Parade, Vektorskop und Histogramm. Alle anderen Eingänge (Kamera, Bildschirm, Dateien, SRT, Testbilder, SDI, NDI®, DeckLink, AJA, ST 2110), alle Funktionen der LZ Camera Bridge, HDR, CIE, Log/LUT, Kamera-Abgleich, QC-Log, Aufnahme und Fernsteuerung (Steuer-API, Companion) gehören zu Pro; Pro-Funktionen tragen ein leises Etikett „Pro“. **Die Lizenzpflicht ist noch aus: Bis zum Verkaufsstart läuft jede Funktion ohne Freischaltung.** Die Lizenzprüfung läuft offline (signierte Lizenzdatei, *Hilfe → Lizenz …*, kein Konto, keine Telemetrie); die Bridge prüft dieselben Funktionen wie die Oberfläche. Vorschau des späteren Verhaltens: `LZ_LIZENZPFLICHT=1` für Bridge/Desktop-App, `?lizenzpflicht=1` in der Seite. Die Web-Fassung lässt die Lizenzpflicht aus. Updates, Absturzverhalten und die Lizenzseite des Installers: [Einzelheiten → Updates, Abstürze, Lizenz](docs/details.de.md#updates-abstürze-lizenz).
 
 NDI® is a registered trademark of Vizrt NDI AB.
+
+### Direkter ColorChecker-Abgleich
+
+Scopes → Touch Shading → ColorChecker-Abgleich. Zwei Bildquellen und die
+verbundene Zielkamera auswählen. Classic 24 mit der Graureihe unten und Weiß
+links filmen. Die Pfeiltaste vertauscht beide Bilder. Steuerung vor jedem
+Start prüfen. Bei fehlender Erkennung die Ecken setzen. Abbrechen fordert
+die Ausgangswerte wieder an. Die Wirkung am Livebild prüfen.
+
+### Ein Eingang und gespeicherter Screenshot
+
+Im ColorChecker-Abgleich „1 Eingang · Screenshot“ wählen. Capture-Eingang, Referenzkamera und optional die Lichtstimmung angeben. Der Screenshot mit 24 Messwerten, Farbraum, Bittiefe und Zeit bleibt lokal im Profil. PNG exportiert nur das Bild. Den AUX jeweils auf die nächste Kamera schalten, Livebild und Bridge-Ziel bestätigen und automatisch abgleichen. „Nächste Kamera“ behält die Referenz. Die AUX-Belegung wird nicht erkannt.

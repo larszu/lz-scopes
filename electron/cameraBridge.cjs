@@ -13,11 +13,16 @@ const path = require('node:path');
 const fs = require('node:fs');
 const net = require('node:net');
 
-const PORT = 9700;
+// E2E profiles must never configure an operator's running camera bridge.
+const testPort = process.env.LZS_USER_DATA ? Number(process.env.LZS_TEST_CAMERA_PORT) : NaN;
+const isolated = Number.isInteger(testPort) && testPort > 1024 && testPort <= 65535;
+const PORT = isolated ? testPort : 9700;
 const COMPANION = { ws: 9701, http: 9702 };
 const bundle = path.join(__dirname, 'camera-bridge.cjs');
 
 let server = null;
+/** @type {{ sperre?: () => { message: string } | null }} */
+let gate = {};
 /** @type {{ state: 'off' | 'running' | 'external' | 'missing' | 'busy' | 'failed', port: number, version: string, message?: string, configDir?: string }} */
 let status = { state: 'off', port: PORT, version: '' };
 
@@ -26,17 +31,17 @@ function bundleVersion() {
 }
 
 /** Can a server listen on `port` (all interfaces, like the bridge)? */
-function portFree(port) {
+function portFree(port, host) {
   return new Promise((ok) => {
     const s = net.createServer();
     s.once('error', () => ok(false));
     s.once('listening', () => s.close(() => ok(true)));
-    s.listen(port);
+    s.listen(port, host);
   });
 }
 /** `port` when free, else one the system picks. */
 async function freeOr(port) {
-  if (await portFree(port)) return port;
+  if (port && await portFree(port, '127.0.0.1') && await portFree(port)) return port;
   return new Promise((ok) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => ok(p)); }); s.on('error', () => ok(0)); });
 }
 
@@ -57,11 +62,18 @@ function hasCameras(configDir) {
 let starting = null;
 /** Start (once); resolves to the status. */
 function start(configDir) {
-  if (server || status.state === 'external') return Promise.resolve(status);
+  // Free/Pro (server/lizenz.mjs): Pro function camera-bridge; nothing starts while it is locked
+  const lock = gate.sperre?.();
+  if (lock && !server) return Promise.resolve({ ...status, state: 'failed', message: lock.message });
+  // Another application can close its bridge at any time. Recheck the port on an
+  // explicit start/reconnect instead of caching an external listener forever.
+  if (server) return Promise.resolve(status);
   starting ??= (async () => {
     const version = bundleVersion();
     if (!fs.existsSync(bundle)) { status = { state: 'missing', port: PORT, version }; return status; }
-    if (!(await portFree(PORT))) {
+    // On macOS a wildcard IPv6 listen can succeed alongside a loopback IPv4
+    // service. Check the same IPv4 address that the health request uses as well.
+    if (!(await portFree(PORT, '127.0.0.1')) || !(await portFree(PORT))) {
       status = (await whoIsThere(PORT)) === 'bridge'
         ? { state: 'external', port: PORT, version }
         : { state: 'busy', port: PORT, version };
@@ -73,7 +85,7 @@ function start(configDir) {
       // constructor on, and a taken port there would end the main process
       const ports = { ws: await freeOr(COMPANION.ws), http: await freeOr(COMPANION.http) };
       const { BridgeServer } = require(bundle);
-      const s = new BridgeServer(PORT, ports, { persist: true, configDir, nmosPort: 8640, nmosHost: 'auto', announce: true });
+      const s = new BridgeServer(PORT, ports, { persist: true, configDir, nmosPort: await freeOr(isolated ? 0 : 8640), nmosHost: 'auto', announce: !isolated });
       // errors of the listening sockets (port taken in the meantime …) become a status, not a crash
       const fail = (e) => { status = { state: 'failed', port: PORT, version, message: e && e.message ? e.message : String(e), configDir }; };
       s.httpServer?.on('error', fail);
@@ -100,8 +112,10 @@ function stop() {
  * IPC for the page (preload: lzsDesktop.cameraBridge) and the start at launch when cameras exist.
  * @param {import('electron').IpcMain} ipcMain
  * @param {import('electron').App} app
+ * @param {{ sperre?: () => { message: string } | null }} [lizenz] Free/Pro gate of the app
  */
-function setupCameraBridge(ipcMain, app) {
+function setupCameraBridge(ipcMain, app, lizenz = {}) {
+  gate = lizenz;
   const configDir = path.join(app.getPath('userData'), 'camera-bridge');
   ipcMain.handle('lzs:camera-bridge-status', () => status);
   ipcMain.handle('lzs:camera-bridge-start', () => start(configDir));

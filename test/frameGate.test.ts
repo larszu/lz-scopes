@@ -25,6 +25,20 @@ describe('FrameGate (helper → ffmpeg, feedback 11/2026)', () => {
     expect(maxAge).toBeLessThanOrEqual(90);
   });
 
+  it('unblocks a DeckLink filter needing three frames without flooding a slow pipe', () => {
+    let now = 0;
+    const g = new FrameGate({ fps:25,lookahead:2,now:()=>now });
+    g.offer(); g.offer();
+    now = 120; expect(g.offer()).toBe('busy');
+    now = 160; expect(g.offer()).toBe('write');
+    now = 320; expect(g.offer()).toBe('write');
+    now = 500; expect(g.offer()).toBe('busy');
+    expect(g.inFlight).toBe(4);
+    g.done(); g.done(); g.done();
+    expect(g.offer()).toBe('write');
+    expect(g.inFlight).toBe(2);
+  });
+
   it('thins 50 fps out to a 25 fps cap evenly, without counting losses', () => {
     const g = new FrameGate({ fps: 50, limit: 25 });
     const r = Array.from({ length: 10 }, () => { const o = g.offer(); if (o === 'write') g.done(); return o; });
@@ -38,5 +52,6 @@ describe('FrameGate (helper → ffmpeg, feedback 11/2026)', () => {
     g.offer(); g.offer();
     t = 500; expect(g.offer()).toBe('busy');
     t = 1200; expect(g.offer()).toBe('write');
+    expect(g.stalls).toBe(1);
   });
 });

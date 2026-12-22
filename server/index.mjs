@@ -27,8 +27,10 @@ import { FrameAssembler } from './frames.mjs';
 import { cropFilter, cropPixels as tileCropPixels, parseCrop, parseTiles, tileGraph, tileMagic, tileOutputArgs } from './tiles.mjs';
 import { BRIDGE_COMMANDS, COMMANDS, controlAccess, isLoopback as isLoopbackAddr, validateCommand } from './control.mjs';
 import { applyDecodeOverride, deviceInputArgs, deviceOptions, formatListArgs, parseDeviceUrl, parseFormatList, pickPixfmt } from './devices.mjs';
+import { ristInput, ristCounters } from './rist.mjs';
+import { sendNdi } from './ndi-output.mjs';
 import { helperList, helperPath, startHelperStream } from './helper-input.mjs';
-import { interlaceInfo, interlaceOptions, interlacePlan, probeFieldOrder } from './interlace.mjs';
+import { interlaceInfo, interlaceOptions, interlacePlan, probeFieldOrder, scanRates } from './interlace.mjs';
 import { resolveFolder, startFolderStream, watchRoots } from './folder.mjs';
 import { resolveStatus } from './resolve.mjs';
 import { createPlaybackWatch } from './resolveWatch.mjs';
@@ -93,10 +95,11 @@ export function ffprobeCandidates(ffmpegs, env = process.env) {
 
 // Only network inputs plus the built-in test pattern. No local files, no ffmpeg
 // option injection: the URL is passed as a single argv element, never via a shell.
-const ALLOWED = /^(rtsps?|rtmps?|rtp|udp|srt|http|https|tcp):\/\//i;
+const ALLOWED = /^(rtsps?|rtmps?|rtp|udp|srt|rist|http|https|tcp):\/\//i;
 const TEST_PATTERNS = {
   'test:bars': 'smptehdbars=size=1920x1080:rate=25',
-  'test:ramp': 'gradients=size=1920x1080:rate=25:c0=black:c1=white:x0=0:y0=0:x1=1919:y1=0:type=linear',
+  // FFmpeg rotates gradients by default. Keep the calibration ramp stationary.
+  'test:ramp': 'gradients=size=1920x1080:rate=25:c0=black:c1=white:x0=0:y0=0:x1=1919:y1=0:type=linear:speed=0',
   'test:testsrc': 'testsrc2=size=1920x1080:rate=25',
   'test:colors': 'rgbtestsrc=size=1920x1080:rate=25',
 };
@@ -135,7 +138,7 @@ export function validateInput(url) {
   if (url.startsWith('st2110:')) return parseSt2110Url(url) ? null : bmsg('st2110.badUrl', 'Invalid st2110: source (SDP or audio=/anc= with address:port)');
   if (MEDIA_URL.test(url)) return mediaFile(url) ? null : bmsg('media.notReleased', 'File no longer released – open it again');
   if (url.startsWith('-')) return bmsg('input.invalid', 'Invalid source');
-  if (!ALLOWED.test(url)) return bmsg('input.scheme', 'Only rtsp://, rtsps://, rtmp://, rtp://, udp://, srt://, tcp://, http(s)://, resolve: or test:*');
+  if (!ALLOWED.test(url)) return bmsg('input.scheme', 'Only rtsp://, rtsps://, rtmp://, rtp://, udp://, srt://, rist://, tcp://, http(s)://, resolve: or test:*');
   return null;
 }
 
@@ -221,7 +224,7 @@ export function recordAudioMap(url, { soundInProcess }) {
   if (url in TEST_PATTERNS) return soundInProcess ? '1:a:0' : null;
   const d = parseDevice(url);
   if (d) return soundInProcess && d.audio !== null ? audioMap(url) : null;
-  return /^(rtsps?|rtmps?|rtp|udp|srt|http|https|tcp):\/\//i.test(url) ? '0:a:0?' : null;
+  return /^(rtsps?|rtmps?|rtp|udp|srt|rist|http|https|tcp):\/\//i.test(url) ? '0:a:0?' : null;
 }
 
 function inputArgs(url, transport, { audio = false, video = true, device = {}, clip = null } = {}) {
@@ -241,7 +244,7 @@ function inputArgs(url, transport, { audio = false, video = true, device = {}, c
   // low latency: no reorder queue, no demuxer delay (the probe already ran separately)
   if (/^rtsps?:/i.test(url)) a.push('-rtsp_transport', transport === 'udp' ? 'udp' : 'tcp', '-timeout', '5000000', '-reorder_queue_size', '0', '-max_delay', '0');
   else a.push('-rw_timeout', '5000000');
-  return [...a, '-i', url];
+  return [...a,...ristInput(url)];
 }
 
 /** First audio stream from ffmpeg's input banner: `Audio: aac (LC), 48000 Hz, stereo, fltp`. */
@@ -323,7 +326,12 @@ async function probe(url, transport, device = {}) {
       audio: { codec: 'lavfi', sampleRate: 48000, channels: 2, layout: 'stereo' },
     };
   }
-  const ffmpegs = ffmpegCandidates();
+  const rist = /^rist:/i.test(url);
+  const ffmpegs = rist ? [await ffmpegFor(url)].filter(Boolean) : ffmpegCandidates();
+  if (rist && !ffmpegs.length) {
+    const problem = noFfmpegMessage(url);
+    throw new BridgeError(problem.code,problem.message);
+  }
   const probes = ffprobeCandidates(ffmpegs);
   if (!probes.length) {
     for (const ffmpeg of ffmpegs) {
@@ -342,7 +350,7 @@ async function probe(url, transport, device = {}) {
     'stream=codec_type,width,height,codec_name,avg_frame_rate,r_frame_rate,color_transfer,color_primaries,color_space,color_range,pix_fmt,field_order,sample_rate,channels,channel_layout,start_time,duration:stream_tags=timecode:format=duration:format_tags=timecode',
     '-of', 'json'];
   if (/^rtsps?:/i.test(url)) a.push('-rtsp_transport', transport === 'udp' ? 'udp' : 'tcp');
-  a.push('-i', inputPath(url));
+  a.push(...ristInput(inputPath(url)));
   return new Promise((ok, fail) => {
     const p = spawn(FFPROBE, a, { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
@@ -403,7 +411,7 @@ export function decodeParams(info) {
  */
 export function yuvParams(info, decodeMatrix, decodeRange) {
   const pf = String(info.pixFmt ?? '');
-  if (/^(rgb|bgr|gbr|argb|abgr|0rgb|0bgr|x2rgb|x2bgr|pal8)/.test(pf)) {
+  if (/^(rgb|bgr|gbr|argb|abgr|0rgb|0bgr|x2rgb|x2bgr|pal8|yuva|ayuv)/.test(pf)) {
     return { yuv: false, ...field('note', bmsg('yuv.rgbSource', `Source is R′G′B′ (${pf}) – Y′CbCr path not possible, 16 bit R′G′B′`, { pixFmt: pf })) };
   }
   const bits = Number(/p(\d+)(le|be)?$/.exec(pf)?.[1] ?? /^(?:gray|y)(\d+)/.exec(pf)?.[1] ?? 8) || 8;
@@ -584,11 +592,16 @@ export class PtsTracker {
 export { packetHeader, AudioPacketizer } from './proto2.mjs';
 import { packetHeader, AudioPacketizer } from './proto2.mjs';
 import { benchFfmpeg } from './bench.mjs';
+// Free/Pro (lz-lizenz): the bridge checks the same functions as the page, so the API cannot go round it
+import { sperre, funktionFuerUrl } from './lizenz.mjs';
+import { ladeDatei as ladeLizenz, einspielen as lizenzEinspielen, status as lizenzStatus, lizenzText } from './lizenzDatei.mjs';
 
 async function startStream(ws, params) {
   const url = params.get('url') ?? '';
   const problem = validateInput(url);
   if (problem) return fail(ws, problem);
+  const lock = sperre(funktionFuerUrl(url));
+  if (lock) return fail(ws, lock);
   if (url === 'resolve:') return startResolve(ws, params);
   if (url.startsWith('decklink:')) return startDeckLink(ws, params, url);
   if (url.startsWith('aja:')) return startAja(ws, params, url);
@@ -640,9 +653,11 @@ async function startStream(ws, params) {
   // Transport on the file path (#191, server/clip.mjs): a clip is played, paused, stepped and
   // scrubbed like in the browser path. A still has nothing to play, a live source nothing to seek.
   const file = mediaFile(url);
+  const fieldPlan = video ? interlacePlan(probeFieldOrder(info.fieldOrder), interlaceOptions(params)) : interlacePlan(null);
+  const rates = scanRates(fieldPlan, info.fps, fpsLimit);
   const clip = file && !file.still && video
     ? new ClipTransport({
-      duration: info.duration, fps: fpsLimit || info.fps,
+      duration: info.duration, fps: rates.preview,
       send: (m) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); },
       relaunch: () => relaunch(),
     })
@@ -660,7 +675,6 @@ async function startStream(ws, params) {
   // (swscale interl) so the two fields of a frame are not blended vertically; the frame itself
   // stays one picture (both fields woven). Per source: field order forced, or de-interlaced with
   // bwdif on the full picture before the scaler.
-  const fieldPlan = video ? interlacePlan(probeFieldOrder(info.fieldOrder), interlaceOptions(params)) : interlacePlan(null);
   if (fieldPlan.interl) vf[0] = vf[0].replace(/^scale=([^,]*)/, 'scale=$1:interl=1');
   // tile pictures (#217): same scaler options, own size; asked for with `tiles` (also empty: the
   // page may add tiles later, and their frames need the proto-2 header)
@@ -670,7 +684,7 @@ async function startStream(ws, params) {
   let tiles = parseTiles(tileSpec);
   if (cropPx) vf.unshift(cropFilter(cropPx));
   if (fieldPlan.filter) vf.unshift(fieldPlan.filter);
-  if (fpsLimit) vf.push(`fps=${fpsLimit}`);
+  if (fpsLimit && (!rates.full || fpsLimit < rates.full)) vf.push(`fps=${fpsLimit}`);
   // time code of every source frame (before scale/fps): showinfo side data, see ShowinfoTracker
   const wantTc = video && params.get('tc') !== '0';
   if (wantTc) vf.unshift('showinfo=checksum=0');
@@ -679,7 +693,7 @@ async function startStream(ws, params) {
   // 1080p frame, therefore only on request.
   const wantSignal = video && params.get('signal') === '1';
   if (wantSignal) vf.unshift(SIGNALSTATS_VF);
-  // srt:// needs an ffmpeg with libsrt (the shipped one has it)
+  // srt:// needs an ffmpeg with libsrt (the shipped one has it), rist:// one with librist (#304)
   const ffmpeg = await ffmpegFor(url);
   if (!ffmpeg) return fail(ws, noFfmpegMessage(url));
 
@@ -697,7 +711,7 @@ async function startStream(ws, params) {
   // pts=1: picture headers even without sound – fixed playout delay in the client (#244)
   const proto = wantAudio || h264 || tileCapable || params.get('pts') === '1' ? 2 : 1;
   const { audio: _probed, ...videoInfo } = info;
-  const msg = { type: 'info', ...videoInfo, decodeMatrix, sourceWidth: info.width, sourceHeight: info.height, sourceFps: info.fps, width, height, depth: outDepth, fps: video ? (fpsLimit || info.fps) : 0 };
+  const msg = { type: 'info', ...videoInfo, decodeMatrix, sourceWidth: info.width, sourceHeight: info.height, sourceFps: info.fps, width, height, depth: outDepth, fps: video ? rates.preview : 0 };
   Object.assign(msg, interlaceInfo(fieldPlan));
   if (cropPx) msg.crop = [cropPx.x, cropPx.y, cropPx.w, cropPx.h];
   if (tileCapable) msg.tiles = true;
@@ -743,15 +757,18 @@ async function startStream(ws, params) {
   };
 
   // own reception: the sound needs a second ffmpeg with its own session ('split')
+  let ristStats;
+  const onRist = /^rist:/i.test(url) ? ristCounters(s => { ristStats = s; }) : null;
   let sent = 0, dropped = 0, frameNo = 0, stderr = '', closed = false, split = process.env.LZS_AUDIO_SPLIT === '1' || !!own;
   const procs = new Set();
   // local recording (server/recorder.mjs): a second output of this ffmpeg; toggling restarts it
   let current = null, restarting = false, recAudio = null;
   const recorder = video ? new StreamRecorder({
     url, ffmpeg, ffprobe: ffprobeCandidates([ffmpeg])[0] ?? '', allowed: ws.recordAllowed === true, roots: () => RECORD_ROOTS, clock: clockNow,
+    pro: () => sperre('aufnahme'),
     send: (m) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); },
     restart: () => restart(),
-    media: () => ({ width: info.width, height: info.height, fps: info.fps, codec: info.codec, audioMap: recAudio }),
+    media: () => ({ width: info.width, height: info.height, fps: rates.full, filter: fieldPlan.filter, codec: info.codec, audioMap: recAudio }),
   }) : null;
   ws.on('message', (data, isBinary) => {
     if (isBinary) return;
@@ -886,7 +903,7 @@ async function startStream(ws, params) {
     const tileFd = 4 + rec.pipes;
     const tileArgs = tilePlan ? ['-filter_complex', tilePlan.graph, ...tileOutputArgs(outs, tilePixFmt, tileFd, paused ? 1 : 0)] : [];
     const args = ffmpegArgs({ url, transport, vf: vf.join(','), depth, video, audio: sound ? mode : 'none', pts: withPts, device, pixFmt: yp?.yuv ? 'ayuv64le' : '', log: wantTc || wantSignal ? 'level+info' : 'error',
-      codec: h264 ? 'h264' : 'raw', gop: Math.max(10, Math.round((fpsLimit || info.fps || 25) * 2)), ownInput: own?.inputArgs ?? null, extra: [...rec.args, ...tileArgs], clip: clipIn });
+      codec: h264 ? 'h264' : 'raw', gop: Math.max(10, Math.round((rates.preview || 25) * 2)), ownInput: own?.inputArgs ?? null, extra: [...rec.args, ...tileArgs], clip: clipIn });
     pts = withPts ? new PtsTracker(audioInfo.sampleRate, (index, t) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'apts', index, pts: t })); }) : null;
     const t0 = Date.now();
     let audioBytes = 0;
@@ -903,6 +920,7 @@ async function startStream(ws, params) {
       const sig = wantSignal ? new SignalstatsTracker((m) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'signal', ...m })); }) : null;
       p.stderr.on('data', (d) => {
         const text = String(d);
+        onRist?.(text);
         tc?.push(text);
         // the metadata lines are ours; what is left over is an error and belongs in the tail
         const rest = sig ? sig.push(text).join('\n') : text;
@@ -972,6 +990,7 @@ async function startStream(ws, params) {
     if (stampAges.length) { st.stampAge = ageStats(stampAges); stampAges.length = 0; }
     if (packetizer) Object.assign(st, { audioSent: packetizer.packets, audioDropped: 0, audioGaps: 0, audioSplit: split, pts: !!pts });
     if (own) st.rtp = own.report();
+    if (ristStats) st.rist = ristStats;
     if (recorder?.active) st.rec = recorder.status();
     if (recorder?.ringActive) st.ring = recorder.ringStatus();
     ws.send(JSON.stringify(st));
@@ -1433,7 +1452,7 @@ function startSt2110Named(ws, id) {
 /** Recorder factory for the helper inputs (DeckLink, AJA, NDI): encoded recording, no sound. */
 function helperRecorder(ws, url, ffmpeg) {
   return ({ restart, media }) => new StreamRecorder({
-    url, ffmpeg, ffprobe: ffprobeCandidates([ffmpeg])[0] ?? '', allowed: ws.recordAllowed === true, roots: () => RECORD_ROOTS, clock: clockNow, restart, media,
+    url, ffmpeg, ffprobe: ffprobeCandidates([ffmpeg])[0] ?? '', allowed: ws.recordAllowed === true, roots: () => RECORD_ROOTS, clock: clockNow, restart, media, pro: () => sperre('aufnahme'),
     send: (m) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); },
   });
 }
@@ -1443,7 +1462,7 @@ function fail(ws, m) {
   if (ws.readyState === ws.OPEN) { ws.send(JSON.stringify({ type: 'error', ...toMsg(m) })); ws.close(); }
 }
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2' };
+const MIME = { '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2' };
 
 // ---- event log and Prometheus (#239, server/eventlog.mjs, server/metrics.mjs)
 const EVENTS = new EventLog({ max: 2000 });
@@ -1530,6 +1549,35 @@ function handleOps(req, res, path) {
   return res.end(JSON.stringify({ max: EVENTS.max, total: EVENTS.total, events: list }));
 }
 
+/** Config directory of the licence file (startBridge), undefined without one. */
+let LIZENZ_DIR;
+
+/**
+ * GET /api/lizenz: edition, licence duty, licence number and update period (no buyer data).
+ * POST /api/lizenz (text of a .lzlizenz file): check and keep it; only from this computer or with
+ * the control token, like recording.
+ */
+function handleLizenz(req, res) {
+  const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
+  if (req.method === 'GET') {
+    res.setHeader('access-control-allow-origin', '*');
+    // the licence file itself only to the local app (same origin) or with the control token
+    const text = accessProblem(req) ? '' : lizenzText();
+    return send(200, { ...lizenzStatus(), ...(text ? { text } : {}) });
+  }
+  if (req.method !== 'POST') return send(405, { ok: false, error: 'GET or POST' });
+  const bad = accessProblem(req);
+  if (bad) return send(bad.status, { ok: false, error: bad.error });
+  let body = '';
+  req.on('data', (d) => { body += d; if (body.length > 64 * 1024) req.destroy(); });
+  req.on('end', async () => {
+    try {
+      const e = await lizenzEinspielen(body, LIZENZ_DIR);
+      send(200, { ok: e.gueltig, grund: e.grund, status: lizenzStatus() });
+    } catch (e) { send(500, { ok: false, error: String(e?.message ?? e) }); }
+  });
+}
+
 const server = createServer((req, res) => {
   const path = new URL(req.url ?? '/', 'http://x').pathname;
   if (path === '/allow') return handleAllow(req, res);
@@ -1557,14 +1605,23 @@ const server = createServer((req, res) => {
   if (path === '/api/health') {
     // which ffmpeg runs, read from the binary: origin, version, licence, SRT (UI: Bridge, output menu)
     const cands = ffmpegCandidates();
-    return Promise.all([ffmpegInfo(cands[0]), ffmpegFor('srt://x', cands)]).then(async ([ffmpeg, srtBin]) => {
+    return Promise.all([ffmpegInfo(cands[0]), ffmpegFor('srt://x', cands), ffmpegFor('rist://x', cands)]).then(async ([ffmpeg, srtBin, ristBin]) => {
       res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
       const srt = srtBin && srtBin !== ffmpeg?.path ? await ffmpegInfo(srtBin) : null;
-      res.end(JSON.stringify({ ok: true, name: 'lz-scopes-bridge', patterns: Object.keys(TEST_PATTERNS), ffmpeg, ...(srt ? { ffmpegSrt: srt } : {}) }));
+      res.end(JSON.stringify({ ok: true, name: 'lz-scopes-bridge', patterns: Object.keys(TEST_PATTERNS), ffmpeg, ...(srt ? { ffmpegSrt: srt } : {}), ...(ristBin ? { ffmpegRist: await ffmpegInfo(ristBin) } : {}) }));
     });
   }
   const mj = /^\/out\/([\w-]+)\.mjpeg$/.exec(path);
   if (mj) return serveMjpeg(mj[1], res);
+  if (path === '/api/lizenz') return handleLizenz(req, res);
+  // Free/Pro: whole areas of the API that belong to one Pro function
+  const proArea = path === '/api/companion' || path.startsWith('/api/companion/') ? 'companion'
+    : path === '/api/camera-bridges' ? 'camera-bridge'
+      : path === '/api/qc/sqlite' ? 'qc-log'
+        : path.startsWith('/api/st2110') ? 'st2110'
+          : path === '/api/decklink/reference' ? 'decklink' : null;
+  const proLock = sperre(proArea);
+  if (proLock) { res.writeHead(403, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); return res.end(JSON.stringify({ ok: false, error: proLock.message, code: proLock.code, params: proLock.params })); }
   if (path === '/api/companion' || path.startsWith('/api/companion/')) return companionHttp(companion(), accessProblem)(req, res, path);
   if (path === '/api/camera-bridges') {
     // LZ Camera Bridges found via DNS-SD (server/cameraBridges.mjs) – names and addresses only
@@ -1619,6 +1676,24 @@ const server = createServer((req, res) => {
   }
   if (path === '/api/aja') {
     ajaStatus().then((st) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(st)); });
+    return;
+  }
+  if (path === '/api/qc/sqlite' && req.method === 'POST') {
+    // QC events as a SQLite file (#303); JSON only, like the control API (no CORS preflight for foreign pages)
+    const bad = accessProblem(req);
+    const fail = (status, error) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: false, error })); };
+    if (bad) return fail(bad.status, bad.error);
+    if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return fail(415, 'Content-Type: application/json');
+    let body = '';
+    req.on('data', (d) => { body += d; if (body.length > 32 * 1024 * 1024) req.destroy(); });
+    req.on('end', async () => {
+      try {
+        const m = JSON.parse(body);
+        const { buildQcDb } = await import('./qcdb.mjs');
+        const db = buildQcDb(m.run ?? {}, Array.isArray(m.events) ? m.events : []);
+        res.writeHead(200, { 'content-type': 'application/vnd.sqlite3', 'content-length': db.length }); res.end(db);
+      } catch (e) { fail(500, String(e?.message ?? e)); }
+    });
     return;
   }
   if (path === '/api/decklink') {
@@ -1913,6 +1988,7 @@ const controlState = () => {
 };
 /** state per app connection (named windows, #238); `appState` is the main window's */
 const states = new Map();
+const ndiWss = new WebSocketServer({ noServer:true, perMessageDeflate:false, maxPayload:1920*1080*4 });
 const meterWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 4 * 1024 * 1024 });
 /** MediaRecorder chunks of browser sources (server/recorder.mjs) */
 const uploadWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
@@ -1949,10 +2025,15 @@ export function sendToApp(command, timeoutMs = 4000, win = '') {
 }
 
 async function runControl(raw) {
+  // remote control (control API, Bitfocus Companion) is Pro
+  const lock = sperre('companion');
+  if (lock) return { status: 403, body: { ok: false, error: lock.message, code: lock.code } };
   const v = validateCommand(raw);
   if (!v.ok) return { status: 400, body: { ok: false, error: v.error } };
   // ST 2110 generators live in the bridge (server/st2110/service.mjs): no main window needed
   if (BRIDGE_COMMANDS.includes(v.command.cmd)) {
+    const lock2110 = sperre('st2110');
+    if (lock2110) return { status: 403, body: { ok: false, error: lock2110.message, code: lock2110.code } };
     try { return { status: 200, body: { ok: true, result: await st2110().generators.control(v.command), state: controlState() } }; } catch (e) { return { status: 422, body: { ok: false, error: e.message, state: controlState() } }; }
   }
   // `window` picks the target window of the app and is not part of the command the window sees
@@ -2041,6 +2122,11 @@ server.on('upgrade', (req, socket, head) => {
     }
     return ctlWss.handleUpgrade(req, socket, head, (ws) => ctlWss.emit('connection', ws, req));
   }
+  if (path === '/ndi-out') {
+    const problem = controlAccess({ remote:req.socket.remoteAddress, origin:req.headers.origin, host:req.headers.host });
+    if (problem || !req.headers.origin || sperre('ndi')) return socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+    return ndiWss.handleUpgrade(req,socket,head, ws => sendNdi(ws,new URL(req.url,'http://x').searchParams,helperPath('lz-ndi')));
+  }
   if (path === '/meter') {
     // spotread drives measuring hardware: only the local app (same origin, loopback)
     const problem = controlAccess({ remote: req.socket.remoteAddress, origin: req.headers.origin, host: req.headers.host });
@@ -2055,7 +2141,7 @@ server.on('upgrade', (req, socket, head) => {
   }
   if (path === '/record-upload') {
     const allowed = !accessProblem(req);
-    return uploadWss.handleUpgrade(req, socket, head, (ws) => handleUploadSocket(ws, new URL(req.url ?? '', 'http://x').searchParams, { roots: RECORD_ROOTS, allowed }).catch(() => ws.close()));
+    return uploadWss.handleUpgrade(req, socket, head, (ws) => handleUploadSocket(ws, new URL(req.url ?? '', 'http://x').searchParams, { roots: RECORD_ROOTS, allowed, pro: () => sperre('aufnahme') }).catch(() => ws.close()));
   }
   const target = path === '/stream' ? wss : path === '/out' ? outWss : null;
   if (!target) return socket.destroy();
@@ -2114,6 +2200,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
   if (configDir) OPS = new OpsConfig({ file: join(configDir, 'events.json'), start: cliOps() });
   OPS.on(applyOps);
   if (configDir && !ST2110) ST2110 = hookSt2110(new St2110Service({ dir: join(configDir, 'st2110') }));
+  LIZENZ_DIR = configDir;
   if (configDir && !COMPANION) COMPANION = new CompanionRegistry({ configDir, modulesDir: process.env.LZS_COMPANION_MODULES || undefined });
   DEV = dev;
   LISTEN_HOST = host;
@@ -2121,6 +2208,8 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
     server.once('error', fail);
     server.listen(port, host, async () => {
       const p = server.address().port;
+      // licence file of this bridge (<configDir>/lizenz.lzlizenz) and LZ_LIZENZPFLICHT
+      await ladeLizenz(configDir).catch((e) => console.warn(`licence not read: ${e.message}`));
       // the iPhone/iPad app finds a bridge that listens on the network via Bonjour (server/bonjour.mjs)
       const mdns = await announce({ port: p, host });
       applyOps();

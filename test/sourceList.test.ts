@@ -28,7 +28,8 @@ describe('shortFormat', () => {
     expect(shortFormat({ width: 0, height: 0 })).toBe('');
     expect(shortFormat({ width: 960, height: 540 })).toBe('960×540');
     expect(shortFormat({ width: 960, height: 540, info: { sourceHeight: 1080, sourceFps: 25 } })).toBe('1080p25');
-    expect(shortFormat({ width: 960, height: 540, info: { sourceHeight: 1080, sourceFps: 29.97, interlaced: true } })).toBe('1080i29.97');
+    expect(shortFormat({ width: 960, height: 540, info: { sourceHeight: 1080, sourceFps: 29.97, interlaced: true } })).toBe('1080i59.94');
+    expect(shortFormat({ width: 960, height: 540, info: { sourceHeight: 1080, sourceFps: 25, fps: 50, interlaced: true } })).toBe('1080i50');
   });
 });
 

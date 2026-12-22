@@ -58,17 +58,20 @@ for (const scheme of ['dark', 'light'] as const) {
       await page.screenshot({ path: join(SHOTS, `${tag}-main.png`) });
       await noHorizontalScroll(page);
 
-      // header: settings, freeze, sources toggle always; layout presets directly or in the overflow menu
-      for (const sel of ['#settings-btn', '#freeze', '#toggle-side']) { await expect(page.locator(sel)).toBeVisible(); await inViewport(page, sel); }
+      // header: settings, freeze, sources toggle and the layout button always; the scale moves into the overflow menu
+      for (const sel of ['#settings-btn', '#freeze', '#toggle-side', '#laybtn']) { await expect(page.locator(sel)).toBeVisible(); await inViewport(page, sel); }
       if (w <= 1000) {
-        await expect(page.locator('#layouts')).toBeHidden();
         await page.locator('#bar-more .pop-trigger').click();
-        await expect(page.locator('#bar-more .popover .layout-seg')).toBeVisible();
         await expect(page.locator('#bar-more .popover .unit-seg')).toBeVisible();
         await page.waitForTimeout(400); // opening transition (4 px slide)
         await inViewport(page, '#bar-more .popover');
         await page.keyboard.press('Escape');
-      } else await expect(page.locator('#layouts .layout-seg')).toBeVisible();
+      }
+      // everything about layouts sits in one dialog, the arrangements included
+      await page.locator('#laybtn').click();
+      await expect(page.locator('#laybody .layout-seg button[data-layout]')).toHaveCount(8);
+      await inViewport(page, '#laymenu');
+      await page.keyboard.press('Escape');
       // phones and narrow windows: the panels as tabs of one group
       if (w <= 640) expect(await page.locator('#dock.compact').count()).toBe(1);
       else expect(await page.locator('#dock.compact').count()).toBe(0);

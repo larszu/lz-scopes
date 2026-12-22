@@ -18,7 +18,7 @@ import { LUT_EXTENSIONS, LUTS, addLutFile, ensureLut, lutListeners, recentLuts }
 import { BBC_LUTS, BBC_LUT_REPO, LUT_SOURCES, bbcLutMismatch, bbcLutName, loadBbcLut, type BbcLut } from './lutLibrary';
 import { CHANNEL_PAIRS, DIAMOND_SPLIT, DIAMOND_ZOOMS, SCOPE_LABELS, diamondZoomView, parseScopeMenu, type DiamondZoom, scopeMenu, scopeMenuValue, isAudio, isWaveform, plotRect, vectorBands, type ScopeType, type Unit, type VectorTarget, WAVE_ZOOM_LABELS, channelsOf, waveLevel, type WaveZoom } from './graticule';
 import { inBox, legendPosAt, nearSplit, splitAt, splitPos } from './overlayDrag';
-import { DEFAULT_SKIN, ROI_CLOSE, contentRect, panelFrame, legendBoxes, defaultPanel as panel, drawPanel, frameSamples, panelSignature, resetFocusPeak, skinSources, chartSources, driftSources, tilePlan, panelView, is3d, rotate3d, roiCloseBox, setPanelView, viewLimits, waveRangeOf, type DrawOptions, type PanelState, type Tint } from './panel';
+import { DEFAULT_SKIN, ROI_CLOSE, canSmooth, contentRect, panelFrame, legendBoxes, defaultPanel as panel, drawPanel, panelNote, frameSamples, panelSignature, resetFocusPeak, skinSources, chartSources, driftSources, tilePlan, panelView, is3d, rotate3d, roiCloseBox, setPanelView, viewLimits, waveRangeOf, type DrawOptions, type PanelState, type Tint } from './panel';
 import { attachGestures, onChip } from './gestures';
 import { IDENTITY, classifyWheel, isIdentity, zoomLabel } from './view';
 import type { OutputHost, OutputWindowApi } from './outputView';
@@ -54,7 +54,7 @@ import { addUserImages, favouritePatterns, isFavourite, loadUserPatterns, onUser
 import { openAvClip } from './avClip';
 import { openTestImages, openTestVideos, type TestMediaHost } from './testMedia';
 import { attachHeadSwipe } from './headSwipe';
-import { PRESETS, createDock, panelId, panelIdx, presetIcon } from './dock';
+import { arrangement, PRESETS, createDock, panelId, panelIdx, presetIcon } from './dock';
 import { attachLongPress } from './longPress';
 import { WIDGET_SCOPES, decodeWorkspace, encodeWorkspace, freeName, iframeSnippet, linkSources, nextName, readLinkSources, shareFromHash, shareUrl, widgetUrl, type LinkSources } from './workspace';
 import { applySysProfile, sysProfileAvailable, sysProfileSection } from './sysprofile';
@@ -140,6 +140,10 @@ interface Persisted {
   scenes: OverlayScene[]; activeScene: string;
   /** name of the last loaded layout configuration ('' after a preset) */
   layoutName: string;
+  /** arrangement right after the last preset (dock.ts arrangement); the header says "Custom" once it differs */
+  arranged?: string;
+  /** workspaces whose tab is closed (#238): still saved, opened again from the layout dialog */
+  closedTabs?: string[];
   sources: { kind: SourceKind; name: string; url: string; settings: SourceSettings; pattern?: PatternState; audioIn?: AudioInput; camera?: SavedCamera }[];
   /** tone generator settings (never saved as running) and output device */
   gen?: Partial<GenConfig>;
@@ -239,8 +243,8 @@ function setFreezeLabel(text: string) {
 setFreezeLabel(t('main.freeze'));
 const sideToggle = iconButton('◧', t('main.side.aria'), () => toggleSidebar(), { title: t('main.side.toggle'), attrs: { id: 'toggle-side' } });
 sideToggle.replaceChildren(symbolIcon('sidebar'));
-/** Header overflow (narrow windows): the same layout presets and scale as the header groups. */
-const moreMenu = popover({ label: '⋯', title: t('ui.more'), heading: t('ui.moreTitle'), cls: 'more-body', content: () => [field(t('ui.layouts'), layoutControl()), field(t('settings.scopes.scale'), unitSeg()), ...levelField(),
+/** Header overflow (narrow windows): the scale and the source level of #globals. */
+const moreMenu = popover({ label: '⋯', title: t('ui.more'), heading: t('ui.moreTitle'), cls: 'more-body', content: () => [field(t('settings.scopes.scale'), unitSeg()), ...levelField(),
   row(button(recordAllButton.textContent || t('record.all'), () => { recordAll(); moreMenu.close(); }, { title: t('record.allTitle') }), button(t('ring.save'), () => saveRings(), { title: t('ring.saveTitle'), disabled: !!saveRingButton.hidden }))] });
 moreMenu.id = 'bar-more';
 const side = h('aside', { class: 'side', id: 'side' },
@@ -360,16 +364,43 @@ const REMOTE_SETTINGS: Setting[] = Object.values(SET).filter((s) => s.key !== 'l
 
 // ---------------------------------------------------------------- header
 
-/** Layout presets as an icon segment (#262; the name in the tooltip, "Colorist" also as text), plus "add panel". */
-function layoutControl() {
-  const seg = h('div', { class: 'seg layout-seg', role: 'group', 'aria-label': t('ui.layouts') },
+/** The eight arrangements as an icon segment (#262); in the Layouts dialog since 12/2026. */
+function layoutSeg() {
+  return h('div', { class: 'seg layout-seg', role: 'group', 'aria-label': t('main.lay.arrangements') },
     Object.entries(PRESETS).map(([k, l], i) => {
-      const b = button([presetIcon(k), k === 'lc' && h('span', { class: 'laytext' }, l.label)], () => setLayout(k),
-        { pressed: k === state.layout, title: t('main.layoutTitle', { name: l.label, n: i + 1 }), attrs: { 'aria-label': l.label, 'data-layout': k } });
+      const b = button([presetIcon(k), k === 'lc' && h('span', { class: 'laytext' }, l.label)], () => { setLayout(k); renderLayoutMenu(); },
+        { pressed: k === state.layout && !layoutDirty && !state.layoutName, title: t('main.layoutTitle', { name: l.label, n: i + 1 }), attrs: { 'aria-label': l.label, 'data-layout': k } });
       b.classList.add('lay');
       return b;
     }));
-  return h('span', { class: 'toolbar' }, seg, button(t('main.addPanelBtn'), () => addScopePanel(), { title: t('main.addPanel') }));
+}
+
+/**
+ * The panels are arranged differently from the preset applied last. Only then does the header say
+ * "Custom" instead of claiming an arrangement that is not on screen. Read off the arrangement
+ * itself, not off events: resizing is no change, and putting a panel back undoes one.
+ */
+let layoutDirty = false;
+const checkArrangement = () => { layoutDirty = state.arranged !== undefined && arrangement(state.dock) !== state.arranged; };
+/** Arrange the panels like the current preset and remember how that looks. */
+function applyPreset() {
+  dock.applyPreset(state.layout);
+  state.dock = dock.layoutJSON();
+  state.arranged = arrangement(state.dock);
+  layoutDirty = false;
+}
+
+const layoutLabel = () => state.layoutName || (layoutDirty ? t('main.lay.custom') : PRESETS[state.layout]?.label ?? '');
+
+/**
+ * One button for everything about layouts (12/2026): it says what is on screen and opens the
+ * dialog that saves, loads and arranges. The eight preset icons took a third of the header row
+ * for a function that is used once a session; saving one's own layouts was hidden in a menu.
+ */
+function layoutButton() {
+  const name = layoutLabel();
+  return button([presetIcon(state.layout), h('span', { class: 'layname' }, name)], () => openToolDialog('laymenu'),
+    { title: t('main.lay.openTitle', { name }), attrs: { id: 'laybtn', class: 'btn laybtn', 'aria-haspopup': 'dialog' } });
 }
 
 /** last bit depth picked in the scale segment (the "bit" button switches 8 ↔ 10 when pressed again) */
@@ -407,7 +438,7 @@ function listed(s: Source): boolean {
 }
 
 function renderHeader() {
-  $('#layouts').replaceChildren(layoutControl());
+  $('#layouts').replaceChildren(layoutButton());
   renderWsTabs();
   $('#globals').replaceChildren(...[unitSeg(), levelSeg()].filter((x): x is HTMLElement => !!x));
   moreMenu.refresh();
@@ -497,7 +528,8 @@ function openCalibrationDialog() {
 function setLayout(k: string) {
   // a workspace tab (#238) stays active and keeps the new arrangement when it is left
   state.layout = k; if (!(state.layoutName in loadLayouts())) state.layoutName = '';
-  save(); renderHeader(); dock.applyPreset(k);
+  applyPreset();
+  save(); renderHeader();
 }
 
 // Layouts and Ausgabe: tool dialogs opened from the menu (Datei → Layouts …, Ausgabe → Ausgabe öffnen …)
@@ -1548,6 +1580,10 @@ function addAudioSource(mode: AudioInput['mode']) {
 
 interface PanelView {
   idx: number; el: HTMLElement; head: HTMLElement; body: HTMLElement; blit: HTMLCanvasElement; overlay: HTMLCanvasElement; zoom: HTMLButtonElement;
+  /** the one-time gesture hint in the body: its text follows the scope (3D scopes rotate) */
+  hint: HTMLElement;
+  /** amber flag in the head while this panel smooths (#179); the full sentence is its tooltip */
+  sig?: HTMLButtonElement;
   /** the ⚙ popover; kept across head refreshes so an open popover stays open */
   pop?: PopoverEl; popScope?: ScopeType;
   /** the ? help card (src/help/scopeHelp.ts), when the scope help is switched on */
@@ -1587,7 +1623,7 @@ function panelElement(idx: number): HTMLElement {
     const zoom = h('button', { class: 'zoomchip', hidden: true, 'data-zoom': '1', title: t('gesture.chipTitle'), onclick: () => resetView(idx), onpointerdown: (e: Event) => e.stopPropagation() });
     // one-time hint until the first zoom (UX analysis 11/2026: the gestures were only in a tooltip
     // of a chip that appears after zooming); hidden by CSS for scopes without zoom
-    const hint = h('span', { class: 'gesture-hint', 'aria-hidden': 'true' }, matchMedia('(pointer: coarse)').matches ? t('gesture.hintTouch') : t('gesture.hint'));
+    const hint = h('span', { class: 'gesture-hint', 'aria-hidden': 'true' }, gestureText(p().scope));
     const body = h('div', { class: 'body' }, blit, overlay, zoom, hint);
     // one row with the dock tab (#261, src/dock.ts places it); right click = the ⚙ popover
     const head = h('div', { class: 'phead', 'data-panel': String(idx), ondblclick: () => toggleSolo(idx),
@@ -1615,7 +1651,7 @@ function panelElement(idx: number): HTMLElement {
       else { clearMeasurements(s, panel.scope === 'picture' ? panel : undefined); save(); }
       refreshHeads();
     });
-    v = { idx, el, head, body, blit, overlay, zoom };
+    v = { idx, el, head, body, blit, overlay, zoom, hint };
     views.set(idx, v);
     fillHead(v);
   }
@@ -1638,7 +1674,14 @@ function tintTab(idx: number, on: boolean) {
 function fillHead(v: PanelView) {
   const idx = v.idx, p = state.panels[idx];
   if (!v.head.firstChild) {
-    v.head.append(h('span', { class: 'plead' }), h('div', { class: 'opts', title: t('panel.moveDrag') }, h('span', { class: 'pchips' })),
+    // Smoothing changes what is measured, so it is disclosed in the head (#179). A button, not a
+    // chip: touch has no tooltip, and this way the switches that caused it are one tap away.
+    // It sits beside .pchips, not in it – the ≤ 480 px container rule hides those, and a
+    // measurement disclosure must not be hidden to save space.
+    v.sig = button([h('span', { class: 'sigword' }, t('panel.sig.chip')), h('span', { class: 'sigmark', 'aria-hidden': 'true' }, '≈')],
+      () => views.get(idx)?.pop?.open(), { small: true, attrs: { class: 'btn mini warn sigchip', 'aria-label': t('panel.sig.chip') } });
+    v.sig.hidden = true;
+    v.head.append(h('span', { class: 'plead' }), h('div', { class: 'opts', title: t('panel.moveDrag') }, h('span', { class: 'pchips' }), v.sig),
       iconButton('⤢', t('panel.solo'), () => toggleSolo(idx)));
   }
   const [lead, opts] = [v.head.children[0] as HTMLElement, v.head.children[1] as HTMLElement];
@@ -1684,7 +1727,7 @@ function fillHead(v: PanelView) {
   if (!v.pop || v.popScope !== p.scope) {
     v.pop?.remove();
     // In small panels pin and group move here to keep the picker and settings reachable.
-    v.pop = popover({ label: [symbolIcon('settings'), h('span', { class: 'plabel' }, t('common.settings'))], title: t('panel.settingsOf', { scope: SCOPE_LABELS[p.scope] }), heading: SCOPE_LABELS[p.scope], align: 'end', cls: 'psettings', content: () => [...compactSourceSettings(v), ...panelSettings(state.panels[idx])],
+    v.pop = popover({ label: [symbolIcon('settings'), h('span', { class: 'plabel' }, t('common.settings'))], title: t('panel.settingsOf', { scope: SCOPE_LABELS[p.scope] }), heading: SCOPE_LABELS[p.scope], align: 'end', cls: 'psettings', content: () => [...noteRow(state.panels[idx]), ...compactSourceSettings(v), ...panelSettings(state.panels[idx])],
       // tablets: a sheet over this panel (#185); the head may sit in the dock's group header (#261)
       over: () => v.el.getBoundingClientRect() });
     v.popScope = p.scope;
@@ -1699,6 +1742,12 @@ function fillHead(v: PanelView) {
     v.helpScope = p.scope;
     opts.insertBefore(v.help, v.pop ?? null);
   }
+}
+
+/** What this panel smooths, in full, on top of its ⚙ popover (#179): touch has no tooltip. */
+function noteRow(p: PanelState): Node[] {
+  const note = panelNote(p, panelSource(p), sources);
+  return note ? [h('p', { class: 'hint signote' }, note)] : [];
 }
 
 /** Measuring stage in the panel head, honest about stages that have nothing to apply. */
@@ -1775,7 +1824,7 @@ function panelSettings(p: PanelState): Node[] {
     (v) => { p.stage = v === 'auto' ? undefined : v as Stage; save(); refreshHeads(); }, t('panel.stageTitle')));
   const check = (key: 'colorize' | 'log' | 'r103' | 'marks' | 'cieUv' | 'skinBand' | 'greenBand' | 'greenWedge' | 'centreBox', label: string, dflt = false) =>
     checkbox(p[key] ?? dflt, label, (v) => { p[key] = v; save(); refreshHeads(); });
-  const scatter = isWaveform(p.scope) || p.scope === 'vector' || p.scope === 'vector3' || p.scope === 'hls' || p.scope === 'cie' || p.scope === 'diamond' || p.scope === 'cube' || p.scope === 'surface' || p.scope === 'satlum' || p.scope === 'chplot';
+  const scatter = canSmooth(p.scope);
   if (scatter) {
     row(t('panel.brightness'), slider(Math.log2(p.gain), (v) => { p.gain = 2 ** v; save(); }, { min: -3, max: 3, step: 0.1, reset: 0, title: t('panel.gainTitle') }));
   }
@@ -1786,10 +1835,10 @@ function panelSettings(p: PanelState): Node[] {
       row(t('panel.sig.scale'), select(p.unit ?? '', [['', t('panel.sig.scaleGlobal', { unit: String(units.find(([u]) => u === state.unit)?.[1] ?? state.unit) })], ...units],
         (v) => { p.unit = (v || undefined) as Unit | undefined; save(); }, t('panel.sig.scaleTitle')));
     }
-    if (scatter && !p.crt?.on) {
+    if (scatter && (!p.crt?.on || p.smooth)) {
       row(t('panel.sig.signal'), select(String(p.smooth ?? 0), [['0', t('common.off')], ['1', '3×3'], ['2', '5×5']],
         (v) => { p.smooth = Number(v) as PanelState['smooth']; save(); refreshPanelSettings(p); }, t('panel.sig.signalTitle')));
-      if (isWaveform(p.scope)) {
+      if (isWaveform(p.scope) && !p.crt?.on) {
         row(t('panel.sig.trace'), select(String(p.persist ?? 0), [['0', t('common.off')], ['300', `${num(0.3, 1)} s`], ['1000', '1 s'], ['3000', '3 s']],
           (v) => { p.persist = Number(v); save(); refreshPanelSettings(p); }, t('panel.sig.traceTitle')));
       }
@@ -1812,7 +1861,7 @@ function panelSettings(p: PanelState): Node[] {
     row(t('panel.marks'), check('marks', t('panel.marksText'), true));
     row('EBU R 103', check('r103', t('panel.r103Text')));
     row(t('panel.waveFilter'), select(p.waveFilter ?? 'flat', [['flat', t('panel.waveFilterFlat')], ['recon', t('panel.waveFilterRecon')], ['lowpass', t('panel.waveFilterLow')]],
-      (v) => { p.waveFilter = v as PanelState['waveFilter']; save(); refreshHeads(); }, t('panel.waveFilterTitle')));
+      (v) => { p.waveFilter = v as PanelState['waveFilter']; save(); refreshHeads(); refreshPanelSettings(p); }, t('panel.waveFilterTitle')));
     row(t('panel.zoom'), select(p.waveZoom ?? 'full', Object.entries(WAVE_ZOOM_LABELS) as [string, string][], (v) => { p.waveZoom = v as WaveZoom; p.view = undefined; save(); }, t('panel.zoomTitle')));
     const chans = channelsOf(p.scope);
     if (chans.length) {
@@ -2323,7 +2372,7 @@ function attachPanelGestures(idx: number, p: () => PanelState, body: HTMLElement
     limits: () => viewLimits(p().scope),
     view: () => panelView(p()),
     frame,
-    set: (v) => { setPanelView(p(), v); syncZoomChip(idx); gesturesSeen(); },
+    set: (v) => { setPanelView(p(), v); syncPanelChips(idx); gesturesSeen(); },
     commit: () => save(),
     blocked: () => shading.owns(p().scope),
     primaryTaken: () => ['picture', 'wf-skin', 'wf-green'].includes(p().scope),
@@ -2348,7 +2397,7 @@ function resetView(idx: number): boolean {
     p.surface = { ...c, yaw: DEFAULT_SURFACE.yaw, pitch: DEFAULT_SURFACE.pitch };
   } else if (isIdentity(panelView(p))) return false;
   setPanelView(p, IDENTITY);
-  save(); syncZoomChip(idx);
+  save(); syncPanelChips(idx);
   return true;
 }
 
@@ -2361,8 +2410,8 @@ function gesturesSeen() {
 }
 try { if (localStorage.getItem(GESTURE_SEEN)) document.documentElement.classList.add('gestures-seen'); } catch { /* private mode */ }
 
-/** Zoom chip of a panel: ×2.5 while zoomed. */
-function syncZoomChip(idx: number) {
+/** The chips of a panel: ×2.5 while zoomed, the smoothing flag, and the one-time gesture hint. */
+function syncPanelChips(idx: number) {
   const v = views.get(idx), p = state.panels[idx];
   if (!v || !p) return;
   const z = viewLimits(p.scope) ? panelView(p).z : 1;
@@ -2370,9 +2419,21 @@ function syncZoomChip(idx: number) {
   v.zoom.hidden = !on;
   v.zoom.textContent = on ? `${zoomLabel(z)} ⟲` : '';
   v.zoom.dataset.zoom = String(Math.round(z * 1000) / 1000);
+  // What this panel smooths (#179): one word in the head, the sentence in the tooltip and on top of
+  // the ⚙ popover. Written only when it changed – this runs in the draw loop, between the panels'
+  // getBoundingClientRect calls, where every write costs a layout.
+  const note = panelNote(p, panelSource(p), sources);
+  if (v.sig && v.sig.title !== note) { v.sig.title = note; v.sig.hidden = !note; }
   v.body.classList.toggle('show-hint', idx === 0);
-  v.body.dataset.zoomable = viewLimits(p.scope) && !is3d(p.scope) ? '1' : '';
+  // the 3D scopes turn instead of moving; their gestures used to be painted across the plot
+  v.body.dataset.zoomable = viewLimits(p.scope) || is3d(p.scope) ? '1' : '';
+  const gestures = gestureText(p.scope);
+  if (v.hint.textContent !== gestures) v.hint.textContent = gestures;
 }
+const coarsePointer = matchMedia('(pointer: coarse)');
+/** The gestures of a scope in one sentence (one-time hint on the first panel). */
+const gestureText = (s: ScopeType) => (s === 'cube' ? t('scope.cube.hint') : s === 'surface' ? t('scope.surface.hint')
+  : coarsePointer.matches ? t('gesture.hintTouch') : t('gesture.hint'));
 
 /** Skin and green waveforms: drag the lo/hi lines, mouse wheel = hue tolerance. */
 function attachSkinDrag(p: PanelState, body: HTMLElement) {
@@ -2694,7 +2755,7 @@ function drawAll(now: number) {
     const sig = panelSignature(p, src, bodyRect, opts) + dpr + shading.sig();
     if (panelSigs.get(v.idx) === sig) continue;
     panelSigs.set(v.idx, sig);
-    syncZoomChip(v.idx);
+    syncPanelChips(v.idx);
     if (src?.latency.waiting && !drawnSources.has(src)) drawnSources.set(src, Date.now());
     const W = Math.round(b.width * dpr), H = Math.round(b.height * dpr);
     for (const c of [v.overlay, v.blit]) if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
@@ -2869,6 +2930,10 @@ function setStage(st: Stage) {
 
 const LAYOUTS_KEY = 'lz-scopes.layouts';
 interface LayoutConfig {
+  /** file format of the saved layout; older files have none */
+  version?: number;
+  /** the arrangement it was built from – the fallback when the saved dock cannot be restored */
+  layout?: string;
   reference?: { source: string; mode: RefSettings['mode']; opacity: number };
   ndi?: Persisted['ndi'];
   dock: unknown; panels: PanelState[];
@@ -2919,8 +2984,9 @@ function applyCameraSet(c: LayoutConfig) {
 function loadLayouts(): Record<string, LayoutConfig> {
   try { return JSON.parse(localStorage.getItem(LAYOUTS_KEY) ?? '{}'); } catch { return {}; }
 }
-function storeLayouts(l: Record<string, LayoutConfig>) {
-  try { localStorage.setItem(LAYOUTS_KEY, JSON.stringify(l)); } catch { /* ignore */ }
+/** false when the browser storage refused it (full, private mode): the caller has to say so. */
+function storeLayouts(l: Record<string, LayoutConfig>): boolean {
+  try { localStorage.setItem(LAYOUTS_KEY, JSON.stringify(l)); return true; } catch { return false; }
 }
 function currentLayout(): LayoutConfig {
   const { unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage } = state;
@@ -2930,7 +2996,7 @@ function currentLayout(): LayoutConfig {
   const panelCameras = state.panels.map((p) => { const s = sources.find((x) => x.id === p.sourceId); return s instanceof CameraSource ? s.name : null; });
   const ref = refState();
   const reference = { source: sources.find(s => s.id === ref.sourceId)?.name ?? '', mode: ref.mode, opacity: ref.opacity };
-  return { dock: dock.layoutJSON(), ndi: structuredClone(state.ndi), reference, panels: structuredClone(state.panels), scenes: structuredClone(state.scenes), activeScene: state.activeScene, settings: structuredClone({ unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage }), chains,
+  return { version: 1, layout: state.layout, dock: dock.layoutJSON(), ndi: structuredClone(state.ndi), reference, panels: structuredClone(state.panels), scenes: structuredClone(state.scenes), activeScene: state.activeScene, settings: structuredClone({ unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage }), chains,
     ...(cams.length ? { cameras, panelCameras, cam: structuredClone(state.cam ?? {}) } : {}), saved: new Date().toISOString() };
 }
 function applyLayout(c: LayoutConfig) {
@@ -2961,8 +3027,9 @@ function applyLayout(c: LayoutConfig) {
     }
     if (c.activeScene && state.scenes.some((x) => x.id === c.activeScene)) state.activeScene = c.activeScene;
   }
-  if (!dock.restore(c.dock)) dock.applyPreset(state.layout);
+  if (!dock.restore(c.dock)) { if (c.layout && c.layout in PRESETS) state.layout = c.layout; applyPreset(); }
   state.dock = dock.layoutJSON();
+  checkArrangement();
   save(); renderHeader(); refreshHeads(); needClear = true;
 }
 
@@ -3030,30 +3097,91 @@ function importLayouts(done: () => void = () => {}) {
   }).pick();
 }
 
+/** The saved layout whose name is being edited in the dialog; '' while none is. */
+let renaming = '';
+
+/**
+ * One surface for everything about layouts (12/2026): the user's own layouts with save, load,
+ * rename, overwrite, share and delete, and below them the eight arrangements. Reached from the
+ * header button and from Datei → Layouts …; the tab row above the dock recalls them in one click.
+ */
 function renderLayoutMenu() {
   const all = loadLayouts();
-  const saveAs = () => {
-    const n = name.value.trim();
-    if (!n) return;
-    all[n] = currentLayout(); storeLayouts(all); state.layoutName = n; save(); renderLayoutMenu();
+  // store order, the same order as the tab row – two orders for one list confuse more than they sort
+  const names = Object.keys(all);
+  const savedAt = (n: string) => t('main.lay.load', { date: new Date(all[n].saved).toLocaleString(lang() === 'de' ? 'de-DE' : 'en-GB') });
+  /** write, say it when the browser refused, and show the result */
+  const put = (l: Record<string, LayoutConfig>) => {
+    if (!storeLayouts(l)) alertHud(t('main.lay.full'));
+    renderLayoutMenu(); renderHeader();
   };
-  const name = textInput('', () => {}, { placeholder: t('main.lay.namePh'), onEnter: saveAs });
-  const names = Object.keys(all).sort((a, b) => a.localeCompare(b));
+  const commitRename = (from: string, to: string) => {
+    if (renaming !== from) return; // cancelled, or already stored by Enter
+    const next = to.trim().slice(0, 80);
+    renaming = '';
+    const fresh = loadLayouts();
+    if (!next || next === from || !Object.hasOwn(fresh, from)) { renderLayoutMenu(); return; }
+    if (Object.hasOwn(fresh, next)) { alertHud(t('main.lay.taken', { name: next })); renderLayoutMenu(); return; }
+    // keep its place in the list: the tab row and this list stay in the same order
+    const renamed = Object.fromEntries(Object.entries(fresh).map(([k, v]) => [k === from ? next : k, v]));
+    if (state.layoutName === from) state.layoutName = next;
+    state.closedTabs = state.closedTabs?.map((x) => (x === from ? next : x));
+    save();
+    put(renamed);
+  };
+  const removeLayout = (n: string) => {
+    if (!confirm(t('main.lay.deleteConfirm', { name: n }))) return;
+    const fresh = loadLayouts();
+    delete fresh[n];
+    // the app must not keep pointing at a layout that is gone
+    if (state.layoutName === n) { state.layoutName = ''; save(); }
+    put(fresh);
+  };
+  const saveAs = () => {
+    const n = name.value.trim().slice(0, 80);
+    if (!n) return;
+    const fresh = loadLayouts();
+    fresh[n] = currentLayout();
+    state.layoutName = n; save();
+    put(fresh);
+  };
+  const saveLabel = () => {
+    const n = name.value.trim();
+    return n && n !== state.layoutName && Object.hasOwn(all, n) ? t('main.lay.overwriteName', { name: n }) : t('main.lay.save');
+  };
+  // prefilled with the active layout, so saving again updates it; the label warns when another one would be replaced
+  const name = textInput(state.layoutName, () => { saveBtn.textContent = saveLabel(); }, { placeholder: t('main.lay.namePh'), onEnter: saveAs, live: true });
+  const saveBtn = button(saveLabel(), saveAs, { variant: 'primary', attrs: { class: 'btn primary lsave' } });
+  const cancelRename = () => { renaming = ''; renderLayoutMenu(); };
+  const layoutRow = (n: string) => h('div', { class: 'field lay' }, ...(renaming === n ? [
+    textInput(n, (v) => commitRename(n, v), { placeholder: t('main.lay.renamePh'), onEnter: (v) => commitRename(n, v), attrs: { class: 'grow lrename' } }),
+    // pointerdown comes before the field's blur, which would store the name
+    iconButton('✕', t('common.cancel'), cancelRename, { small: true, attrs: { onpointerdown: (e: Event) => { e.preventDefault(); cancelRename(); } } }),
+  ] : [
+    // from the list a layout comes as it was saved; the tab row keeps what was changed since
+    button(n, () => { applyLayout(all[n]); state.layoutName = n; save(); renderHeader(); layoutDialog.close(); },
+      { title: savedAt(n), pressed: n === state.layoutName, attrs: { class: `lname${n === state.layoutName ? ' on' : ''}` } }),
+    iconButton('✎', t('main.lay.rename'), () => { renaming = n; renderLayoutMenu(); }, { small: true }),
+    iconButton('↻', t('main.lay.overwrite'), () => { const fresh = loadLayouts(); fresh[n] = currentLayout(); put(fresh); }, { small: true }),
+    iconButton('🔗', t('main.ws.share'), () => { void shareWorkspace(n, all[n]); }, { small: true, attrs: { 'data-share': n } }),
+    iconButton('✕', t('main.lay.delete'), () => removeLayout(n), { small: true }),
+  ]));
   layoutDialog.setBody(
     hint(t('main.lay.hint')),
-    ...(names.length ? names.map((n) => h('div', { class: 'field lay' },
-      button(n, () => { applyLayout(all[n]); state.layoutName = n; save(); layoutDialog.close(); },
-        { title: t('main.lay.load', { date: new Date(all[n].saved).toLocaleString(lang() === 'de' ? 'de-DE' : 'en-GB') }), pressed: n === state.layoutName, attrs: { class: `lname${n === state.layoutName ? ' on' : ''}` } }),
-      iconButton('↻', t('main.lay.overwrite'), () => { all[n] = currentLayout(); storeLayouts(all); renderLayoutMenu(); }, { small: true }),
-      iconButton('⤓', t('main.lay.export'), () => downloadJson(all[n], `lz-scopes-layout-${n}.json`), { small: true }),
-      iconButton('🔗', t('main.ws.share'), () => { void shareWorkspace(n, all[n]); }, { small: true, attrs: { 'data-share': n } }),
-      iconButton('✕', t('main.lay.delete'), () => { delete all[n]; storeLayouts(all); renderLayoutMenu(); }, { small: true })))
-      : [hint(t('main.lay.none'))]),
-    row(name, button(t('main.lay.save'), saveAs, { variant: 'primary' })),
+    kicker(t('main.lay.mine')),
+    ...(names.length ? names.map(layoutRow) : [hint(t('main.lay.none'))]),
+    row(name, saveBtn),
+    kicker(t('main.lay.arrangements')),
+    layoutSeg(),
     row(
-      button(t('main.lay.exportAll'), () => downloadJson(all, 'lz-scopes-layouts.json')),
-      button(t('main.lay.import'), () => importLayouts(renderLayoutMenu))),
+      button(t('main.addPanelBtn'), () => { addScopePanel(); layoutDialog.close(); }, { title: t('main.addPanel') }),
+      button(t('main.lay.import'), () => importLayouts(renderLayoutMenu)),
+      button(t('main.lay.exportAll'), () => downloadJson(all, 'lz-scopes-layouts.json'))),
   );
+  const edit = layoutDialog.body.querySelector<HTMLInputElement>('.lrename');
+  edit?.focus(); edit?.select();
+  // Esc ends the renaming, not the dialog around it
+  edit?.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelRename(); } });
   renderWsTabs();
 }
 
@@ -3064,13 +3192,16 @@ function renderLayoutMenu() {
 function renderWsTabs() {
   const nav = document.getElementById('ws-tabs');
   if (!nav) return;
-  const names = Object.keys(loadLayouts());
+  // whatever way a workspace became the current one – from here on it has its tab
+  if (state.closedTabs?.includes(state.layoutName)) { state.closedTabs = state.closedTabs.filter((x) => x !== state.layoutName); save(); }
+  const names = Object.keys(loadLayouts()).filter((n) => !state.closedTabs?.includes(n));
   const wasHidden = nav.hidden;
   nav.hidden = names.length === 0;
   if (wasHidden !== nav.hidden) needClear = true;
   if (nav.hidden) { nav.replaceChildren(); return; }
   nav.replaceChildren(
-    tabs({ items: names.map((n) => ({ id: n, label: n, title: t('main.ws.tabTitle', { name: n }) })), current: state.layoutName, onSelect: switchWorkspace, label: t('main.ws.tabs'), cls: 'ws-list' }),
+    tabs({ items: names.map((n) => ({ id: n, label: n, title: t('main.ws.tabTitle', { name: n }) })), current: state.layoutName, onSelect: switchWorkspace, label: t('main.ws.tabs'), cls: 'ws-list',
+      onClose: closeWorkspace, closeLabel: (n) => t('main.ws.close', { name: n }) }),
     iconButton('＋', t('main.ws.new'), () => newWorkspace(), { small: true, attrs: { class: 'icon ws-new' } }),
     iconButton('🔗', t('main.ws.shareCurrent'), () => { void shareWorkspace(state.layoutName || t('main.ws.prefix'), currentLayout()); }, { small: true, attrs: { class: 'icon ws-share' } }),
   );
@@ -3087,6 +3218,23 @@ function switchWorkspace(n: string) {
   if (!all[n]) return;
   keepActiveWorkspace(all); storeLayouts(all);
   applyLayout(all[n]); state.layoutName = n; save(); renderHeader();
+}
+
+/** Close the tab, keep the workspace: it stays in the layout dialog, which opens or deletes it. */
+function closeWorkspace(n: string) {
+  const all = loadLayouts();
+  keepActiveWorkspace(all); storeLayouts(all);
+  const open = Object.keys(all).filter((x) => !state.closedTabs?.includes(x)), i = open.indexOf(n);
+  state.closedTabs = [...(state.closedTabs ?? []).filter((x) => Object.hasOwn(all, x) && x !== n), n];
+  if (n === state.layoutName) {
+    // the neighbour takes over, as in a browser; after the last tab the view simply stays
+    const next = open[i + 1] ?? open[i - 1];
+    // first the name: applyLayout redraws the tabs, and the current workspace always has one
+    state.layoutName = next ?? '';
+    if (next) applyLayout(all[next]);
+  }
+  save(); renderHeader();
+  alertHud(t('main.ws.closed', { name: n }));
 }
 
 function newWorkspace() {
@@ -3491,7 +3639,7 @@ function execute(c: Command): unknown {
     case 'layout.load': {
       const all = loadLayouts(), low = String(c.name).toLowerCase();
       const n = need(Object.keys(all).find((k) => k.toLowerCase() === low), `Layout configuration ${c.name} is not saved`);
-      applyLayout(all[n]); state.layoutName = n; save();
+      applyLayout(all[n]); state.layoutName = n; save(); renderHeader();
       return { layout: n };
     }
     case 'panel.scope': {
@@ -3882,7 +4030,7 @@ mountOpple($('#opple'), {
       state.panels.push(panel(scope));
       return state.panels.length - 1;
     });
-    state.layoutName = ''; save();
+    state.layoutName = ''; save(); renderHeader();
     dock.showGrid(idxs, 3);
   },
 });
@@ -3979,11 +4127,19 @@ const dock = createDock($('#dock'), {
   onLayout: () => {
     needClear = true;
     clearTimeout(layoutSave);
-    layoutSave = window.setTimeout(() => { state.dock = dock.layoutJSON(); save(); }, 300);
+    layoutSave = window.setTimeout(() => {
+      state.dock = dock.layoutJSON();
+      // changed by hand: the header stops claiming the preset – and claims it again when it is put back
+      const was = layoutDirty;
+      checkArrangement();
+      save();
+      if (was !== layoutDirty) renderHeader();
+    }, 300);
   },
 });
 let layoutSave = 0;
-if (!(state.dock && dock.restore(state.dock))) dock.applyPreset(state.layout);
+if (!(state.dock && dock.restore(state.dock))) applyPreset();
+else { checkArrangement(); if (layoutDirty) renderHeader(); }
 // a shared workspace link (#238): #ws=… opens that workspace as a tab
 void openSharedWorkspace();
 addEventListener('hashchange', () => { void openSharedWorkspace(); });
@@ -3995,7 +4151,7 @@ applyCompact();
 if (!state.scenes.some((sc) => sc.id === state.activeScene)) state.activeScene = state.scenes[0].id;
 // application menu (#53): native in the desktop app, menu bar in the header in the browser
 const menuState = (): MenuState => ({
-  sidebar: state.sidebar, frozen, layout: state.layoutName ? '' : state.layout,
+  sidebar: state.sidebar, frozen, layout: state.layoutName || layoutDirty ? '' : state.layout,
   layouts: Object.entries(PRESETS).map(([k, l]) => [k, l.label]),
   stage: state.stage ?? 'signal', stages: STAGES.map((st) => [st, STAGE_LABELS[st]]),
   scopes: (Object.entries(SCOPE_LABELS) as [string, string][]),

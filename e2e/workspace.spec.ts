@@ -42,6 +42,19 @@ test('Arbeitsplätze als Reiter, Link, Widget', async ({ browser }) => {
   await tab('Studio').click();
   await until(async () => (await panelsOf(a)) === studio, 15_000, 'zurück zu Studio');
 
+  // ✕ closes the tab only: the neighbour takes over, and the workspace stays in the layout dialog
+  const close = (name: string) => page.locator('#ws-tabs .tab-wrap', { hasText: name }).locator('.tab-x').click();
+  await tab('Arbeitsplatz 1').click();
+  await close('Arbeitsplatz 1');
+  await expect(tab('Arbeitsplatz 1')).toHaveCount(0);
+  await expect(tab('Studio')).toHaveAttribute('aria-selected', 'true');
+  await until(async () => (await panelsOf(a)) === studio, 15_000, 'Nachbar übernimmt');
+  await page.locator('#laybtn').click();
+  await page.locator('#laybody button.lname', { hasText: 'Arbeitsplatz 1' }).click();
+  await expect(tab('Arbeitsplatz 1')).toHaveAttribute('aria-selected', 'true');
+  await until(async () => (await panelsOf(a)) === '1:picture', 15_000, 'wieder geöffnet, wie es war');
+  await close('Arbeitsplatz 1');
+
   // share link of the current workspace
   await page.locator('#ws-tabs .ws-share').click();
   const url = await page.locator('dialog.link-dlg textarea').first().inputValue();

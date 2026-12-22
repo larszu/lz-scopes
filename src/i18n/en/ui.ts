@@ -18,7 +18,6 @@ export default {
   'ui.videoOnly': 'Video-only recording',
   'ui.more': 'More',
   'ui.moreTitle': 'Layout presets and scale',
-  'ui.layouts': 'Layout',
   'ui.scale': 'Scale',
   'ui.closeSidebar': 'Close the sources',
   'ui.scope': 'Measuring tool',

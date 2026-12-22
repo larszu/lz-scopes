@@ -46,7 +46,7 @@ export const COMMANDS = {
   'panel.follow': 'A panel follows a picture panel, its A/B split included (#177): panel, follow (picture panel; 0 = its own source again)',
   'panel.group': 'Source group of a panel (#238): panel, group (A, B, C, D or none). Panels of a group are bound to one source together: switching it in one switches all, "all panels" and new devices leave the group alone',
   'panel.captions': 'Captions on a picture panel (#235): panel, captions (off, cc1–cc4, s1–s6, tt = newest teletext subtitle page, tt:801 = that page)',
-  'layout.preset': 'Layout preset: preset (1–6, id such as lc or label such as 2×2)',
+  'layout.preset': 'Layout preset: preset (1–8, id such as lc or label such as 2×2)',
   'layout.load': 'Load a saved layout configuration: name',
   'panel.scope': 'Scope of a panel: panel, scope',
   'panel.maximize': 'Maximise a panel: panel, mode toggle|on|off (off without panel = back)',

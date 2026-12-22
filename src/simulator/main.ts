@@ -1,0 +1,398 @@
+// Shading simulator (simulator.html): a game around the paint model of Touch Shading for practising
+// without a camera. The page keeps the state, draws picture and scopes and shows the exercises; what
+// counts as solved is decided in levels.ts, the picture is calculated in camera.ts and scene.ts.
+
+import '../ui/tokens.css';
+import '../ui/components.css';
+import './simulator.css';
+import { button, field, segmented, select } from '../ui/controls';
+import { h, type Kid } from '../ui/dom';
+import { LANGS, LANG_NAMES, lang, num, setLangPref, t, type Key, type Lang } from '../i18n';
+import { applyScheme, applyTheme, currentSignet, isScheme, storedTheme } from '../theme';
+import {
+  CONTROL_IDS, DAY, NEUTRAL, exposure, referenceSetup, renderCamera, type ControlId, type Controls, type Light,
+} from './camera';
+import {
+  LEVELS, LIVE, changed, freeExercise, grade, levelById, liveIdeal, liveLight, liveOk, liveStars, measure, setupOf, starsFor,
+  type Criterion, type Exercise, type Grade, type LevelId, type ScopeKind,
+} from './levels';
+import { controlName, knobText, makeKnob, type Knob } from './knobs';
+import { loadProgress, record, saveProgress } from './progress';
+import { REGIONS, renderScene, type Scene, type SceneId } from './scene';
+import { drawScope } from './scopes';
+
+/** Set by vite.simulator.config.ts for the single-file build. */
+declare const __SIM_STANDALONE__: boolean | undefined;
+const STANDALONE = typeof __SIM_STANDALONE__ !== 'undefined' && __SIM_STANDALONE__;
+const APP_URL = STANDALONE ? 'https://larszu.github.io/lz-scopes/' : './index.html';
+
+const W = 640, H = 360;
+type View = 'cam1' | 'cam2' | 'split';
+const k = (s: string) => t(`shsim.${s}` as Key);
+
+// ------------------------------------------------------------------ state
+
+let progress = loadProgress();
+let ex: Exercise = LEVELS[0];
+let controls: Controls = { ...ex.start };
+let view: View = 'cam2', scope: ScopeKind = 'wave', loupe = false, ghost = false, wipe = 0.5;
+let hintsShown = 0, solutionShown = false;
+let result: Grade | null = null;
+let free = { seed: Date.now() % 1e9, camera: 'B' as 'B' | 'C', scene: 'studio' as SceneId };
+interface LiveRun { t: number; good: number; last: number; demo: boolean; done: boolean; level: boolean; neutral: boolean }
+let live: LiveRun | null = null;
+let anim = 0;
+
+const scenes = new Map<SceneId, Scene>();
+const sceneOf = (id: SceneId): Scene => { let s = scenes.get(id); if (!s) scenes.set(id, (s = renderScene(id, W, H))); return s; };
+const px1 = new Uint8ClampedArray(W * H * 4), px2 = new Uint8ClampedArray(W * H * 4), shown = new Uint8ClampedArray(W * H * 4);
+let refKey = '';
+
+const light = (): Light => (live ? liveLight(live.t) : DAY);
+const running = () => !!live && !live.done;
+
+// ------------------------------------------------------------------ page
+
+const picture = h('canvas', { class: 'pic', width: W, height: H, role: 'img', 'aria-label': k('picture') });
+const wipeLine = h('div', { class: 'wipe', role: 'slider', tabindex: 0, 'aria-label': k('wipe'), 'aria-valuemin': 0, 'aria-valuemax': 100 });
+const marks = h('div', { class: 'marks', 'aria-hidden': 'true' });
+const tag1 = h('span', { class: 'tag tag1' }), tag2 = h('span', { class: 'tag tag2' }), air = h('span', { class: 'air', hidden: true }, k('onAir'));
+const picBox = h('div', { class: 'picbox' }, picture, marks, wipeLine, tag1, tag2, air);
+const scopeCanvas = h('canvas', { class: 'scope', role: 'img' });
+const viewBar = h('div', { class: 'bar2' }), scopeBar = h('div', { class: 'bar2' }), explain = h('p', { class: 'explain' });
+const levelBar = h('nav', { class: 'levels', 'aria-label': k('levels') });
+const task = h('div', { class: 'task' }), dock = h('div', { class: 'dock' }), results = h('div', { class: 'results', 'aria-live': 'polite' }), panel = h('section', { class: 'rcp', 'aria-label': k('panel') });
+const actionRow = h('div', { class: 'actions' });
+dock.append(actionRow, results);
+const liveBar = h('div', { class: 'livebar', hidden: true });
+const knobs = new Map<ControlId, Knob>();
+
+function build() {
+  document.title = `${k('title')} · LZ Scopes`;
+  applyTheme(storedTheme());
+  let scheme: unknown;
+  try { scheme = JSON.parse(localStorage.getItem('lz-scopes.v1') ?? 'null')?.scheme; } catch { /* default */ }
+  applyScheme(isScheme(scheme) ? scheme : 'dark');
+  document.getElementById('sim')!.replaceChildren(
+    h('header', { class: 'top' },
+      h('img', { class: 'signet', src: currentSignet(), alt: 'LZ' }),
+      h('div', { class: 'names' }, h('h1', null, k('title')), h('span', { class: 'tagline' }, k('tagline'))),
+      h('span', { class: 'spacer' }),
+      segmented(lang(), LANGS.map((l) => [l, l.toUpperCase(), LANG_NAMES[l]] as const), (l) => setLangPref(l as Lang), k('lang')),
+      h('a', { class: 'toapp', href: APP_URL }, k('toApp'))),
+    levelBar,
+    h('main', null,
+      h('section', { class: 'side' }, task, dock),
+      h('div', { class: 'stage' },
+        h('section', { class: 'box', 'aria-label': k('view') }, viewBar, picBox),
+        h('section', { class: 'box', 'aria-label': k('scope') }, scopeBar, scopeCanvas), liveBar),
+      h('div', { class: 'below' }, explain, panel,
+        h('details', { class: 'disclosure keys' }, h('summary', null, k('keys')),
+          h('p', null, k('keysText')), h('p', null, KEYS.map(([key, c]) => [h('kbd', null, key.length > 1 ? `${k('shiftKey')} ${key.slice(1)}` : key), ` ${controlName(c)}  `])),
+          h('p', null, k('keysView')), h('p', null, k('centreHint'))),
+        h('p', { class: 'hint note' }, k('note')))));
+}
+
+/** Letters that pick a knob; '^X' = with Shift. */
+const KEYS: [string, ControlId][] = [
+  ['I', 'iris'], ['M', 'masterBlack'], ['R', 'whiteR'], ['B', 'whiteB'], ['^R', 'blackR'], ['^B', 'blackB'], ['G', 'masterGamma'], ['K', 'knee'], ['S', 'saturation'], ['H', 'hue'],
+];
+
+function starRow(n: number) {
+  return h('span', { class: 'stars', role: 'img', 'aria-label': t('shsim.starsLabel', { n }) }, [1, 2, 3].map((i) => h('i', { class: i <= n ? 'on' : '' }, '★')));
+}
+
+function renderLevels() {
+  const item = (id: string, no: string, name: string, stars: number | null) => h('button', {
+    type: 'button', 'data-level': id, 'aria-current': ex.id === id ? 'step' : null, class: stars ? 'done' : '',
+    title: stars === null ? name : `${name}: ${stars ? t('shsim.starsLabel', { n: stars }) : k('notDone')}`, onclick: () => open(id),
+  }, no && h('b', null, no), h('span', { class: 'lname' }, name), stars !== null && starRow(stars));
+  levelBar.replaceChildren(
+    ...LEVELS.map((l, i) => item(l.id, String(i + 1), k(`l.${l.id}.name`), progress[l.id as LevelId]?.stars ?? 0)),
+    item('free', '', k('free'), null));
+  // keep the current exercise in view on narrow screens without moving the page
+  const cur = levelBar.querySelector<HTMLElement>('[aria-current]');
+  if (cur) levelBar.scrollLeft = cur.offsetLeft - (levelBar.clientWidth - cur.offsetWidth) / 2;
+}
+
+function renderTask() {
+  const no = LEVELS.findIndex((l) => l.id === ex.id) + 1;
+  const goal = t(`shsim.l.${ex.id}.goal` as Key, { s: LIVE.duration });
+  task.replaceChildren(
+    h('p', { class: 'kick' }, no ? t('shsim.levelN', { n: no }) : k('free')),
+    h('h2', null, no ? k(`l.${ex.id}.name`) : k('free')),
+    h('p', { class: 'story' }, k(`l.${ex.id}.story`)),
+    h('div', { class: 'goal' }, h('b', null, k('goal')), h('p', null, goal),
+      ex.id === 'live' && h('ul', null,
+        h('li', null, t('shsim.live.goalLevel', { lo: 90 - LIVE.level, hi: 90 + LIVE.level })),
+        h('li', null, t('shsim.live.goalNeutral', { tol: LIVE.neutral })),
+        h('li', null, t('shsim.live.need', { n: LIVE.pass * 100 })))),
+    ...(ex.id === 'free' ? [h('div', { class: 'freeopts' },
+      field(k('freeCam'), select(free.camera, [['B', k('makeB')], ['C', k('makeC')]], (v) => { free.camera = v as 'B' | 'C'; open('free'); }, k('freeCam'))),
+      field(k('freeScene'), select(free.scene, [['studio', k('sceneStudio')], ['window', k('sceneWindow')]], (v) => { free.scene = v as SceneId; open('free'); }, k('freeScene'))))] : []));
+}
+
+const unit = (c: Criterion, v: number, digits?: number) => `${num(Math.abs(v) < 0.05 ? 0 : v, digits).replace('-', '−')}${c.unit === '%' ? ' %' : c.unit}`;
+function rangeText(c: Criterion): string {
+  if (c.unit === '') return k('result.yes');
+  return t(`shsim.range.${c.mode}`, { target: c.mode === 'both' ? num(c.target) : unit(c, c.target), tol: unit(c, c.tol) });
+}
+
+function resultTable(g: Grade) {
+  return h('table', null,
+    h('thead', null, h('tr', null, h('th', null, k('result.item')), h('th', null, k('result.value')), h('th', null, k('result.target')))),
+    h('tbody', null, g.results.map((r) => h('tr', { class: r.ok ? 'ok' : 'bad', 'data-crit': r.c.id },
+      h('td', null, h('i', { class: 'tick', role: 'img', 'aria-label': k(r.ok ? 'result.inRange' : 'result.outRange') }, r.ok ? '✓' : '✗'), k(`crit.${r.c.id}`)),
+      h('td', null, r.c.unit === '' ? k(r.value ? 'result.yes' : 'result.no') : unit(r.c, r.value, 1)),
+      h('td', null, rangeText(r.c))))));
+}
+
+function renderDock() {
+  const isLive = ex.id === 'live', isFree = ex.id === 'free', run = running();
+  const solvedNow = result?.solved || (isLive && live?.done && !live.demo && liveStars(live.good / LIVE.duration) > 0);
+  const actions: Kid[] = [];
+  if (isLive) actions.push(run ? button(k('stop'), () => open('live'), { attrs: { 'data-act': 'stop' } }) : button(k('start'), () => startLive(false), { variant: solvedNow ? 'default' : 'primary', attrs: { 'data-act': 'start' } }));
+  else actions.push(button(k('check'), check, { variant: solvedNow ? 'default' : 'primary', attrs: { 'data-act': 'check' } }));
+  if (ex.hints && !run) actions.push(button(hintsShown ? `${k('hint')} ${hintsShown}/${ex.hints}` : k('hint'), showHint, { attrs: { 'data-act': 'hint' } }));
+  if (!run) actions.push(button(k('solve'), solve, { attrs: { 'data-act': 'solve' } }));
+  if (isFree) actions.push(button(k('shuffle'), () => { free.seed++; open('free'); }, { attrs: { 'data-act': 'shuffle' } }));
+  else if (!isLive) actions.push(button(k('reset'), () => open(ex.id), { attrs: { 'data-act': 'reset' } }));
+  if (solvedNow && !isFree) {
+    const next = LEVELS[LEVELS.findIndex((l) => l.id === ex.id) + 1];
+    actions.unshift(button(next ? k('next') : k('toFree'), () => open(next?.id ?? 'free'), { variant: 'primary', attrs: { 'data-act': 'next' } }));
+  }
+  const parts: Kid[] = [];
+  if (isLive && live?.done) {
+    const share = live.good / LIVE.duration, stars = live.demo ? 0 : liveStars(share);
+    parts.push(h('div', { class: ['verdict', stars && 'win'] },
+      h('b', null, stars ? k('result.solved') : k('live.done')), !live.demo && starRow(stars),
+      h('p', null, t('shsim.live.share', { n: Math.round(share * 100) }), stars ? null : `. ${live.demo ? k('result.noStars') : t('shsim.live.need', { n: LIVE.pass * 100 })}`),
+      stars > 0 && h('p', { class: 'learn' }, k('l.live.learn'))));
+  }
+  if (result) {
+    const stars = result.solved && !isFree ? starsFor(hintsShown, solutionShown) : 0;
+    parts.push(h('div', { class: ['verdict', result.solved && 'win'] },
+      h('b', null, result.solved ? k('result.solved') : t('shsim.result.some', { ok: result.ok, of: result.results.length })),
+      result.solved && !isFree && !solutionShown && starRow(stars),
+      h('span', { class: 'score' }, t('shsim.result.score', { n: result.score })),
+      result.solved && solutionShown && !isFree && h('p', null, k('result.noStars')),
+      result.solved && !isFree && h('p', { class: 'learn' }, k(`l.${ex.id}.learn`))),
+    resultTable(result),
+    ex.criteria.some((c) => c.startsWith('m')) && h('p', { class: 'hint' }, k('vsRef')));
+  }
+  if (solutionShown) parts.push(solutionBox());
+  for (let i = hintsShown; i > 0; i--) parts.push(h('div', { class: 'tip' }, h('b', null, t('shsim.hintN', { n: i, of: ex.hints })), h('p', null, k(`l.${ex.id}.h${i}`))));
+  actions.push(button('✕', () => dock.classList.add('folded'), { title: k('fold'), attrs: { class: 'btn fold', 'aria-label': k('fold') } }));
+  dock.classList.remove('folded');
+  results.replaceChildren(...(parts.flat().filter(Boolean) as Node[]));
+  keepFocus(actionRow, () => actionRow.replaceChildren(...(actions as Node[])));
+  results.scrollTop = 0;
+}
+
+let solutionFrom: Controls = NEUTRAL;
+function solutionBox() {
+  if (ex.id === 'live') return h('div', { class: 'sol' }, h('b', null, k('sol.title')), h('p', null, k('sol.live')));
+  const ids = changed(solutionFrom, ex.solution, ex.controls);
+  return h('div', { class: 'sol' }, h('b', null, k('sol.title')),
+    ids.length ? h('ul', null, ids.map((c) => h('li', { 'data-sol': c }, h('b', null, controlName(c)), h('span', { class: 'fromto' }, `${knobText(c, solutionFrom[c])} → ${knobText(c, ex.solution[c])}`),
+      h('span', null, k(`why.${c === 'iris' && exposure(ex.solution.iris) === 0 ? 'irisClosed' : c}`))))) : h('p', null, k('sol.nothing')));
+}
+
+function renderPanel() {
+  knobs.clear();
+  for (const c of CONTROL_IDS) if (ex.controls.includes(c)) knobs.set(c, makeKnob(c, (v) => turn(c, v)));
+  const iris = knobs.get('iris'), rest = [...knobs].filter(([c]) => c !== 'iris').map(([, n]) => n.el);
+  panel.replaceChildren(h('h3', { class: 'kicker' }, k('panel')), h('div', { class: ['desk', !iris && 'no-iris', !rest.length && 'only-iris'] }, iris?.el, rest.length > 0 && h('div', { class: 'knobs' }, ...rest)));
+  syncKnobs();
+}
+const syncKnobs = () => { for (const [c, n] of knobs) n.set(controls[c]); };
+
+/** Rebuilt button rows: the button at the same place gets the keyboard focus back. */
+function keepFocus(row: HTMLElement, rebuild: () => void) {
+  const at = [...row.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement);
+  rebuild();
+  if (at >= 0) { const b = row.querySelectorAll('button'); b[Math.min(at, b.length - 1)]?.focus({ preventScroll: true }); }
+}
+
+function renderBars() {
+  keepFocus(viewBar, () => viewBar.replaceChildren(segmented(view, [['cam1', k('viewCam1')], ['cam2', k('viewCam2')], ['split', k('viewSplit')]], (v) => setView(v as View), k('view'))));
+  const loupeBtn = button(k('loupe'), () => { loupe = !loupe; renderBars(); invalidate(); }, { pressed: loupe, title: k('loupeTitle'), attrs: { 'data-act': 'loupe' } });
+  const ghostBtn = button([h('span', { class: 'long' }, k('ghost')), h('span', { class: 'short' }, k('ghostShort'))], () => { ghost = !ghost; renderBars(); invalidate(); }, { pressed: ghost, title: k('ghostTitle'), attrs: { 'data-act': 'ghost', 'aria-label': k('ghost') } });
+  keepFocus(scopeBar, () => scopeBar.replaceChildren(segmented(scope, (['wave', 'parade', 'vector'] as const).map((s) => [s, k(`scope.${s}`)] as const), (v) => setScope(v as ScopeKind), k('scope')), h('span', { class: 'spacer' }), loupeBtn, ghostBtn));
+  explain.textContent = k(`see.${scope}`);
+  scopeCanvas.setAttribute('aria-label', k(`scope.${scope}`));
+  tag1.replaceChildren(h('b', null, k('cam1')), ` ${k('cam1Sub')}`);
+  tag2.replaceChildren(h('b', null, k('cam2')), ` ${t('shsim.cam2Sub', { make: ex.camera })}`);
+  tag1.hidden = view === 'cam2'; tag2.hidden = view === 'cam1';
+  wipeLine.hidden = view !== 'split';
+  marks.replaceChildren(...ex.focus.map((f) => { const r = REGIONS[f]; return h('i', { style: { left: `${r[0] * 100}%`, top: `${r[1] * 100}%`, width: `${(r[2] - r[0]) * 100}%`, height: `${(r[3] - r[1]) * 100}%` } }); }));
+  picBox.style.setProperty('--wipe', `${wipe * 100}%`);
+  wipeLine.setAttribute('aria-valuenow', String(Math.round(wipe * 100)));
+}
+const setView = (v: View) => { view = v; renderBars(); invalidate(); };
+const setScope = (s: ScopeKind) => { scope = s; renderBars(); invalidate(); };
+
+// ------------------------------------------------------------------ actions
+
+function open(id: string) {
+  cancelAnimationFrame(anim); anim = 0;
+  live = null;
+  ex = id === 'free' ? freeExercise(free.seed, free.camera, free.scene) : levelById(id) ?? LEVELS[0];
+  controls = { ...ex.start };
+  hintsShown = 0; solutionShown = false; result = null;
+  view = 'cam2'; scope = ex.scope; ghost = ex.ghost; loupe = !!ex.loupe;
+  try { history.replaceState(null, '', `#${ex.id}`); } catch { /* file:// in some browsers */ }
+  air.hidden = true; liveBar.hidden = true;
+  renderLevels(); renderTask(); renderDock(); renderPanel(); renderBars(); invalidate();
+}
+
+function turn(c: ControlId, v: number) {
+  controls = { ...controls, [c]: v };
+  // on air the live loop draws; at rest a hand on the knob stops the running solution
+  if (running()) return;
+  if (anim) { cancelAnimationFrame(anim); anim = 0; syncKnobs(); }
+  dock.classList.add('folded'); // narrow screens: the knobs need the room
+  // an old result no longer fits the picture
+  if (result) { result = null; renderDock(); dock.classList.add('folded'); }
+  invalidate();
+}
+
+function check() {
+  if (anim) return;
+  render();
+  const s = sceneOf(ex.scene);
+  result = grade(ex.criteria, measure(px2, s.w, s.h, controls.iris), measure(px1, s.w, s.h, NEUTRAL.iris));
+  if (result.solved && ex.id !== 'free' && !solutionShown) {
+    progress = record(progress, ex.id as LevelId, { stars: starsFor(hintsShown, false), score: result.score });
+    saveProgress(progress); renderLevels();
+  }
+  renderDock();
+}
+
+function showHint() {
+  // folded away on a narrow screen: show the known hints again before spending the next one
+  if (!(hintsShown && getComputedStyle(results).display === 'none')) hintsShown = Math.min(ex.hints, hintsShown + 1);
+  renderDock();
+}
+
+/** Show the solution: the knobs run there within a second (at once with reduced motion). */
+function solve() {
+  if (anim) return;
+  solutionFrom = { ...controls }; solutionShown = true; result = null;
+  if (ex.id === 'live') { startLive(true); return; }
+  renderDock();
+  const from = controls, t0 = performance.now(), ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1100;
+  const step = (now: number) => {
+    const f = ms ? Math.min(1, (now - t0) / ms) : 1, e = f * f * (3 - 2 * f);
+    controls = { ...from };
+    for (const c of ex.controls) controls[c] = Math.round(from[c] + (ex.solution[c] - from[c]) * e);
+    syncKnobs(); invalidate();
+    if (f < 1) anim = requestAnimationFrame(step); else { anim = 0; check(); }
+  };
+  anim = requestAnimationFrame(step);
+}
+
+function startLive(demo: boolean) {
+  controls = { ...ex.start }; syncKnobs();
+  live = { t: 0, good: 0, last: performance.now(), demo, done: false, level: true, neutral: true };
+  if (!demo) solutionShown = false;
+  view = 'cam2'; air.hidden = false; liveBar.hidden = false;
+  renderBars(); renderDock();
+  // phone: picture and scope stick to the top, so scroll until the knobs lie right below them
+  const stage = liveBar.parentElement!;
+  if (innerWidth <= 700 && getComputedStyle(stage).position === 'sticky') window.scrollTo({ top: scrollY + panel.getBoundingClientRect().top - stage.offsetHeight });
+  anim = requestAnimationFrame(liveStep);
+}
+
+function liveStep(now: number) {
+  const l = live;
+  if (!l || l.done) return;
+  // a hidden tab or a slow frame does not run away from the player
+  const dt = Math.max(0, Math.min(0.1, (now - l.last) / 1000));
+  l.last = now; l.t = Math.min(LIVE.duration, l.t + dt);
+  if (l.demo) { controls = liveIdeal(l.t, ex.start); syncKnobs(); }
+  render();
+  const ok = liveOk(measure(px2, W, H, controls.iris));
+  l.level = ok.level; l.neutral = ok.neutral;
+  if (ok.level && ok.neutral) l.good += dt;
+  if (l.t >= LIVE.duration) {
+    l.done = true; anim = 0; air.hidden = true;
+    if (!l.demo) {
+      const share = l.good / LIVE.duration;
+      if (liveStars(share)) { progress = record(progress, 'live', { stars: liveStars(share), score: Math.round(share * 100) }); saveProgress(progress); renderLevels(); }
+    }
+    renderDock();
+  } else anim = requestAnimationFrame(liveStep);
+  renderLiveBar();
+}
+
+const liveFill = h('i'), liveTime = h('span', { class: 'ltime' }), liveShare = h('span'), liveState = h('span', { class: 'lstate' });
+liveBar.append(liveState, liveTime, liveShare, h('div', { class: 'ltrack' }, liveFill));
+function renderLiveBar() {
+  if (!live) return;
+  liveFill.style.width = `${(live.t / LIVE.duration) * 100}%`;
+  liveTime.textContent = t('shsim.live.time', { s: Math.ceil(LIVE.duration - live.t) });
+  liveShare.textContent = t('shsim.live.share', { n: live.t ? Math.min(100, Math.round((live.good / live.t) * 100)) : 100 });
+  liveState.textContent = k(live.level ? (live.neutral ? 'live.good' : 'live.neutral') : 'live.level');
+  liveState.classList.toggle('bad', !(live.level && live.neutral));
+}
+
+// ------------------------------------------------------------------ drawing
+
+let pending = 0;
+function invalidate() { if (!pending) pending = requestAnimationFrame(() => { pending = 0; render(); }); }
+
+function render() {
+  const s = sceneOf(ex.scene), key = `${ex.scene}:${ex.refKnee}`;
+  if (key !== refKey) { renderCamera(s, referenceSetup(ex.refKnee), px1); refKey = key; }
+  renderCamera(s, setupOf(ex, controls, light()), px2);
+  let out = view === 'cam1' ? px1 : px2;
+  if (view === 'split') {
+    // left of the line camera 1, right of it camera 2; the scopes measure exactly this picture
+    shown.set(px2);
+    const n = Math.round(wipe * W) * 4;
+    for (let y = 0; y < H; y++) shown.set(px1.subarray(y * W * 4, y * W * 4 + n), y * W * 4);
+    out = shown;
+  }
+  picture.getContext('2d')!.putImageData(new ImageData(out as Uint8ClampedArray<ArrayBuffer>, W, H), 0, 0);
+  drawScope(scopeCanvas, out, W, H, { kind: scope, loupe, ghost: ghost && view !== 'cam1' ? px1 : null, focus: ex.focus.map((f) => REGIONS[f]) });
+}
+
+// ------------------------------------------------------------------ wipe, keyboard
+
+const setWipe = (v: number) => { wipe = Math.max(0, Math.min(1, v)); picBox.style.setProperty('--wipe', `${wipe * 100}%`); wipeLine.setAttribute('aria-valuenow', String(Math.round(wipe * 100))); invalidate(); };
+let wiping = false;
+picBox.addEventListener('pointerdown', (e) => {
+  if (view !== 'split' || e.button) return;
+  wiping = true; picBox.setPointerCapture(e.pointerId); wipeLine.focus({ preventScroll: true }); e.preventDefault();
+  dragWipe(e);
+});
+const dragWipe = (e: PointerEvent) => { if (!wiping) return; const r = picBox.getBoundingClientRect(); setWipe((e.clientX - r.left) / r.width); };
+picBox.addEventListener('pointermove', dragWipe);
+for (const n of ['pointerup', 'pointercancel']) picBox.addEventListener(n, () => { wiping = false; });
+wipeLine.addEventListener('keydown', (e) => {
+  const d = { ArrowLeft: -0.02, ArrowRight: 0.02 }[e.key];
+  if (d) { setWipe(wipe + d); e.preventDefault(); }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest('select, input, textarea')) return;
+  const key = e.key.toUpperCase();
+  const knob = KEYS.find(([n]) => n === (e.shiftKey ? `^${key}` : key));
+  if (knob) { const n = knobs.get(knob[1]); if (n) { n.focus(); e.preventDefault(); } return; }
+  if (e.shiftKey) return;
+  const act: Record<string, () => void> = {
+    1: () => setView('cam1'), 2: () => setView('cam2'), 3: () => setView('split'),
+    W: () => setScope('wave'), P: () => setScope('parade'), V: () => setScope('vector'), Z: () => { loupe = !loupe; renderBars(); invalidate(); },
+  };
+  act[key]?.();
+});
+
+build();
+new ResizeObserver(() => {
+  // knobs that get the focus must not end up behind the picture (it sticks to the top on phones)
+  document.documentElement.style.setProperty('--stage-h', `${liveBar.parentElement!.offsetHeight}px`);
+  invalidate();
+}).observe(scopeCanvas);
+addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id !== ex.id && (id === 'free' || levelById(id))) open(id); });
+open(location.hash.slice(1) || (LEVELS.find((l) => !progress[l.id as LevelId]?.stars)?.id ?? LEVELS[0].id));

@@ -54,21 +54,17 @@ In Xcode Ziel „App“, ein Simulator oder ein angeschlossenes Gerät, dann Run
 
 CI: `.github/workflows/ios.yml` baut auf `macos-26` ohne Signierung für den Simulator. Dann startet sie neben einer Bridge auf dem Runner je einen iPhone- und einen iPad-Simulator und lädt Bildschirmfotos und das Konsolenlog hoch. Das Log enthält die Zeile `[lzs-ios] … WebGL2 …` mit den Float-Erweiterungen der WebView.
 
-## Signierung und TestFlight: was Lars braucht
+## Signierung und TestFlight
 
-Das kostet Geld und ist deshalb Lars' Entscheidung. Empfehlung: TestFlight.
+Die App ist mit einem Apple-Distribution-Zertifikat signiert und wird als
+„LZ Scopes“ (`de.zumpelars.lzscopes`, ein Build für iPhone und iPad) über TestFlight verteilt.
+Im App Store ist sie nicht.
 
-1. **Apple Developer Program** (99 USD pro Jahr, developer.apple.com/programs). Als Einzelperson oder als Firma. Die Firma braucht eine D-U-N-S-Nummer und erscheint dann als Anbieter im Store.
-2. **Team-ID** (10 Zeichen, unter Membership). In Xcode unter Signing & Capabilities das Team wählen. Für die CI kommt sie als Secret `APPLE_TEAM_ID` ins Repo.
-3. **App-ID** `de.zumpelars.lzscopes` registrieren und in App Store Connect die App „LZ Scopes“ anlegen (Plattform iOS, ein Build für iPhone und iPad).
-4. **Signierung in der CI.** Empfohlen ist ein App-Store-Connect-API-Schlüssel (Users and Access → Integrations → Team Keys, Rolle „App Manager“). Damit signiert Xcode automatisch (`-allowProvisioningUpdates` mit `-authenticationKeyPath/-ID/-IssuerID`), Zertifikate und Profile muss niemand von Hand pflegen. Secrets:
-   - `ASC_KEY_ID`, `ASC_ISSUER_ID`
-   - `ASC_KEY_P8` (Inhalt der .p8-Datei, Base64)
-   - `APPLE_TEAM_ID`
-
-   Alternative: Distributionszertifikat als .p12 plus Provisioning-Profil als Secrets (`IOS_DIST_P12`, `IOS_DIST_P12_PASSWORD`, `IOS_PROFILE`).
-5. **Hochladen** mit `xcodebuild archive`, dann `-exportArchive` (Methode App Store Connect, Ziel Upload). Danach in TestFlight die Tester einladen.
-
-Der Upload-Workflow ist noch nicht gebaut, weil es ohne Konto und Secrets nichts zu prüfen gibt. Schritte 4 und 5 sind deshalb ungeprüft. Mit den Secrets lässt er sich nach dem Muster von `release.yml` ergänzen, ausgelöst durch einen `ios-v*`-Tag.
+Ein neuer Build entsteht auf dem Mac, nicht in der CI; in diesem Repo liegen
+deshalb keine Secrets dafür. Das Skript liegt im privaten Repo
+`larszu/lz-regeln` unter `werkzeuge/ios`: `release.sh lz-scopes` baut aus einem
+frischen Klon von `main`, nimmt die Version vom letzten `v*`-Tag, prüft
+Signatur, Version und Web-Stand im Paket und lädt erst dann hoch. Ein
+TestFlight-Build läuft nach 90 Tagen ab.
 
 Vor dem App Store zusätzlich nötig: Datenschutzangaben (Kamera, Mikrofon, Bluetooth, lokales Netz; es werden keine Daten erhoben), Screenshots echter Geräte und eine Support-URL.

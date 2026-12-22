@@ -13,6 +13,7 @@ import { BridgeCamera } from './adapters';
 import { chartDef } from './chartImport';
 import { detectChart } from './detect';
 import { measureChart, type Patches } from './measure';
+import { blackmagicTips } from './tips';
 import { runMatch } from './engine';
 import type { ColorMatchHost } from './ui';
 import type { Source } from '../sources';
@@ -415,6 +416,7 @@ export function quickMatch(host: ColorMatchHost, preferred?: number, pair?: { re
     body: [
       mode,
       hint(t('cm.quickIntro')),
+      blackmagicTips(),
       grid,
       result,
       bar,

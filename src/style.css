@@ -687,6 +687,10 @@ dialog.colormatch .cm-card .kicker { margin: 0; }
 dialog.colormatch .field { display: flex; flex-direction: column; gap: 4px; }
 dialog.colormatch .cm-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
 dialog.colormatch .cm-target { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line-1); }
+dialog.colormatch .cm-tips { margin: 0 0 12px; }
+dialog.colormatch .cm-tips > summary { cursor: pointer; min-height: var(--control-h); display: list-item; font-weight: 600; color: var(--text); }
+dialog.colormatch .cm-tips :is(p, li) { max-width: 75ch; line-height: 1.45; margin: 0 0 var(--sp-2); }
+dialog.colormatch .cm-tips ol { margin: 0; padding-left: 1.6em; }
 dialog.colormatch .cm-progress { width: 100%; accent-color: var(--accent); }
 dialog.colormatch .cm-guide { background: var(--surface-3); border-radius: var(--radius-lg); padding: 10px; }
 dialog.colormatch .cm-kpis { display: flex; gap: 12px; margin: 6px 0; }

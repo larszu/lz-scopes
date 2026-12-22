@@ -9,6 +9,7 @@ Notes for the next release (not published; copy to `docs/releases/<tag>.md` when
 - **Licence window:** “Buy Pro” appears only once the shop is open. Until then all functions stay unlocked.
 - **A/V offset:** pictures missing on a busy computer no longer shift the measured flash by tens of milliseconds.
 - **A/V offset, second cause:** ffmpeg sometimes prints picture and sound times into the same line. LZ Scopes then missed some of the sound and measured it whole frames too late, 80 ms for example.
+- **Camera colour match, tips for Blackmagic:** both match dialogs now explain why a Blackmagic is hard to match to broadcast cameras (its camera control has no matrix) and list nine steps, from white balance to the LUT for the rest.
 - **Generator:** pink noise and band-limited pink noise now have exactly the set level (pink noise was 0.12 dB too loud).
 
 ## Deutsch
@@ -20,4 +21,5 @@ Notes for the next release (not published; copy to `docs/releases/<tag>.md` when
 - **Lizenzfenster:** „Pro kaufen“ erscheint erst, wenn der Shop geöffnet ist. Bis dahin bleiben alle Funktionen frei.
 - **A/V-Versatz:** Fehlen auf einem ausgelasteten Rechner Bilder, verschiebt das den gemessenen Blitz nicht mehr um Dutzende Millisekunden.
 - **A/V-Versatz, zweite Ursache:** ffmpeg schreibt Bild- und Tonzeiten manchmal in dieselbe Zeile. LZ Scopes übersah dann einen Teil des Tons und maß ihn um ganze Bilder zu spät, zum Beispiel um 80 ms.
+- **Kamera-Farbabgleich, Tipps für Blackmagic:** Beide Fenster erklären jetzt, warum sich eine Blackmagic schwer an Broadcast-Kameras angleichen lässt (ihre Kamerasteuerung hat keine Matrix), und führen in neun Schritten vom Weißabgleich bis zur LUT für den Rest.
 - **Generator:** Rosa Rauschen und bandbegrenztes rosa Rauschen haben jetzt genau den eingestellten Pegel (rosa Rauschen war 0,12 dB zu laut).

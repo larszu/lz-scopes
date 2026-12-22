@@ -126,4 +126,19 @@ export default {
   'cm.imported': 'Karte „{name}“ importiert ({n} Felder), nur in diesem Programm gespeichert.',
   'cm.importFail': '{name} nicht importiert: {errors}',
   'cm.removed': 'Karte „{name}“ entfernt.',
+  // --- Tipps: Blackmagic neben Broadcast-Kameras (src/colormatch/tips.ts), ein Schritt je Zeile ---
+  'cm.tips.title': 'Tipps: Blackmagic neben Broadcast-Kameras',
+  'cm.tips.why': 'Die Kamerasteuerung einer Blackmagic arbeitet wie die Primärräder in Resolve: Lift, Gamma, Gain, Kontrast, Farbton und Sättigung, aber keine Matrix. Eine einzelne Farbe lässt sich dort nicht verschieben. Deshalb die Blackmagic auf richtige Pegel und neutrales Grau bringen und die Feinarbeit an der Farbe in der Broadcast-Kamera machen. Passen mehrere Broadcast-Kameras schon zueinander, diese in Ruhe lassen und die Blackmagic per LUT korrigieren.',
+  'cm.tips.steps': [
+    'Dynamikumfang der Blackmagic auf Video stellen, nicht auf Film. Die Tafel füllt das Bild, sonst etwas Schwarzes dahinter.',
+    'Weißabgleich auf weißes Papier: R′, G′ und B′ in der Parade gleich hoch. Der Kelvin-Wert darf von den Lampen abweichen. Nur Rot und Blau trimmen, Grün in Ruhe lassen.',
+    'Schwarzabgleich mit Objektivdeckel: Rot und Blau im Lift trimmen, bis die Parade gleich steht. Danach Weiß noch einmal prüfen.',
+    'Blende auf dem weißen Papier bis etwa 50 % schließen. Ein Farbstich, der erst hier auftaucht, gehört in Gamma Rot und Blau.',
+    'Pegel am Graukeil der Tafel: zuerst Kontrast, dann Lift, Gamma und Gain. Jeder Regler verschiebt die anderen, also mehrere Runden drehen. Über dem Weiß der Tafel Luft lassen, denn Metall und Reflexe sind heller.',
+    'Vectorscope, bei einer ChromaDuMonde auf ×2: zuerst Sättigung, dann Farbton, bis die Hautfelder auf der Hauttonlinie liegen.',
+    'An der Broadcast-Kamera: lineare Matrix in kleinen Schritten reihum durch alle Farben, dann Farbkorrektur für den Rest. Rot, Magenta und Blau auf ihre Ziele, Gelb, Grün und Cyan nur in die richtige Richtung, sonst kippt die Haut. Wird ein Punkt flach und franst aus, ist die Korrektur zu stark und bringt Rauschen.',
+    'Mit einer Person im Bild prüfen: gleicher Ausschnitt, gleiche Schärfe, schnell hin- und herschalten. Eine passende Tafel heißt noch nicht, dass die Haut passt.',
+    'Für den Rest eine LUT für die Blackmagic: in Resolve Hue vs Hue und Hue vs Sat mit breiten, weichen Kurven, als 33er-Cube exportieren, in die Kamera laden und für den SDI-Ausgang einschalten. Lohnt sich nur bei gleichbleibendem Licht, nicht draußen.',
+  ].join('\n'),
+  'cm.tips.source': 'Nach dem Video',
 } satisfies Translation<typeof en>;

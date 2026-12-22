@@ -16,6 +16,16 @@ test('Kamera-Farbabgleich: Referenz einlesen, Simulator abgleichen, Vorher/Nachh
   const dlg = page.locator('dialog.colormatch');
   await expect(dlg).toBeVisible();
 
+  // tips for a Blackmagic: folded, nine steps, source linked
+  const tips = dlg.locator('.cm-tips');
+  await expect(tips.locator('li').first()).toBeHidden();
+  await tips.locator('summary').click();
+  await expect(tips.locator('li')).toHaveCount(9);
+  await expect(tips.locator('li').last()).toBeVisible();
+  await expect(tips.getByRole('link')).toHaveAttribute('href', /7zJmrwO0Q7c/);
+  if (process.env.CM_TIPS_SHOT) await page.screenshot({ path: process.env.CM_TIPS_SHOT });
+  await tips.locator('summary').click();
+
   await dlg.getByRole('button', { name: 'Abgleichen' }).click();
   await expect(dlg.getByText('Erst die Referenz einlesen.')).toBeVisible();
 

@@ -63,7 +63,9 @@ export async function deskApi(base: string, op: '' | 'connect' | 'disconnect' | 
 export const connectionOf = (s: LampSettings): DeskConfig => ({ desk: s.desk, host: s.host.trim(), port: s.port, prefix: s.desk === 'ma3' ? s.prefix.trim() : '', listenPort: s.listenPort, protect: s.protect });
 
 export class DeskLamp implements Lamp {
+  /** values have gone out, so there is something to let go of */
+  sent = false;
   constructor(private base: () => string, private fixtures: string, public params: string[]) {}
-  async set(v: LampValues) { await deskApi(this.base(), 'set', { fixtures: this.fixtures, values: v }); }
+  async set(v: LampValues) { await deskApi(this.base(), 'set', { fixtures: this.fixtures, values: v }); this.sent = true; }
   async release() { await deskApi(this.base(), 'release', { fixtures: this.fixtures, attributes: this.params }); }
 }

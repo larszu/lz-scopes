@@ -6,6 +6,7 @@ import { GAMUTS, mul3, rgbToXyzMatrix, signalToLinear } from '../color';
 import type { Space } from '../deltae';
 import type { Source } from '../sources';
 import { spaceOf } from '../match/panel';
+import { type Clock, realClock } from '../colormatch/engine';
 import { LampError, type Xyz } from './engine';
 
 /** x, y, width, height as fractions of the picture */
@@ -61,12 +62,24 @@ export function samplePatch(s: Source, p: Patch): PatchReading | null {
   return readingOf(out, spaceOf(s));
 }
 
+/**
+ * Waits for a picture that was not read before. Without this a slow or stalled picture is read
+ * several times, looks perfectly still and passes for a lamp that does not react.
+ */
+export function nextPicture(seq: () => number, clock: Clock = realClock, timeout = 2000): () => Promise<void> {
+  let seen = NaN;
+  return async () => {
+    for (const t0 = clock.now(); seq() === seen; await clock.sleep(8)) if (clock.now() - t0 > timeout) throw new LampError('frozen');
+    seen = seq();
+  };
+}
+
 /** One reading of the source for the loop; what makes it unusable is an error with a reason. */
-export function readSource(s: Source | undefined, p: Patch): PatchReading {
+export function readSource(s: Source | undefined, p: Patch, anyLevel = false): PatchReading {
   const r = s && samplePatch(s, p);
   if (!r) throw new LampError('no-picture');
   if (s.frozen) throw new LampError('frozen');
-  if (r.clipped) throw new LampError('clipped');
-  if (r.dark) throw new LampError('dark');
+  if (r.clipped && !anyLevel) throw new LampError('clipped');
+  if (r.dark && !anyLevel) throw new LampError('dark');
   return r;
 }

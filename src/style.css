@@ -706,9 +706,11 @@ dialog.lampmatch .lm-live .cm-swatch { width: 44px; }
 dialog.lampmatch .lm-num, dialog.lampmatch .lm-list { font-variant-numeric: tabular-nums; }
 dialog.lampmatch .lm-num { white-space: pre-wrap; }
 dialog.lampmatch .lm-foot { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+dialog.lampmatch details > :not(summary) { margin: 8px 0 0; }
 dialog.lampmatch .lm-why { color: var(--text); }
-dialog.lampmatch .lm-list { overflow-x: auto; }
-dialog.lampmatch .lm-code { margin: 0; padding: 8px; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; background: var(--surface-3); border-radius: var(--radius); user-select: text; }
+/* no shrinking: the dialog scrolls, the list keeps its rows */
+dialog.lampmatch .lm-list { flex: none; overflow-x: auto; }
+dialog.lampmatch .lm-code { margin: 8px 0 0; padding: 8px; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; background: var(--surface-3); border-radius: var(--radius); user-select: text; }
 
 /* DeckLink setup dialog (src/decklinkSetup.ts): steps with tick marks */
 dialog.dlsetup .dlsetup-progress { width: 100%; accent-color: var(--accent); }

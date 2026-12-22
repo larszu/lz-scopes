@@ -12,7 +12,7 @@ Notes for the next release (not published; copy to `docs/releases/<tag>.md` when
 
 ## Deutsch
 
-- **Lampen angleichen (neu, Menü Ausgabe):** Kamera auf das Frontlicht weißabgleichen, *Color Match* klicken, und LZ Scopes stellt die übrigen Lampen über eine grandMA3 oder ein ETC Eos (OSC) nach, bis sie auf der Kamera gleich aussehen. Auch per Makro am Pult zu starten. Eine Simulation zeigt den Ablauf ohne Pult. An echten Pulten noch ungeprüft.
+- **Lampen angleichen (neu, Menü Ausgabe):** Kamera auf das Frontlicht weißabgleichen, *Color Match* klicken, und LZ Scopes stellt die übrigen Lampen über eine grandMA3 oder ein ETC Eos (OSC) nach, bis sie auf der Kamera gleich aussehen. Auch per Makro am Pult zu starten. Eine Simulation zeigt den Ablauf ohne Pult. Nötig ist grandMA3 1.9.7 oder neuer. An echten Pulten noch ungeprüft.
 - **Das Fenster steht beim ersten Bild auf langsamer Grafik nicht mehr still.** Ohne Grafikkarte (Fernzugriff, virtuelle Maschine) brauchte die Bildansicht auf einem Prozessorkern bis zu 18 Sekunden Vorbereitung, und das ganze Fenster wartete darauf. Jetzt ist es rund eine Sekunde.
 - **Die Scopes kommen nach einem Reset des Grafiktreibers zurück.** Bisher blieben sie schwarz, bis die App neu gestartet wurde.
 - **Lizenzfenster:** „Pro kaufen“ erscheint erst, wenn der Shop geöffnet ist. Bis dahin bleiben alle Funktionen frei.

@@ -11,7 +11,7 @@ import { t, type Key } from '../i18n';
 import { fixturesText, messageText, parseFixtures, setMessages } from '../../server/lightcmd.mjs';
 import { CHANNEL_SETS, channelsOf, connectionOf, DeskError, DeskLamp, deskApi, loadSettings, saveSettings, type DeskId, type DeskStatus } from './desk';
 import { deltaOf, LampError, matchLamp, type Attempt, type Delta, type Lamp, type LampValues, type Xyz } from './engine';
-import { DEFAULT_PATCH, neutralXyz, readSource, samplePatch, type Patch } from './measure';
+import { DEFAULT_PATCH, neutralXyz, nextPicture, readSource, samplePatch, type Patch } from './measure';
 import { simKey, SimLamp } from './sim';
 
 export interface LampMatchHost { sources: () => Source[]; active: () => Source | undefined; bridgeHttp: () => string }
@@ -30,6 +30,8 @@ const patches = new Map<string, Patch>();
 const lastGood = new Map<string, LampValues>();
 const simLamp = new SimLamp(['ColorRGB_R', 'ColorRGB_G', 'ColorRGB_B', 'Dimmer'], realClock, { start: 60 });
 let current: Dialog | null = null;
+/** Desktop app: the pictures go on while another window covers this one. A browser has nothing like it. */
+const keepRunning = (on: boolean) => (window as unknown as { lzsDesktop?: { keepRunning?: (on: boolean) => void } }).lzsDesktop?.keepRunning?.(on);
 const state: LampMatchState = { running: false, reference: null, fixtures: '', tries: 0, duv: null, reached: null };
 export const lampMatchState = (): LampMatchState => ({ ...state });
 
@@ -43,7 +45,7 @@ export async function lampCommand(host: LampMatchHost, cmd: string, fixtures?: s
 }
 
 function errorText(e: unknown): string {
-  if (e instanceof LampError) return t(`lm.err.${e.code}` as Key);
+  if (e instanceof LampError) return t(`lm.err.${e.code}` as Key, { p: num((e.value ?? 0) * 100, 0) });
   if (e instanceof DeskError && (e.code === 'no-bridge' || e.code === 'protected')) return t(`lm.err.${e.code}` as Key);
   return e instanceof Error ? e.message : String(e);
 }
@@ -69,16 +71,19 @@ export function openLampMatch(host: LampMatchHost) {
     if (!p) { p = s?.roi && s.width ? [s.roi[0] / s.width, s.roi[1] / s.height, (s.roi[2] - s.roi[0]) / s.width, (s.roi[3] - s.roi[1]) / s.height] : [...DEFAULT_PATCH]; patches.set(via, p); }
     return p;
   };
-  const measure = async (): Promise<Xyz> => {
+  const picture = nextPicture(() => srcById(via)?.frameSeq ?? -1);
+  const measure = async (anyLevel = false): Promise<Xyz> => {
     if (via === SIM) return simLamp.xyz();
     if (via === METER) {
       const m = meter();
       if (!m) throw new LampError('no-picture');
       const r = await m.measureAveraged(1);
-      if (!(r.Y > 0)) throw new LampError('dark');
+      if (!(r.Y > 0) && !anyLevel) throw new LampError('dark');
       return [r.X, r.Y, r.Z];
     }
-    return readSource(srcById(via), patch()).xyz;
+    if (!srcById(via)?.ready) throw new LampError('no-picture');
+    await picture();
+    return readSource(srcById(via), patch(), anyLevel).xyz;
   };
 
   // ---------------------------------------------------------------- 1 reference
@@ -155,9 +160,9 @@ export function openLampMatch(host: LampMatchHost) {
   async function takeReference() {
     if (running) throw new Error(t('lm.busy'));
     if (via === SIM) return setRef(simKey(), t('lm.simKey'), false);
-    // mean of five readings
+    // mean of ten pictures
     const all: Xyz[] = [];
-    for (let i = 0; i < (via === METER ? 1 : 5); i++) { if (i) await realClock.sleep(60); all.push(await measure()); }
+    for (let i = 0; i < (via === METER ? 1 : 10); i++) all.push(await measure());
     setRef([0, 1, 2].map((k) => all.reduce((s, c) => s + c[k], 0) / all.length) as Xyz, ways().find(([v]) => v === via)?.[1] ?? '', false);
   }
   const reference = () => takeReference().catch((e) => { say(errorText(e)); });
@@ -190,7 +195,7 @@ export function openLampMatch(host: LampMatchHost) {
   async function connect() {
     try {
       desk = await deskApi(host.bridgeHttp(), 'connect', connectionOf(cfg));
-      say(desk.listenError ? t('lm.listenFail', { port: cfg.listenPort, msg: desk.listenError }) : t('lm.connected', { host: cfg.host }));
+      say(desk.listenError ? t('lm.listenFail', { port: cfg.listenPort }) : t('lm.connected', { host: cfg.host }));
     } catch (e) { say(errorText(e)); }
     render();
   }
@@ -213,10 +218,13 @@ export function openLampMatch(host: LampMatchHost) {
       h('label', { class: 'field' }, t('lm.host'), textInput(cfg.host, (v) => { cfg.host = v; save(); }, { placeholder: '192.168.0.10', mono: true, attrs: lock })),
       h('label', { class: 'field' }, t('lm.port'), numberInput(cfg.port, (v) => { cfg.port = v; save(); }, { min: 1, max: 65535, step: 1, size: 'xl', attrs: lock })),
       h('label', { class: 'field' }, t('lm.protect'), textInput(cfg.protect, (v) => { cfg.protect = v; save(); }, { placeholder: '1 Thru 8', mono: true, title: t('lm.protectTitle'), attrs: lock })),
+      disclosure(t('lm.setup'), [hint(t(cfg.desk === 'ma3' ? 'lm.setupMa' : 'lm.setupEos'))]),
       disclosure(t('lm.trigger'), [
         hint(t(cfg.desk === 'ma3' ? 'lm.triggerHintMa' : 'lm.triggerHintEos')),
         h('label', { class: 'field' }, t('lm.listenPort'), numberInput(cfg.listenPort, (v) => { cfg.listenPort = v; save(); }, { min: 0, max: 65535, step: 1, size: 'xl', attrs: lock })),
+        cfg.desk === 'ma3' ? hint(t('lm.samePort')) : '',
         cfg.desk === 'ma3' ? h('label', { class: 'field' }, t('lm.prefix'), textInput(cfg.prefix, (v) => { cfg.prefix = v; save(); }, { placeholder: 'gma3', mono: true, attrs: lock })) : '',
+        hint(t(cfg.desk === 'ma3' ? 'lm.macrosMa' : 'lm.macrosEos')),
         macros,
       ]),
       h('div', { class: 'cm-actions' },
@@ -239,7 +247,11 @@ export function openLampMatch(host: LampMatchHost) {
     const why = blocked();
     let preview = '';
     if (via !== SIM && parseFixtures(cfg.fixtures) && channels().length) {
-      try { const m = setMessages(cfg.desk, cfg.fixtures, startValues(), cfg.desk === 'ma3' ? cfg.prefix : ''); preview = m.slice(0, 12).map(messageText).join('\n') + (m.length > 12 ? '\n…' : ''); } catch (e) { preview = errorText(e); }
+      try {
+        // the lamp goes dark, then the start values
+        const v = startValues(), m = [Object.fromEntries(Object.keys(v).map((k) => [k, 0])), v].map((x) => setMessages(cfg.desk, cfg.fixtures, x, cfg.desk === 'ma3' ? cfg.prefix : ''));
+        preview = m.map((l) => l.slice(0, 6).map(messageText).join('\n') + (l.length > 6 ? '\n…' : '')).join('\n');
+      } catch (e) { preview = errorText(e); }
     }
     const open = !!foot.querySelector('details[open]');
     foot.replaceChildren(
@@ -272,7 +284,6 @@ export function openLampMatch(host: LampMatchHost) {
     if (running || why || !ref) { say(running ? t('lm.busy') : why); return; }
     const ctl = running = new AbortController(), ids = channels(), key = `${via}|${ids.join()}`, fixtures = via === SIM ? t('lm.sim') : cfg.fixtures;
     const lamp: Lamp = via === SIM ? { params: ids, set: (v) => simLamp.set(ids.includes('Dimmer') ? v : { ...v, Dimmer: 100 }) } : new DeskLamp(host.bridgeHttp, cfg.fixtures, ids);
-    if (lamp instanceof DeskLamp) undo = lamp;
     attempts = [];
     Object.assign(state, { running: true, fixtures, tries: 0, duv: null, reached: null });
     say(t('lm.running', { fixtures }));
@@ -281,14 +292,16 @@ export function openLampMatch(host: LampMatchHost) {
       const r = await matchLamp({
         lamp, measure, target: ref.xyz, level: cfg.level && !ref.neutral, start: startValues(), tol: TOL, signal: ctl.signal,
         ...(via === METER ? { settleMs: 500 } : {}),
-        onAttempt: (a) => { attempts.push(a); state.tries = a.n; state.duv = Math.min(state.duv ?? Infinity, a.delta.duv); drawTries(a.delta); },
+        onAttempt: (a) => { attempts.push(a); state.tries = a.n; if (a.best) state.duv = a.delta.duv; drawTries(a.kind === 'dark' ? null : a.delta); },
       });
       if (r.reached) lastGood.set(key, r.values);
       state.duv = Number.isFinite(r.delta.duv) ? r.delta.duv : null; state.reached = r.reached;
       drawTries(r.delta);
-      const parts = [r.stopped ? t('lm.stopped') : t(r.reached ? 'lm.done' : 'lm.notReached', { from: num(r.before.duv, 4), to: num(r.delta.duv, 4) })];
+      const parts = [r.stopped ? t('lm.stopped') : t(r.reached ? 'lm.done' : tone(r.delta.duv) === 'warn' ? 'lm.almost' : 'lm.notReached', { from: num(r.before.duv, 4), to: num(r.delta.duv, 4) })];
       if (r.limits.length) parts.push(t('lm.limits', { list: r.limits.join(', ') }));
       if (r.dead.length) parts.push(t('lm.dead', { list: r.dead.join(', ') }));
+      if (r.stray !== null && r.stray > 0.1) parts.push(t('lm.stray', { p: num(r.stray * 100, 0) }));
+      if (r.settleMs > 700) parts.push(t('lm.slow', { s: num(r.settleMs / 1000, 1) }));
       if (r.reached && via !== SIM) parts.push(t('lm.storeHint'));
       say(parts.join(' '));
     } catch (e) {
@@ -296,6 +309,7 @@ export function openLampMatch(host: LampMatchHost) {
       say(errorText(e));
     } finally {
       running = null; state.running = false;
+      if (lamp instanceof DeskLamp && lamp.sent) undo = lamp;
       render();
       if (via !== SIM) void refreshDesk();
     }
@@ -305,7 +319,7 @@ export function openLampMatch(host: LampMatchHost) {
     const kpi = (label: string, v: string, x?: 'ok' | 'warn' | 'bad') => h('div', { class: 'cm-kpi' }, h('span', null, label), h('b', null, x ? chip(v, { tone: x }) : v));
     result.replaceChildren(...(d ? [kpi('Δu′v′', num(d.duv, 4), tone(d.duv)), ...(ref?.neutral ? [] : [kpi(t('lm.ev'), `${num(d.ev, 2, true)} EV`)])] : []));
     if (!attempts.length) { list.replaceChildren(); return; }
-    const ids = Object.keys(attempts[0].values), best = attempts.reduce((i, a, k) => (a.best ? k : i), 0);
+    const ids = Object.keys(attempts[0].values), best = attempts.reduce((i, a, k) => (a.best ? k : i), -1);
     list.replaceChildren(table(
       attempts.map((a, i) => [String(a.n), t(`lm.kind.${a.kind}` as Key), ...ids.map((k) => num(a.values[k], 1)), num(a.delta.duv, 4), ref?.neutral ? '–' : num(a.delta.ev, 2, true), i === best ? chip(t('lm.best'), { tone: 'ok' }) : '']),
       { head: ['#', t('lm.step'), ...ids.map((k) => `${k.replace(/^ColorRGB_/, '')} %`), 'Δu′v′', 'EV', ''] }));
@@ -330,9 +344,10 @@ export function openLampMatch(host: LampMatchHost) {
     },
     stop: () => running?.abort(),
   };
+  keepRunning(true);
   openModal({
     title: t('lm.title'), size: 'xl', cls: 'colormatch lampmatch', sticky: true,
-    onClose: () => { running?.abort(); clearInterval(timer); current = null; },
+    onClose: () => { running?.abort(); clearInterval(timer); current = null; keepRunning(false); },
     body: [hint(t('lm.intro')), h('div', { class: 'cm-grid' }, one, two, three), status, result, list, logBox],
   });
 }

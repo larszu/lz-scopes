@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('lzsDesktop', {
     },
   },
   displays: () => ipcRenderer.invoke('lzs:displays'),
+  /** true: pictures and timers go on at full speed while another window covers this one (lamp colour match). */
+  keepRunning: (on) => ipcRenderer.send('lzs:keep-running', on),
   /** Built-in camera bridge (electron/cameraBridge.cjs): status, and start when Touch Shading needs it. */
   cameraBridge: {
     status: () => ipcRenderer.invoke('lzs:camera-bridge-status'),

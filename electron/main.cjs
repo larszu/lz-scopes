@@ -97,6 +97,8 @@ async function createWindow() {
     setLang(lang);
     setAppMenu(model, (id) => { if (!mainWindow.isDestroyed()) mainWindow.webContents.send('lzs:menu', id); });
   });
+  // Lamp colour match (src/lightmatch): grandMA3 onPC may cover the window; a covered window gets no pictures.
+  ipcMain.on('lzs:keep-running', (e, on) => { if (e.sender === mainWindow.webContents) e.sender.setBackgroundThrottling(!on); });
   // Test videos (#52): download, check, cache in userData, play over lzs-media://
   setupTestVideos(() => mainWindow);
   // System display profile / monitor mode (#17): restored on quit and after a crash.

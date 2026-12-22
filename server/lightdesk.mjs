@@ -8,11 +8,14 @@
 // shows whether the lamp followed.
 //
 // Syntax, from the makers' public manuals:
-// - grandMA3: OSC address /cmd with one string = command line (remote_inputs_osc.html);
-//   Fixture 1 Thru 4 (keyword_at.html); Attribute "ColorRGB_R" At Absolute … (keyword_absolute.html);
-//   At Absolute PercentFine 50.35 (keyword_percentfine.html); Off Attribute … knocks an attribute
-//   of the selection out of the programmer (keyword_attribute.html). help.malighting.com/grandMA3/2.5/HTML/
-// - ETC Eos: /eos/chan/<n>/param/<name>=<value> (Eos Family Online Help, "Eos OSC Conventions").
+// - grandMA3 (help.malighting.com/grandMA3/2.4/HTML/): OSC address /cmd with one string = command
+//   line (remote_inputs_osc.html); "The semicolon separates multiple commands"
+//   (keyword_semicolon.html); ClearSelection (keyword_clear_selection.html); Fixture 1 Thru 4
+//   (keyword_at.html); Attribute "ColorRGB_R" At Absolute … (keyword_absolute.html), PercentFine 50.35
+//   (keyword_percentfine.html); Off Attribute … knocks an attribute of the selection out of the
+//   programmer (keyword_attribute.html).
+// - ETC Eos: /eos/chan/<n>/param/<name 1>/<name 2>=<value>,<value> and /eos/chan/<n>/intens=<value>,
+//   0…100 (Eos Family Online Help, "OSC Eos Control" and "Eos OSC Conventions").
 //
 //   GET  /api/lightdesk              status and log
 //   POST /api/lightdesk/connect      { desk, host, port, prefix?, listenPort?, protect? }
@@ -21,6 +24,7 @@
 //   POST /api/lightdesk/release      { fixtures, attributes: [ … ] }   (grandMA3 only)
 
 import dgram from 'node:dgram';
+import { networkInterfaces } from 'node:os';
 
 import { DESKS, fixturesText, messageText, overlaps, parseFixtures, releaseMessages, setMessages } from './lightcmd.mjs';
 
@@ -79,6 +83,8 @@ export function triggerCommand(msg) {
 }
 
 const isIp = (v) => typeof v === 'string' && /^(\d{1,3}\.){3}\d{1,3}$/.test(v) && v.split('.').every((n) => Number(n) <= 255);
+/** This computer? grandMA3 onPC beside LZ Scopes sends from whichever own address its OSC line names. */
+const isOwn = (ip) => ip.startsWith('127.') || Object.values(networkInterfaces()).some((l) => l?.some((i) => i.address === ip));
 const isPort = (v) => Number.isInteger(v) && v >= 1 && v <= 65535;
 
 export class LightDesk {
@@ -116,7 +122,9 @@ export class LightDesk {
     this.out = dgram.createSocket('udp4');
     this.out.on('error', (e) => this.note('error', e.message));
     this.cfg = { desk: c.desk, host: c.host, port: c.port, prefix, listenPort, protect: fixturesText(protect) };
-    if (listenPort) await this.listen(listenPort);
+    // a desk on this computer listens on its port itself: never take that one
+    if (listenPort === c.port && isOwn(c.host)) this.note('error', this.listenError = `port ${listenPort} belongs to the desk on this computer`);
+    else if (listenPort) await this.listen(listenPort);
     this.note('info', `connected ${c.desk} ${c.host}:${c.port}`);
     return this.status();
   }
@@ -125,11 +133,16 @@ export class LightDesk {
     return new Promise((done) => {
       const s = dgram.createSocket('udp4');
       s.on('message', (buf, from) => {
-        // only the configured desk may trigger
-        if (from.address !== this.cfg?.host) return;
-        const c = triggerCommand(decodeOsc(buf));
-        if (!c) return;
-        this.note('in', `${c.cmd}${c.fixtures ? ` ${c.fixtures}` : ''}`);
+        const c = triggerCommand(decodeOsc(buf)), desk = this.cfg?.host;
+        if (!c || !desk) return;
+        const text = `${c.cmd}${c.fixtures ? ` ${c.fixtures}` : ''}`;
+        // only the configured desk may trigger; anyone else shows in the log, once in a row
+        if (from.address !== desk && !(isOwn(desk) && isOwn(from.address))) {
+          const no = `${text} from ${from.address} refused, the desk is ${desk}`;
+          if (this.log.at(-1)?.text !== no) this.note('error', no);
+          return;
+        }
+        this.note('in', text);
         Promise.resolve(this.onCommand(c)).catch((e) => this.note('error', String(e?.message ?? e)));
       });
       s.once('error', (e) => { this.listenError = e.message; this.note('error', e.message); try { s.close(); } catch { /* not open */ } if (this.in === s) this.in = null; done(); });
@@ -160,7 +173,7 @@ export class LightDesk {
     return this.send(releaseMessages(this.cfg.desk, fixtures, attributes, this.cfg.prefix));
   }
 
-  /** One write at a time and in order: the selection must reach the desk before its values. */
+  /** One write at a time and in order. */
   send(messages) {
     const run = async () => {
       for (const m of messages) {

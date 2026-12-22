@@ -4,7 +4,7 @@
 
 import { t, type Key } from '../../i18n';
 import { DAY, MATRIX, NEUTRAL, renderCamera, type Bias } from '../camera';
-import { CAMS, CREW_AT, SHOTS, type AreaId, type CamId, type GameState, type MissionCard, type MissionEvent, type MissionRun, type MissionView, type Objective, type SourceId, type Speaker, type StationId, type Store, type V3 } from '../contract';
+import { CAMS, CREW_AT, plugOf, type AreaId, type CamId, type GameState, type MissionCard, type MissionEvent, type MissionRun, type MissionView, type Objective, type SourceId, type Speaker, type StationId, type Store, type V3 } from '../contract';
 import { cut, newMixer, picture } from '../devices/mixer';
 import { newRouter } from '../devices/router';
 import { CHART_LIN, GREY_CARD } from '../scene';
@@ -224,7 +224,7 @@ export function startMission(id: string, store: Store): MissionRun {
   const run: MissionRun = {
     id,
     objectives() {
-      if (m.live) return [{ id: 'live', text: k(m.live.goal), done: over, progress: Math.min(1, time / m.live.seconds), where: s.ccu.cam3.dead ? SHOTS.cam3.at : s.ccu.cam4.dead ? SHOTS.cam4.at : null }];
+      if (m.live) return [{ id: 'live', text: k(m.live.goal), done: over, progress: Math.min(1, time / m.live.seconds), where: s.ccu.cam3.dead ? plugOf('cam3') : s.ccu.cam4.dead ? plugOf('cam4') : null }];
       return m.steps.map((x, i): Objective => ({ id: x.id, text: k(`${m.id}.${x.id}`), done: i < n, progress: i < n ? 1 : i > n ? 0 : now, where: typeof x.where === 'function' ? (ctx.v ? x.where(ctx) : null) : x.where, detail: i === n && ctx.v ? x.detail?.(ctx) : undefined }));
     },
     tick(v) {

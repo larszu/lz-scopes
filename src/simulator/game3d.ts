@@ -5,7 +5,7 @@ import { Color, HemisphereLight, Mesh, NeutralToneMapping, PMREMGenerator, Persp
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { t, type Key } from '../i18n';
 import { h } from '../ui/dom';
-import { CAMS, CREW_AT, FLOOR, LAYER, SHOTS, STATIONS, type AreaId, type Block, type CamId, type Footage, type Hit, type MissionCard, type MissionRun, type Speaker, type StationId, type Store, type Touchable, type V3 } from './contract';
+import { CAMS, CREW_AT, FLOOR, LAYER, STATIONS, plugOf, type AreaId, type Block, type CamId, type Footage, type Hit, type MissionCard, type MissionRun, type Speaker, type StationId, type Store, type Touchable, type V3 } from './contract';
 import { createDevices } from './devices';
 import * as mx from './devices/mixer';
 import { connect } from './devices/router';
@@ -87,7 +87,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   function nearby(): Hit | null {
     const best: { hit: Hit; d: number }[] = [], add = (part: Touchable, key: string, x: number, z: number, max: number) => { const d = Math.hypot(w.x - x, w.z - z); if (d < max && Math.cos(turnTo(yaw, Math.atan2(-(x - w.x), -(z - w.z)))) > (d < 60 ? -1 : 0.1)) best.push({ hit: { part, key, dist: d }, d }); };
     if (s.studio.chart === 'carried') { add(drop, 'mark', CREW_AT.chart.p[0], CREW_AT.chart.p[2], 190); add(drop, 'home', CREW_AT.chartHome.p[0], CREW_AT.chartHome.p[2], 190); }
-    else { const c = s.studio.chart === 'mark' ? CREW_AT.chart.p : CREW_AT.chartHome.p; add(studio.touch[0], 'chart', c[0], c[2], 120); for (const c2 of CAMS) if (s.ccu[c2].dead) add(cable, c2, SHOTS[c2].at[0], c2 === 'cam4' ? SHOTS[c2].at[2] + 250 : SHOTS[c2].at[2] + 30, 170); for (const id of ['shading', 'mixer'] as const) add(seats[id], id, STATIONS[id].body.p[0], STATIONS[id].body.p[2], 125); }
+    else { const c = s.studio.chart === 'mark' ? CREW_AT.chart.p : CREW_AT.chartHome.p; add(studio.touch[0], 'chart', c[0], c[2], 120); for (const c2 of CAMS) if (s.ccu[c2].dead) add(cable, c2, plugOf(c2)[0], plugOf(c2)[2], 170); for (const id of ['shading', 'mixer'] as const) add(seats[id], id, STATIONS[id].body.p[0], STATIONS[id].body.p[2], 125); }
     return best.sort((a, b) => a.d - b.d)[0]?.hit ?? null;
   }
   function use() { if (hud.open) return; sound.start(); if (station) return; const x = nearby(); if (x) { x.part.down(x.key); hud.prompt('E', null); } }

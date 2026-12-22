@@ -111,6 +111,8 @@ export const SHOTS = {
   /** the whole studio from above, on a crane */
   cam4: { at: [640, 240, 120], to: [1040, 40, -470], mm: 7.5, frame: 'wide' },
 } as const satisfies Record<CamId, { at: V3; to: V3; mm: number; frame: 'two' | 'presenter' | 'guest' | 'wide' }>;
+/** Where the cable of a camera is plugged in; the one of the crane lies at the foot of its counterweight. */
+export const plugOf = (cam: CamId): V3 => { const [x, , z] = SHOTS[cam].at; return [x, 40, z + (cam === 'cam4' ? 250 : 30)]; };
 export const CHIP_W = 9.59;
 /** Vertical angle of view in degrees of a 16 : 9 picture. */
 export const viewAngle = (mm: number) => (2 * Math.atan((CHIP_W * 9) / 16 / 2 / mm) * 180) / Math.PI;

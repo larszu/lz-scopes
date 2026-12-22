@@ -14,6 +14,8 @@ export interface PilotHost {
   nextView(): void; setCam(n: 1 | 2): void; nextScope(): void; loupe(): void; check(): void; hint(): void;
   /** the view switched between first and third person */
   eye(mode: EyeMode): void;
+  /** a screen that is operated lies under the crosshair */
+  press(screen: 'mixer' | 'router' | 'laptop', x: number, y: number): void;
   /** switched on or off; what is under the crosshair or in the hand */
   state(on: boolean): void;
   target(a: Aim | null, held: ControlId | null): void;
@@ -126,7 +128,7 @@ export class Pilot {
     else if (a?.screen === 'monitor') this.host.nextView();
     else if (a?.screen === 'wave' || a?.screen === 'vector') this.host.nextScope();
     else if (a?.screen === 'multiview') this.host.setCam(a.u < 0.5 ? 1 : 2);
-    else if (a?.screen === 'laptop') this.host.loupe();
+    else if (a?.screen === 'laptop' || a?.screen === 'mixer' || a?.screen === 'router') this.host.press(a.screen, a.u, a.v);
   }
   private seat() { this.hold(null); this.host.world()?.go('seat'); }
   /** First person ↔ over the shoulder. */

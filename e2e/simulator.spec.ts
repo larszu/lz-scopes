@@ -191,6 +191,33 @@ type Probe = { simWorld: { moving: boolean; place: string; locate(c: string): { 
 /** The loading note can be hidden before the room exists: wait for the room itself. */
 const still = (page: Page) => page.waitForFunction(() => (window as unknown as Partial<Probe>).simWorld?.moving === false);
 const place = (page: Page) => page.evaluate(() => (window as unknown as Probe).simWorld.place);
+/** Where a key of the mixer or the router panel is on the screen, in page pixels. */
+async function keySpot(page: Page, panel: 'mixer' | 'router' | 'laptop', kx: number, ky: number) {
+  return page.evaluate(([name, ux, uy]) => {
+    const w = (window as unknown as { simWorld: PanelProbe }).simWorld;
+    let mesh: PanelMesh | null = null;
+    w.scene.traverse((o: PanelMesh) => { if (o.userData?.screen === name) mesh = o; });
+    const g = (mesh as unknown as PanelMesh).geometry, pos = g.attributes.position, uv = g.attributes.uv;
+    const at = (u: number, v: number) => {
+      for (let i = 0; i < uv.count; i++) if (Math.abs(uv.getX(i) - u) < 0.01 && Math.abs(uv.getY(i) - v) < 0.01) return [pos.getX(i), pos.getY(i), pos.getZ(i)];
+      throw new Error('corner missing');
+    };
+    const tl = at(0, 1), tr = at(1, 1), bl = at(0, 0), f = (i: number) => tl[i] + (tr[i] - tl[i]) * (ux as number) + (bl[i] - tl[i]) * (uy as number);
+    const q = (mesh as unknown as PanelMesh).position.clone().set(f(0), f(1), f(2));
+    q.project(w.camera);
+    const c = w.canvas.getBoundingClientRect();
+    return { x: c.left + (q.x * 0.5 + 0.5) * c.width, y: c.top + (-q.y * 0.5 + 0.5) * c.height };
+  }, [panel, kx, ky] as const);
+}
+interface PanelMesh {
+  userData?: { screen?: string };
+  geometry: { attributes: { position: Numbers; uv: Numbers } };
+  position: { clone(): { set(x: number, y: number, z: number): Vec } };
+}
+interface Numbers { count: number; getX(i: number): number; getY(i: number): number; getZ(i: number): number }
+interface Vec { project(cam: unknown): void; x: number; y: number }
+interface PanelProbe { scene: { traverse(f: (o: PanelMesh) => void): void }; camera: unknown; canvas: HTMLCanvasElement }
+
 /** Drags a control of the 3D panel by some pixels. */
 async function drag(page: Page, control: string, dx: number, dy: number) {
   const at = await page.evaluate((c) => (window as unknown as Probe).simWorld.locate(c), control);
@@ -299,6 +326,81 @@ test('Laufen wie im Spiel: gehen, Regler anvisieren und drehen, auch mit dem Gam
   await pad({}, [0, 0, 1, 0]); const yaw = (await at()).yaw; await expect.poll(async () => (await at()).yaw).toBeLessThan(yaw - 0.2);
   await pad({ 9: 1 }); await expect(verdict(page)).toBeVisible();
   await pad({ 1: 1 }); await expect(page.locator('.cross.held')).toHaveCount(0);
+  await ctx.close();
+});
+
+test('Bildmischer und Kreuzschiene: Tasten drücken, Tally folgt, Messgeräte hängen am Programm', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, locale: 'de-DE' });
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await enterRoom(page, '#match');
+  // the cards lie over the room; this test clicks the devices in it
+  await page.addStyleTag({ content: '.side { display: none }' });
+  type Vision = { simVision: () => { mixer: { pgm: string; pvw: string; trans: string }; router: { scope: string }; view: string } };
+  const seen = () => page.evaluate(() => (window as unknown as Vision).simVision());
+  // the room eases to the place first, then the key is where the projection says
+  const at = async (name: string) => {
+    await page.locator('.places button', { hasText: name }).click();
+    // the flight to the place starts a frame later; only when it is over does the projection hold
+    await page.waitForTimeout(500);
+    await still(page);
+  };
+  const press = async (panel: 'mixer' | 'router', kx: number, ky: number) => {
+    const s = await keySpot(page, panel, kx, ky);
+    await page.mouse.click(s.x, s.y);
+  };
+
+  await at('Bildmischer');
+  expect(await place(page)).toBe('mixer');
+  expect((await seen()).mixer).toMatchObject({ pgm: 'cam1', pvw: 'cam2' });
+  // program row, second key: camera 2 goes on air at once
+  await press('mixer', 0.3775, 0.1925);
+  await expect.poll(async () => (await seen()).mixer.pgm).toBe('cam2');
+  expect((await seen()).mixer.pvw).toBe('cam1');
+  // preview colour bars, then take: after the dissolve they are on air
+  await press('mixer', 0.6125, 0.4225);
+  await expect.poll(async () => (await seen()).mixer.pvw).toBe('bars');
+  await press('mixer', 0.835, 0.705);
+  await expect.poll(async () => (await seen()).mixer.pgm).toBe('bars');
+  await page.screenshot({ path: join(SHOTS, 'mixer.png') });
+
+  // the router puts the program bus on the instruments; bars carry no picture, so camera 2 stays
+  await at('Kreuzschiene');
+  await press('router', 0.604, 0.22);
+  await expect.poll(async () => (await seen()).router.scope).toBe('pgm');
+  expect((await seen()).view).toBe('cam2');
+  // camera 1 on air, and the instruments follow the program
+  await at('Bildmischer');
+  await press('mixer', 0.1425, 0.1925);
+  await expect.poll(async () => (await seen()).view).toBe('cam1');
+  await expect(page.locator('.bar2 button[aria-pressed="true"]', { hasText: 'Kamera 1' }).first()).toBeVisible();
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
+
+test('Laptop im Raum: das echte LZ Scopes läuft darin und lässt sich bedienen', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, locale: 'de-DE' });
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await enterRoom(page, '#iris');
+  await expect(page.locator('.lapbox')).toBeHidden();
+  await page.locator('.places button', { hasText: 'Laptop' }).click();
+  await still(page);
+  // at the laptop a click on its screen opens the lid
+  const s = await keySpot(page, 'laptop', 0.5, 0.5);
+  await page.mouse.click(s.x, s.y);
+  await expect(page.locator('.lapbox')).toBeVisible();
+  const app = page.frameLocator('.lapframe');
+  // the room keeps drawing beside it, so the app in the frame needs a moment
+  await page.waitForFunction(() => document.querySelector<HTMLIFrameElement>('.lapframe')?.contentDocument?.readyState === 'complete', null, { timeout: 60_000 });
+  await expect(app.locator('body')).toContainText('Quellen', { timeout: 60_000 });
+  await expect(app.getByRole('button', { name: 'Einfrieren' })).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, 'laptop.png') });
+  await act(page, 'lap-close');
+  await expect(page.locator('.lapbox')).toBeHidden();
+  expect(errors).toEqual([]);
   await ctx.close();
 });
 

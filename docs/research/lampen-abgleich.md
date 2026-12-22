@@ -14,7 +14,7 @@ Die Kamera misst eine weiße Fläche, das Lichtpult stellt die Lampen, und LZ Sc
 
 Die Lampen gehen zu Beginn und am Ende kurz aus und ändern dazwischen sichtbar ihre Farbe, also vor der Sendung angleichen. Alle Schritte stehen in der Liste, der beste bleibt stehen, auch nach *Stopp*, nach einem Fehler oder wenn das Fenster von LZ Scopes geschlossen wird. An der grandMA3 liegen die Werte im Programmer, am Eos sind es manuelle Werte; als Preset oder Color Palette gespeichert wird am Pult. *Farbe loslassen* nimmt sie an der grandMA3 je Leuchtengruppe wieder heraus.
 
-Mit dem gemessenen Frontlicht und einer Kamera ohne Automatik dauert ein Lauf im Nachbau rund 7 s (25 Bilder/s, 0,1 s Bildverzug, Lampen ohne Überblendung), mit viel Verzug oder langsamer Überblendung bis etwa anderthalb Minuten.
+Mit dem gemessenen Frontlicht und einer Kamera ohne Automatik dauert ein Lauf im Nachbau rund 7 s (25 Bilder/s, 0,1 s Bildverzug, Lampen ohne Überblendung), mit Bildverzug, Rauschen und Überblendung eher 20 bis 60 s, im ungünstigsten Fall gut zwei Minuten.
 
 ### grandMA3 einrichten
 

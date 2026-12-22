@@ -541,28 +541,36 @@ export class ShowinfoTracker {
   }
 }
 
+const PTS_RECORD = /(?:\[Parsed_(a?)showinfo_(\d+) @ [^\]]+\]\s+(?:\[info\]\s*)?)?\bn:\s*(\d+)\s+pts:\s*(?:-?\d+|NOPTS)\s+pts_time:\s*(NOPTS|-?[\d.e+-]+)(.*?)(?=(?:\[Parsed_a?showinfo_\d+ @ [^\]]+\]\s+(?:\[info\]\s*)?)?\bn:\s*\d+\s+pts:|$)/g;
 /**
- * One showinfo/ashowinfo frame line → { audio, inst, n, pts, samples } (null for other lines).
+ * All showinfo/ashowinfo frame records of one stderr line → [{ audio, inst, n, pts, samples }].
+ * Usually one. ffmpeg prints a record in several pieces, picture and sound come from two threads:
+ * when they meet, two records share a line and the second has no `[Parsed_…]` prefix (inst −1).
  * `inst` is the filter instance (Parsed_showinfo_<inst>); with two showinfo filters in the
  * chain the last one (highest number) counts the frames that leave ffmpeg.
  */
-export function parsePtsLine(line) {
-  const m = /\[Parsed_(a?)showinfo_(\d+) @ [^\]]+\]\s+(?:\[info\]\s*)?n:\s*(\d+)\s+pts:\s*-?\d+\s+pts_time:\s*(-?[\d.e+-]+)/.exec(line);
-  if (!m) return null;
-  const samples = m[1] ? Number(/nb_samples:(\d+)/.exec(line)?.[1] ?? 0) : 0;
-  return { audio: m[1] === 'a', inst: Number(m[2]), n: Number(m[3]), pts: Number(m[4]), samples };
+export function parsePtsRecords(line) {
+  if (!line.includes('pts_time:')) return [];
+  return [...line.matchAll(PTS_RECORD)].map((m) => {
+    const samples = Number(/nb_samples:(\d+)/.exec(m[5])?.[1] ?? 0), named = m[2] !== undefined;
+    return { audio: named ? m[1] === 'a' : samples > 0, inst: named ? Number(m[2]) : -1, n: Number(m[3]), pts: m[4] === 'NOPTS' ? NaN : Number(m[4]), samples };
+  });
 }
+/** First frame record of a line (null for other lines). */
+export const parsePtsLine = (line) => parsePtsRecords(line)[0] ?? null;
 
 /**
  * Presentation timestamps from ffmpeg's stderr. Video: frame number → PTS. Audio: the
  * sample index of every audio frame is counted; an anchor {index, pts} is reported for the
  * first frame, after a jump of more than 5 ms (capture devices jitter by a few ms) and at
- * least every 5 s.
+ * least every 5 s. A lost sound line is made up for by the frame number: otherwise every sample
+ * after it would carry a time that is too late, and the A/V offset would be off by whole frames.
  */
 export class PtsTracker {
   constructor(sampleRate, onAnchor) {
     this.fs = sampleRate; this.onAnchor = onAnchor;
     this.video = new Map(); this.inst = -1; this.samples = 0; this.last = null; this.lastAt = -Infinity; this.rest = '';
+    this.several = false; this.audioN = -1; this.frameSize = 0;
   }
   /** Feed raw stderr text; returns the lines that are not showinfo output. */
   feed(text) {
@@ -570,22 +578,28 @@ export class PtsTracker {
     this.rest = lines.pop() ?? '';
     const other = [];
     for (const l of lines) {
-      const r = parsePtsLine(l);
-      if (!r) { if (!/Parsed_a?showinfo/.test(l)) other.push(l); continue; }
-      if (!r.audio) {
-        if (r.inst < this.inst) continue;
-        if (r.inst > this.inst) { this.inst = r.inst; this.video.clear(); }
-        this.video.set(r.n, r.pts); if (this.video.size > 600) this.video.delete(this.video.keys().next().value);
-        continue;
-      }
-      const predicted = this.last ? this.last.pts + (this.samples - this.last.index) / this.fs : NaN;
-      if (!this.last || Math.abs(r.pts - predicted) > 0.005 || r.pts - this.lastAt >= 5) {
-        this.last = { index: this.samples, pts: r.pts }; this.lastAt = r.pts;
-        this.onAnchor?.(this.samples, r.pts);
-      }
-      this.samples += r.samples;
+      const records = parsePtsRecords(l);
+      if (!records.length && !/Parsed_a?showinfo/.test(l)) other.push(l);
+      for (const r of records) if (r.audio) this.sound(r); else this.picture(r);
     }
     return other;
+  }
+  picture(r) {
+    if (r.inst < 0) { if (this.several) return; } // no prefix: only clear with a single showinfo
+    else if (r.inst < this.inst) { this.several = true; return; }
+    else if (r.inst > this.inst) { if (this.inst >= 0) this.several = true; if (this.several) this.video.clear(); this.inst = r.inst; }
+    if (!Number.isFinite(r.pts)) return;
+    this.video.set(r.n, r.pts); if (this.video.size > 600) this.video.delete(this.video.keys().next().value);
+  }
+  sound(r) {
+    if (r.n > this.audioN + 1) this.samples += (r.n - this.audioN - 1) * (this.frameSize || r.samples);
+    this.audioN = r.n; this.frameSize = r.samples;
+    const predicted = this.last ? this.last.pts + (this.samples - this.last.index) / this.fs : NaN;
+    if (Number.isFinite(r.pts) && (!this.last || Math.abs(r.pts - predicted) > 0.005 || r.pts - this.lastAt >= 5)) {
+      this.last = { index: this.samples, pts: r.pts }; this.lastAt = r.pts;
+      this.onAnchor?.(this.samples, r.pts);
+    }
+    this.samples += r.samples;
   }
   videoPts(n) { const v = this.video.get(n); if (v !== undefined) this.video.delete(n); return v; }
 }

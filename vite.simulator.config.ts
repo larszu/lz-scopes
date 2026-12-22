@@ -14,8 +14,8 @@ function inlinePage(): Plugin {
       const page = bundle['simulator.html'];
       if (page?.type !== 'asset') throw new Error('simulator.html missing in the bundle');
       let html = String(page.source);
-      const icon = readFileSync('public/icons/lzm_favicon_48.png').toString('base64');
-      html = html.replace(/href="[^"]*lzm_favicon_48\.png"/, () => `href="data:image/png;base64,${icon}"`)
+      const icon = readFileSync('public/icons/favicon.svg').toString('base64');
+      html = html.replace(/href="[^"]*favicon\.svg"/, () => `href="data:image/svg+xml;base64,${icon}"`)
         .replace('./about.html', 'https://larszu.github.io/lz-scopes/about.html')
         .replace(/\s*<script type="module"[^>]*><\/script>/g, '').replace(/\s*<link rel="(?:stylesheet|modulepreload)"[^>]*>/g, '');
       for (const [name, f] of Object.entries(bundle)) {

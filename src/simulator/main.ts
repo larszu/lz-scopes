@@ -20,6 +20,7 @@ import {
   type Criterion, type Exercise, type Grade, type LevelId, type Run, type ScopeKind,
 } from './levels';
 import { controlName, knobText, makeKnob, type Knob } from './knobs';
+import { makeGame, type Game } from './game';
 import { Pilot } from './pilot';
 import { loadProgress, record, saveProgress } from './progress';
 import { PLATE_H as H, PLATE_W as W, REGIONS, makeScene, type Rect, type Scene, type SceneId } from './scene';
@@ -134,10 +135,10 @@ const wanted = () => { const q = new URLSearchParams(location.search).get('view'
 let world: World | null = null, in3d = wanted() !== '2d', worldFailed = false;
 const savedEye = (() => { try { return localStorage.getItem(EYE_KEY); } catch { return null; } })();
 let eyeMode: 'first' | 'third' = savedEye === 'third' ? 'third' : 'first';
+let game: Game | null = null;
 const roomCanvas = h('canvas', { class: 'world', tabindex: 0, role: 'application', 'aria-label': k('w.room') });
 const roomTip = h('div', { class: 'roomtip', 'aria-hidden': 'true', hidden: true }), roomHint = h('p', { class: 'roomhint' }), roomLoad = h('p', { class: 'roomload', role: 'status' }, k('w.loading'));
 const placeBar = h('div', { class: 'bar2 places' });
-const roomBars = h('div', { class: 'roombars' });
 const cross = h('div', { class: 'cross', 'aria-hidden': 'true', hidden: true }), pilotHelp = h('p', { class: 'pilothelp', hidden: true });
 
 // ------------------------------------------------------------------ the laptop on the desk
@@ -169,7 +170,7 @@ async function startWorld() {
   try {
     const { World } = await import('./world');
     world = new World(roomCanvas, {
-      turn: (c, v) => { turn(c, v); syncKnobs(); hintSeen(); },
+      turn: (c, v) => { turn(c, v); syncKnobs(); hintSeen(); game?.knobs(true); },
       wipe: setWipe,
       press: (panel, x, y) => pressPanel(panel, x, y),
       place: () => renderPlaces(),
@@ -206,11 +207,9 @@ function set3d(on: boolean, keep = true) {
 /** The room fills the window; the task on the left and the knobs below cover a part of it. */
 function layoutWorld() {
   if (!in3d || !world) return;
-  document.documentElement.style.setProperty('--head-h', `${levelBar.offsetTop + levelBar.offsetHeight}px`);
-  const wide = innerWidth > 1099, r = room.getBoundingClientRect(), bars = roomBars.getBoundingClientRect().bottom - r.top;
-  room.parentElement?.style.setProperty('--bars-h', `${bars}px`);
-  const left = wide ? (document.querySelector('.side')?.getBoundingClientRect().right ?? 0) : 0;
-  world.resize(r.width, r.height, left, wide ? Math.max(0, r.bottom - panel.getBoundingClientRect().top) : 0, bars);
+  const r = room.getBoundingClientRect();
+  // nothing covers the room any more: the whole canvas is the picture
+  world.resize(r.width, r.height, 0, 0, 0);
   cross.style.transform = `translate(${Math.round(world.centre.x)}px, ${Math.round(world.centre.y)}px)`;
 }
 let hinted = false;
@@ -237,6 +236,8 @@ const pilot = new Pilot(roomCanvas, {
   turn: (c, v) => { turn(c, v); syncKnobs(); },
   nextView: () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % 3]), setCam: (n) => setView(n === 1 ? 'cam1' : 'cam2'),
   nextScope: () => setScope(SCOPES[(SCOPES.indexOf(scope) + 1) % 3]), loupe: () => { loupe = !loupe; renderBars(); invalidate(); },
+  // Esc while walking: the game pauses and keeps the player where they stand
+  menu: () => { if (!game) return false; game.escape(); return true; },
   check: () => actionRow.querySelector<HTMLButtonElement>('.btn-primary, .primary, [data-act="next"], [data-act="check"], [data-act="start"]')?.click(), hint: () => { if (ex.hints && !running()) showHint(); },
   eye: (m) => { eyeMode = m; try { localStorage.setItem(EYE_KEY, m); } catch { /* private mode */ } renderPlaces(); },
   press: (panel, x, y) => pressPanel(panel, x, y),
@@ -254,27 +255,43 @@ const pilot = new Pilot(roomCanvas, {
   },
 });
 
+/** Language, flat view and the way to the app: in the game they live in the pause menu. */
+const settingsRow = (): Kid => [
+  !worldFailed && segmented(in3d ? '3d' : '2d', [['3d', '3D', k('w.to3d')], ['2d', '2D', k('w.to2d')]], (v) => set3d(v === '3d'), k('w.mode')),
+  segmented(lang(), LANGS.map((l) => [l, l.toUpperCase(), LANG_NAMES[l]] as const), (l) => setLangPref(l as Lang), k('lang')),
+  h('a', { class: 'toapp', href: APP_URL }, k('toApp')),
+];
+
 function build() {
   document.title = `${k('title')} · LZ Scopes`;
   neutralInterface({});
-  document.getElementById('sim')!.replaceChildren(
-    h('header', { class: 'top' },
-      h('img', { class: 'signet', src: SIGNET, alt: 'LZ' }),
-      h('div', { class: 'names' }, h('h1', null, k('title')), h('span', { class: 'tagline' }, k('tagline'))),
-      h('span', { class: 'spacer' }),
-      !worldFailed && segmented(in3d ? '3d' : '2d', [['3d', '3D', k('w.to3d')], ['2d', '2D', k('w.to2d')]], (v) => set3d(v === '3d'), k('w.mode')),
-      segmented(lang(), LANGS.map((l) => [l, l.toUpperCase(), LANG_NAMES[l]] as const), (l) => setLangPref(l as Lang), k('lang')),
-      h('a', { class: 'toapp', href: APP_URL }, k('toApp'))),
-    levelBar,
-    h('main', null, h('section', { class: 'side' }, task, talkBox, dock, showBox, in3d && help()), stage, h('div', { class: 'below' }, !in3d && explain, panel, !in3d && help())));
-  document.getElementById('sim')!.classList.toggle('w3d', in3d);
+  const sim = document.getElementById('sim')!;
   roomHint.textContent = k('w.hint'); roomHint.hidden = hinted || pilot.on;
   pilotHelp.textContent = k('g.help');
   if (in3d) {
-    roomBars.replaceChildren(placeBar, h('div', { class: 'views' }, viewBar, scopeBar));
-    room.replaceChildren(roomCanvas, roomBars, roomTip, roomHint, roomLoad, cross, pilotHelp);
-    stage.replaceChildren(room, liveBar);
-  } else stage.replaceChildren(h('section', { class: 'box', 'aria-label': k('view') }, viewBar, picBox), h('section', { class: 'box', 'aria-label': k('scope') }, scopeBar, scopeCanvas), liveBar);
+    // the game: the room fills the screen, the rest is a head-up display (game.ts)
+    room.replaceChildren(roomCanvas, roomLoad, cross);
+    stage.replaceChildren(room);
+    game = makeGame({
+      room: stage, tip: roomTip, missions: levelBar, task, panel, show: showBox, places: placeBar,
+      bars: [viewBar, scopeBar], help, dock, settings: settingsRow,
+    }, {
+      stopped: (on) => { pilot.freeze(on); world?.hold(on); if (!on) roomCanvas.focus({ preventScroll: true }); },
+      go: () => roomCanvas.focus({ preventScroll: true }),
+    });
+    sim.replaceChildren(game.el);
+  } else {
+    game = null;
+    sim.replaceChildren(
+      h('header', { class: 'top' },
+        h('img', { class: 'signet', src: SIGNET, alt: 'LZ' }),
+        h('div', { class: 'names' }, h('h1', null, k('title')), h('span', { class: 'tagline' }, k('tagline'))),
+        h('span', { class: 'spacer' }), settingsRow()),
+      levelBar,
+      h('main', null, h('section', { class: 'side' }, task, talkBox, dock, showBox), stage, h('div', { class: 'below' }, explain, panel, help())));
+    stage.replaceChildren(h('section', { class: 'box', 'aria-label': k('view') }, viewBar, picBox), h('section', { class: 'box', 'aria-label': k('scope') }, scopeBar, scopeCanvas), liveBar);
+  }
+  sim.classList.toggle('w3d', in3d);
   layoutWorld();
 }
 const help = () => h('details', { class: 'disclosure keys' }, h('summary', null, k('keys')),
@@ -382,6 +399,8 @@ function renderDock() {
   results.replaceChildren(...(parts.flat().filter(Boolean) as Node[]));
   keepFocus(actionRow, () => actionRow.replaceChildren(...(actions as Node[])));
   results.scrollTop = 0;
+  // in the game a try ends with a screen of its own, as a mission does
+  game?.debrief(!!parts.length, !!solvedNow);
 }
 
 let solutionFrom: Controls = NEUTRAL;
@@ -477,9 +496,23 @@ function open(id: string) {
   world?.setUsable(ex.controls);
   if (world && world.place !== 'seat') world.go('seat');
   renderAll();
+  game?.debrief(false, false);
+  game?.brief(missionNow());
   talk(ex.id === 'free' ? { kind: 'free' } : { kind: 'job', task: k(`l.${ex.id}.name`) });
 }
-function renderAll() { renderLevels(); renderTask(); renderShow(); renderDock(); renderPanel(); renderBars(); renderPlaces(); layoutWorld(); invalidate(); }
+function renderAll() { renderLevels(); renderTask(); renderShow(); renderDock(); renderPanel(); renderBars(); renderPlaces(); renderMission(); layoutWorld(); invalidate(); }
+
+/** The mission as the head-up display shows it: number, name, stars and the one line of the goal. */
+function missionNow() {
+  const no = LEVELS.findIndex((l) => l.id === ex.id) + 1;
+  return {
+    no, name: no ? k(`l.${ex.id}.name`) : k('free'),
+    goal: t(`shsim.l.${ex.id}.goal` as Key, { s: runTime() }),
+    story: k(ex.id === 'follow' && rig ? 'show.story' : `l.${ex.id}.story`),
+    stars: progress[ex.id as LevelId]?.stars ?? 0,
+  };
+}
+const renderMission = () => game?.mission(missionNow());
 
 function turn(c: ControlId, v: number) {
   controls = { ...controls, [c]: v };
@@ -570,7 +603,13 @@ function liveStep(now: number) {
 const liveFill = h('i'), liveTime = h('span', { class: 'ltime' }), liveShare = h('span'), liveState = h('span', { class: 'lstate' });
 liveBar.append(liveState, liveTime, liveShare, h('div', { class: 'ltrack' }, liveFill));
 function renderLiveBar() {
-  if (!live) return;
+  if (!live) { game?.air(null); return; }
+  game?.air(live.done ? null : {
+    time: t('shsim.live.time', { s: Math.ceil(runTime() - live.t) }),
+    share: live.t ? Math.min(1, live.good / live.t) : 1,
+    state: k(live.level ? (live.neutral ? 'live.good' : 'live.neutral') : 'live.level'),
+    good: live.level && live.neutral,
+  });
   liveFill.style.width = `${(live.t / runTime()) * 100}%`;
   liveTime.textContent = t('shsim.live.time', { s: Math.ceil(runTime() - live.t) });
   liveShare.textContent = t('shsim.live.share', { n: live.t ? Math.min(100, Math.round((live.good / live.t) * 100)) : 100 });
@@ -631,6 +670,7 @@ function talk(e: TalkEvent) {
   talkBox.classList.remove('fresh'); void talkBox.offsetWidth; talkBox.classList.add('fresh');
   clearTimeout(talkTimer);
   talkTimer = window.setTimeout(() => { talkBox.hidden = true; }, 14_000);
+  game?.say(k('talk.who'), t(line.key, line.values));
 }
 /** What the director grumbles about: the first thing that is not in range yet. */
 function offTarget(): string {
@@ -717,9 +757,17 @@ wipeLine.addEventListener('keydown', (e) => {
 document.addEventListener('keydown', (e) => {
   if (!appBox.hidden && e.key === 'Escape') { closeApp(); e.preventDefault(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey || !appBox.hidden || (e.target as HTMLElement).closest('select, input, textarea')) return;
+  // the game: Esc opens the pause and closes what is open, Enter reports ready
+  if (game && e.key === 'Escape' && !pilot.on) { if (game.escape()) e.preventDefault(); return; }
+  if (game && e.key === 'Enter' && !game.open && !pilot.on) {
+    const b = actionRow.querySelector<HTMLButtonElement>('[data-act="start"], [data-act="check"]');
+    if (b) { b.click(); e.preventDefault(); }
+    return;
+  }
+  if (game?.open) return;
   const key = e.key.toUpperCase();
   const knob = KEYS.find(([n]) => n === (e.shiftKey ? `^${key}` : key));
-  if (knob) { const n = knobs.get(knob[1]); if (n) { n.focus(); e.preventDefault(); } return; }
+  if (knob) { const n = knobs.get(knob[1]); if (n) { game?.knobs(true); n.focus(); e.preventDefault(); } return; }
   if (e.shiftKey) return;
   const act: Record<string, () => void> = {
     1: () => setView('cam1'), 2: () => setView('cam2'), 3: () => setView('split'),

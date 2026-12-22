@@ -181,10 +181,35 @@ test('Showfile: MVR und Kameraliste laden, Lampen und Namen wirken, zurück zur 
   await ctx.close();
 });
 
-/** Opens the 3D room and waits until the camera stands still. */
+/** Opens the 3D room, closes the mission briefing and waits until the camera stands still. */
 async function enterRoom(page: Page, hash: string) {
   await page.goto(`${base}simulator.html?view=3d&probe${hash}`);
   await expect(page.locator('.roomload')).toBeHidden();
+  await page.locator('[data-act="go"]').click();
+  await expect(page.locator('.screen-brief')).toBeHidden();
+  await still(page);
+}
+/**
+ * The pause menu (Esc) holds everything the game does not show while playing. While walking the first
+ * Esc gives the mouse back, so it may take two.
+ */
+async function pause(page: Page) {
+  const menu = page.locator('.screen-pause');
+  await page.keyboard.press('Escape');
+  if (!await menu.isVisible()) await page.keyboard.press('Escape');
+  await expect(menu).toBeVisible();
+}
+async function resume(page: Page) {
+  await page.locator('[data-act="resume"]').click();
+  await expect(page.locator('.screen-pause')).toBeHidden();
+}
+/** Walks to a station over the pause menu and waits until the camera is there. */
+async function goTo(page: Page, name: string) {
+  await pause(page);
+  await page.locator('.places button', { hasText: name }).click();
+  await resume(page);
+  // the flight to the place starts a frame later; only when it is over does the projection hold
+  await page.waitForTimeout(500);
   await still(page);
 }
 type Probe = { simWorld: { moving: boolean; place: string; locate(c: string): { x: number; y: number }; screens: Map<string, HTMLCanvasElement> } };
@@ -248,7 +273,9 @@ test('Bildregie in 3D: am Blendenhebel ziehen löst Aufgabe 1, die Monitore zeig
   // the last steps with the keyboard, as at the real panel with a light hand
   await page.keyboard.press('i');
   for (let i = v; i !== 158; i += Math.sign(158 - i)) await page.keyboard.press(v < 158 ? 'ArrowUp' : 'ArrowDown');
-  await act(page, 'check');
+  // the knob strip has the focus; a click into the room gives it back to the game, Enter reports ready
+  await page.locator('canvas.world').click({ position: { x: 6, y: 6 } });
+  await page.keyboard.press('Enter');
   await expect(verdict(page)).toHaveText('Geschafft!');
   await page.screenshot({ path: join(SHOTS, 'room.png') });
   expect(errors).toEqual([]);
@@ -261,7 +288,9 @@ test('Bildregie in 3D: Standorte, seitlich am Hebel ist Schwarz, zurück zur ein
   await enterRoom(page, '#match');
   await page.keyboard.press('7'); await still(page);
   expect(await place(page)).toBe('panel');
+  await pause(page);
   await expect(page.locator('.places button[aria-pressed="true"]').first()).toHaveText('Bedienfeld');
+  await resume(page);
   await drag(page, 'masterBlack', 40, 0);
   const black = page.locator('[data-ctl="masterBlack"] .kn-dial'), whiteR = page.locator('[data-ctl="whiteR"] .kn-dial');
   expect(Number(await black.getAttribute('aria-valuenow'))).toBeGreaterThan(Number(await page.locator('[data-ctl="blackR"] .kn-dial').getAttribute('aria-valuenow')) + 10);
@@ -272,7 +301,8 @@ test('Bildregie in 3D: Standorte, seitlich am Hebel ist Schwarz, zurück zur ein
   await drag(page, 'saturation', 0, -30);
   await expect(page.locator('[data-ctl="saturation"]')).toHaveCount(0);
   const value = await whiteR.getAttribute('aria-valuenow');
-  await page.locator('.top .seg button', { hasText: '2D' }).click();
+  await pause(page);
+  await page.locator('.pfoot .seg button', { hasText: '2D' }).click();
   await expect(page.locator('.picbox')).toBeVisible();
   await expect(whiteR).toHaveAttribute('aria-valuenow', value!);
   await ctx.close();
@@ -295,11 +325,12 @@ test('Laufen wie im Spiel: gehen, Regler anvisieren und drehen, auch mit dem Gam
   await page.keyboard.press('f');
   await expect(page.locator('.cross')).toBeVisible();
   await page.keyboard.down('s'); await expect.poll(async () => (await at()).z).toBeGreaterThan(from.z + 40); await page.keyboard.up('s');
+  await pause(page);
   await expect(page.locator('.bar2 button[aria-pressed="true"]', { hasText: 'RGB-Parade' })).toBeVisible();
+  await resume(page);
   // standing up: no longer on the chair, and V shows the operator from behind
   expect((await stance()).seated).toBe(false);
   await page.keyboard.press('v');
-  await expect(page.locator('.places button[aria-pressed="true"]', { hasText: '3. Person' })).toBeVisible();
   const third = await stance();
   expect(third.eye).toBe('third');
   // in the middle of the room the figure is far enough from the camera to be drawn
@@ -325,6 +356,8 @@ test('Laufen wie im Spiel: gehen, Regler anvisieren und drehen, auch mit dem Gam
   await pad({ 7: 1 }); await expect.poll(() => value('iris')).toBeGreaterThan(iris + 10);
   await pad({}, [0, 0, 1, 0]); const yaw = (await at()).yaw; await expect.poll(async () => (await at()).yaw).toBeLessThan(yaw - 0.2);
   await pad({ 9: 1 }); await expect(verdict(page)).toBeVisible();
+  await page.locator('[data-act="back"]').click();
+  await expect(page.locator('.screen-after')).toBeHidden();
   await pad({ 1: 1 }); await expect(page.locator('.cross.held')).toHaveCount(0);
   await ctx.close();
 });
@@ -335,17 +368,9 @@ test('Bildmischer und Kreuzschiene: Tasten drücken, Tally folgt, Messgeräte h�
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await enterRoom(page, '#match');
-  // the cards lie over the room; this test clicks the devices in it
-  await page.addStyleTag({ content: '.side { display: none }' });
   type Vision = { simVision: () => { mixer: { pgm: string; pvw: string; trans: string }; router: { scope: string }; view: string } };
   const seen = () => page.evaluate(() => (window as unknown as Vision).simVision());
-  // the room eases to the place first, then the key is where the projection says
-  const at = async (name: string) => {
-    await page.locator('.places button', { hasText: name }).click();
-    // the flight to the place starts a frame later; only when it is over does the projection hold
-    await page.waitForTimeout(500);
-    await still(page);
-  };
+  const at = (name: string) => goTo(page, name);
   const press = async (panel: 'mixer' | 'router', kx: number, ky: number) => {
     const s = await keySpot(page, panel, kx, ky);
     await page.mouse.click(s.x, s.y);
@@ -374,7 +399,9 @@ test('Bildmischer und Kreuzschiene: Tasten drücken, Tally folgt, Messgeräte h�
   await at('Bildmischer');
   await press('mixer', 0.1425, 0.1925);
   await expect.poll(async () => (await seen()).view).toBe('cam1');
+  await pause(page);
   await expect(page.locator('.bar2 button[aria-pressed="true"]', { hasText: 'Kamera 1' }).first()).toBeVisible();
+  await resume(page);
   expect(errors).toEqual([]);
   await ctx.close();
 });
@@ -386,8 +413,7 @@ test('Laptop im Raum: das echte LZ Scopes läuft darin und lässt sich bedienen'
   page.on('pageerror', (e) => errors.push(e.message));
   await enterRoom(page, '#iris');
   await expect(page.locator('.lapbox')).toBeHidden();
-  await page.locator('.places button', { hasText: 'Laptop' }).click();
-  await still(page);
+  await goTo(page, 'Laptop');
   // at the laptop a click on its screen opens the lid
   const s = await keySpot(page, 'laptop', 0.5, 0.5);
   await page.mouse.click(s.x, s.y);
@@ -404,12 +430,17 @@ test('Laptop im Raum: das echte LZ Scopes läuft darin und lässt sich bedienen'
   await ctx.close();
 });
 
-test('Bildregie in 3D auf dem Handy: Raum und Regler zusammen im Blick', async ({ browser }) => {
+test('Das Spiel auf dem Handy: Raum im Vollbild, Auftrag und Regler darüber', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'de-DE' });
   const page = await ctx.newPage();
   await enterRoom(page, '#match');
-  await page.locator('[data-ctl="whiteR"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
-  for (const sel of ['canvas.world', '[data-ctl="whiteR"] .kn-dial', '[data-act="check"]']) await expect(page.locator(sel), sel).toBeInViewport({ ratio: 0.9 });
+  // the room fills the window, the mission lies over it, nothing scrolls away
+  for (const sel of ['canvas.world', '.hud-mission']) await expect(page.locator(sel), sel).toBeInViewport({ ratio: 0.9 });
+  await expect(page.locator('.hud-panel')).toBeHidden();
+  // a knob key brings up the strip of controls over the room
+  await page.keyboard.press('r');
+  await expect(page.locator('.hud-panel')).toBeVisible();
+  await expect(page.locator('[data-ctl="whiteR"] .kn-dial')).toBeInViewport({ ratio: 0.9 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await page.screenshot({ path: join(SHOTS, 'room-phone.png') });
   await ctx.close();

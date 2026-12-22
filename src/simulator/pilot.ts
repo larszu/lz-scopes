@@ -14,6 +14,8 @@ export interface PilotHost {
   nextView(): void; setCam(n: 1 | 2): void; nextScope(): void; loupe(): void; check(): void; hint(): void;
   /** the view switched between first and third person */
   eye(mode: EyeMode): void;
+  /** Esc: the game takes it for its pause menu, and the walk stays as it is; false ends the walk. */
+  menu(): boolean;
   /** a screen that is operated lies under the crosshair */
   press(screen: 'mixer' | 'router' | 'laptop', x: number, y: number): void;
   /** switched on or off; what is under the crosshair or in the hand */
@@ -73,13 +75,15 @@ export class Pilot {
   private dragging = false;
   private aim: Aim | null = null;
   private seen = '';
+  /** paused: the mouse belongs to the pointer again, the walk waits */
+  private frozen = false;
 
   constructor(private canvas: HTMLCanvasElement, private host: PilotHost) {
     // capture: in this mode W is a step forward, not the waveform
     document.addEventListener('keydown', (e) => this.key(e, true), true);
     document.addEventListener('keyup', (e) => this.key(e, false), true);
     addEventListener('blur', () => this.keys.clear());
-    document.addEventListener('pointerlockchange', () => { if (this.on && !this.locked && this.wasLocked) this.stop(); this.wasLocked = this.locked; });
+    document.addEventListener('pointerlockchange', () => { if (this.on && !this.frozen && !this.locked && this.wasLocked) this.stop(); this.wasLocked = this.locked; });
     document.addEventListener('mousemove', (e) => this.mouse(e));
     document.addEventListener('mousedown', (e) => { if (this.on && this.locked && !e.button) { e.preventDefault(); const c = this.under(); if (c) { this.hold(c); this.dragging = true; } else this.use(); } });
     document.addEventListener('mouseup', () => { if (this.dragging) { this.dragging = false; this.hold(null); } });
@@ -102,9 +106,18 @@ export class Pilot {
     try { void Promise.resolve(this.canvas.requestPointerLock?.() as unknown).catch(() => undefined); } catch { /* refused */ }
     this.run();
   }
+  /** The pause menu: the mouse goes back to the pointer, standing and view stay as they are. */
+  freeze(on: boolean) {
+    if (!this.on || this.frozen === on) return;
+    this.frozen = on; this.keys.clear(); this.dragging = false; this.hold(null);
+    if (on) { if (this.locked) document.exitPointerLock(); return; }
+    this.wasLocked = false;
+    this.canvas.focus({ preventScroll: true });
+    try { void Promise.resolve(this.canvas.requestPointerLock?.() as unknown).catch(() => undefined); } catch { /* refused */ }
+  }
   stop() {
     if (!this.on) return;
-    this.on = false; this.keys.clear(); this.dragging = false; this.hold(null); this.wasLocked = false; this.seen = '';
+    this.on = false; this.frozen = false; this.keys.clear(); this.dragging = false; this.hold(null); this.wasLocked = false; this.seen = '';
     this.host.world()?.leaveWalk();
     if (this.locked) document.exitPointerLock();
     this.host.target(null, null); this.host.state(false);
@@ -143,8 +156,10 @@ export class Pilot {
 
   private key(e: KeyboardEvent, down: boolean) {
     if (!this.on || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest?.('select, input, textarea')) return;
+    // in the pause menu the keys belong to the page, only Esc still comes here
+    if (this.frozen && e.code !== 'Escape') return;
     const act: Record<string, () => void> = {
-      KeyE: () => this.use(), KeyQ: () => this.seat(), KeyF: () => this.stop(), Escape: () => this.stop(), Enter: () => this.host.check(), KeyV: () => this.flip(),
+      KeyE: () => this.use(), KeyQ: () => this.seat(), KeyF: () => this.stop(), Escape: () => { if (!this.host.menu()) this.stop(); }, Enter: () => this.host.check(), KeyV: () => this.flip(),
     };
     if (e.code === 'KeyC' || e.code === 'Space') { this.host.world()?.setCrouch(down && e.code === 'KeyC'); this.eat(e); return; }
     if (MOVE[e.code] || e.code.startsWith('Shift')) { if (down) this.keys.add(e.code); else this.keys.delete(e.code); if (MOVE[e.code]) this.eat(e); } else if (act[e.code]) { if (down && !e.repeat) act[e.code](); this.eat(e); }

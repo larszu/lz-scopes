@@ -5,13 +5,13 @@
 // Measures in centimetres, the same as the room: standing 176 tall, eye at 163 (player.ts).
 
 import {
-  CanvasTexture, CapsuleGeometry, DoubleSide, Group, HemisphereLight, Mesh, MeshLambertMaterial, MeshBasicMaterial,
-  PlaneGeometry, SphereGeometry, type Object3D, type Scene,
+  CanvasTexture, CapsuleGeometry, DirectionalLight, DoubleSide, Group, HemisphereLight, Mesh, MeshLambertMaterial,
+  MeshBasicMaterial, PlaneGeometry, SphereGeometry, type Object3D, type Scene,
 } from 'three';
 import { EYE, FLOOR, gait, type Body } from './player';
 
 /** Clothes of the vision operator: dark trousers, grey shirt, dark shoes. */
-const SKIN = 0xc39b7c, HAIR = 0x3a2a20, SHIRT = 0x4a545f, TROUSERS = 0x2a2f36, SHOE = 0x1b1d20, HEADSET = 0x14161a;
+const SKIN = 0xc39b7c, HAIR = 0x3a2a20, SHIRT = 0x5d6b7d, TROUSERS = 0x343b45, SHOE = 0x1b1d20, HEADSET = 0x14161a;
 
 const limb = (r: number, len: number, colour: number) => {
   const m = new Mesh(new CapsuleGeometry(r, len, 4, 10), new MeshLambertMaterial({ color: colour }));
@@ -53,18 +53,18 @@ export function addAvatar(scene: Scene): Avatar {
   const hips = new Group();
   hips.position.y = 88;
   body.add(hips);
-  const torso = new Mesh(new CapsuleGeometry(13, 32, 4, 12), new MeshLambertMaterial({ color: SHIRT }));
-  torso.position.y = 27; torso.scale.set(1.5, 1, 0.62);
+  const torso = new Mesh(new CapsuleGeometry(12.5, 34, 4, 12), new MeshLambertMaterial({ color: SHIRT }));
+  torso.position.y = 27; torso.scale.set(1.42, 1, 0.6);
   hips.add(torso);
   const seatPad = new Mesh(new CapsuleGeometry(12, 8, 3, 10), new MeshLambertMaterial({ color: TROUSERS }));
   seatPad.rotation.z = Math.PI / 2; seatPad.scale.z = 0.7;
   hips.add(seatPad);
 
-  const head = new Mesh(new SphereGeometry(10, 20, 16), new MeshLambertMaterial({ color: SKIN }));
-  head.position.y = 70; head.scale.z = 0.94;
+  const head = new Mesh(new SphereGeometry(9.2, 20, 16), new MeshLambertMaterial({ color: SKIN }));
+  head.position.y = 70; head.scale.set(0.92, 1.08, 0.96);
   hips.add(head);
-  const hair = new Mesh(new SphereGeometry(10.4, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.66), new MeshLambertMaterial({ color: HAIR }));
-  hair.position.y = 71.5; hair.scale.z = 0.96;
+  const hair = new Mesh(new SphereGeometry(9.5, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), new MeshLambertMaterial({ color: HAIR }));
+  hair.position.y = 72.4; hair.scale.set(0.94, 1.06, 0.98);
   hips.add(hair);
   // the headset of the control room: a band over the head and two cups
   const band = new Mesh(new CapsuleGeometry(1.1, 19, 3, 8), new MeshLambertMaterial({ color: HEADSET }));
@@ -78,13 +78,15 @@ export function addAvatar(scene: Scene): Avatar {
   const boom = new Mesh(new CapsuleGeometry(0.7, 11, 3, 6), new MeshLambertMaterial({ color: HEADSET }));
   boom.position.set(7.5, 65, 5.5); boom.rotation.set(-0.5, 0, 0.7);
   hips.add(boom);
-  const neck = new Mesh(new CapsuleGeometry(4.6, 2, 3, 8), new MeshLambertMaterial({ color: SKIN }));
-  neck.position.y = 58;
+  const neck = new Mesh(new CapsuleGeometry(4.2, 5, 3, 8), new MeshLambertMaterial({ color: SKIN }));
+  neck.position.y = 59;
   hips.add(neck);
 
   const shoulderY = 52, hipY = 0;
-  const armL = joint(hips, -20, shoulderY, 5.5, 52, SHIRT), armR = joint(hips, 20, shoulderY, 5.5, 52, SHIRT);
-  const legL = joint(hips, -7.5, hipY, 7.5, 76, TROUSERS), legR = joint(hips, 7.5, hipY, 7.5, 76, TROUSERS);
+  const armL = joint(hips, -17, shoulderY, 4.4, 54, SHIRT), armR = joint(hips, 17, shoulderY, 4.4, 54, SHIRT);
+  const legL = joint(hips, -7, hipY, 6.8, 78, TROUSERS), legR = joint(hips, 7, hipY, 6.8, 78, TROUSERS);
+  // the upper arms hang along the body instead of standing off like fins
+  armL.rotation.z = 0.12; armR.rotation.z = -0.12;
   for (const leg of [legL, legR]) {
     const shoe = new Mesh(new CapsuleGeometry(5, 10, 3, 8), new MeshLambertMaterial({ color: SHOE }));
     shoe.rotation.x = Math.PI / 2; shoe.position.set(0, -84, 4);
@@ -101,11 +103,14 @@ export function addAvatar(scene: Scene): Avatar {
   blob.rotation.x = -Math.PI / 2; blob.position.y = 0.6;
   group.add(blob);
 
-  // own light: from above as in the room, plus a little from the monitors in front
-  const sky = new HemisphereLight(0xa9b4c2, 0x30241c, 2.1);
-  const front = new HemisphereLight(0x8fa6c8, 0x000000, 0.55);
+  // own light: from above as in the room, a little from the monitors in front, and a rim from behind
+  // so that the figure stands out of a dark room instead of becoming one dark lump
+  const sky = new HemisphereLight(0xb6c2d2, 0x3a2c22, 2.4);
+  const front = new HemisphereLight(0x8fa6c8, 0x000000, 0.7);
   front.position.set(0, 0, -1);
-  group.add(sky, front);
+  const rim = new DirectionalLight(0xa8bcd8, 1.15);
+  rim.position.set(-0.4, 1.1, 1);
+  group.add(sky, front, rim, rim.target);
 
   group.visible = false;
   scene.add(group);
@@ -124,8 +129,9 @@ export function addAvatar(scene: Scene): Avatar {
       const swing = moving && !sit ? 0.42 : 0;
       legL.rotation.x = sit ? -Math.PI / 2 : phase * swing + bend * 0.5;
       legR.rotation.x = sit ? -Math.PI / 2 : -phase * swing + bend * 0.5;
-      armL.rotation.x = sit ? -0.9 : -phase * swing * 0.7;
-      armR.rotation.x = sit ? -0.9 : phase * swing * 0.7;
+      // at the desk the hands lie on the panel, walking they swing
+      armL.rotation.x = sit ? -1.05 : -phase * swing * 0.7;
+      armR.rotation.x = sit ? -1.05 : phase * swing * 0.7;
       torso.rotation.x = sit ? 0.12 : bend * 0.22;
       body.position.y += moving && !sit ? Math.abs(Math.cos(gait(way) * Math.PI * 2)) * 1.6 : 0;
       blob.scale.setScalar(sit ? 0.8 : 1 - 0.15 * b.crouch);

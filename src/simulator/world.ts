@@ -103,6 +103,8 @@ export class World {
   private body: Body = bodyAt(STAND.seat.x, STAND.seat.z);
   private mode: 'place' | 'walk' = 'place';
   private eyeMode: EyeMode = 'first';
+  /** Over the shoulder: how much lower the camera looks than the head (player.ts, shot). */
+  private pitchOff = 0;
   private avatar: Avatar | null = null;
   /** Distance walked, for the legs; and whether a step was taken in this frame. */
   private way = 0; private stepping = false;
@@ -253,8 +255,9 @@ export class World {
     this.body.seated = false;
     // keep looking where the place looked
     this.body.yaw = this.goal.yaw;
-    // the seat looks down at the desk; standing up levels the head
-    for (const v of [this.cur, this.goal]) v.pitch = Math.max(-0.12, Math.min(0.12, v.pitch));
+    // standing up raises the head, but the work is on the desk: the look stays on the monitors
+    // instead of levelling out at the empty wall above them
+    for (const v of [this.cur, this.goal]) v.pitch = Math.max(-0.5, Math.min(0.12, Math.min(v.pitch, -0.22)));
     this.view3rd();
     this.wake();
   }
@@ -262,16 +265,17 @@ export class World {
   leaveWalk() {
     if (this.mode !== 'walk') return;
     this.mode = 'place';
+    this.pitchOff = 0;
     this.avatar?.visible(false);
     this.go(this.place);
   }
   get walking(): boolean { return this.mode === 'walk'; }
   get eye(): EyeMode { return this.eyeMode; }
-  setEye(m: EyeMode) { this.eyeMode = m; if (this.mode === 'walk') this.view3rd(); this.wake(); }
+  setEye(m: EyeMode) { this.eyeMode = m; if (m === 'first') this.pitchOff = 0; if (this.mode === 'walk') this.view3rd(); this.wake(); }
   /** Over the shoulder needs a wider lens: the room is small and the figure fills it otherwise. */
   private view3rd() {
     const wide = this.eyeMode === 'third';
-    this.goal.w = wide ? 78 : 58; this.goal.h = wide ? 62 : 46;
+    this.goal.w = wide ? 68 : 58; this.goal.h = wide ? 54 : 46;
   }
   /** Crouch down (behind the desk, under the rack) and up again. */
   setCrouch(on: boolean) {
@@ -456,6 +460,9 @@ export class World {
     if (this.mode === 'walk') {
       const s = shot(this.body, g.yaw, g.pitch, this.eyeMode, BLOCKS);
       g.p.set(s.x, s.y, s.z);
+      // over the shoulder the camera stands higher than the head and aims back at it; the head keeps
+      // its own pitch, so the difference is kept apart and only added when drawing
+      this.pitchOff = s.pitch - g.pitch;
       // right at a wall the camera sits in the neck; the figure would only be in the way
       this.avatar?.visible(this.eyeMode === 'third' && s.far >= SEE_FIGURE);
       this.avatar?.pose(this.body, this.way, this.stepping);
@@ -480,7 +487,7 @@ export class World {
     const half = Math.max(Math.tan((this.cur.h * rad) / 2), Math.tan((this.cur.w * rad) / 2) / (fw / fh)) * (h / fh);
     cam.fov = Math.min(100, (2 * Math.atan(half)) / rad); cam.aspect = w / h;
     cam.setViewOffset(w, h, -left / 2, (bottom - top) / 2, w, h);
-    cam.position.copy(this.cur.p); cam.rotation.set(this.cur.pitch, this.cur.yaw, 0, 'YXZ'); cam.updateMatrixWorld();
+    cam.position.copy(this.cur.p); cam.rotation.set(this.cur.pitch + this.pitchOff, this.cur.yaw, 0, 'YXZ'); cam.updateMatrixWorld();
     this.renderer.render(this.scene, cam);
   }
   /** Where the player stands and looks (tests, saved places). */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLOCKS, EYE, FLOOR, ROOM, STAND, bodyAt, eyeY, free, gait, move, shot, step } from '../src/simulator/player';
+import { BLOCKS, EYE, FLOOR, ROOM, SEE_FIGURE, STAND, bodyAt, eyeY, free, gait, move, shot, step } from '../src/simulator/player';
 
 const at = (x: number, z: number, yaw = 0) => ({ ...bodyAt(x, z, yaw), seated: false });
 
@@ -56,6 +56,23 @@ describe('the player in the control room', () => {
     // in front of the desk looking at it: the camera behind the player stays in the room
     const s = shot(at(-12, 60), 0, -0.2, 'third', BLOCKS);
     expect(free(s.x, s.z) || s.z > 60).toBe(true);
+  });
+  it('stays behind the figure when the player looks down at the desk', () => {
+    // a glance down used to swing the camera up to the ceiling: the player then saw the room from
+    // above and no longer their own back
+    const b = at(-12, 120), head = eyeY(b);
+    for (const pitch of [-0.3, -0.6, -1]) {
+      const s = shot(b, 0, pitch, 'third', BLOCKS);
+      expect(s.y - head, `pitch ${pitch}`).toBeLessThan(60);
+      expect(s.y, `pitch ${pitch}`).toBeGreaterThan(head);
+      expect(s.far, `pitch ${pitch}`).toBeGreaterThanOrEqual(SEE_FIGURE);
+    }
+  });
+  it('shows the figure at every station of the room', () => {
+    for (const [name, p] of Object.entries(STAND)) {
+      const s = shot({ ...at(p.x, p.z, p.yaw), seated: name === 'seat' }, p.yaw, -0.1, 'third', BLOCKS);
+      expect(s.far, name).toBeGreaterThanOrEqual(SEE_FIGURE);
+    }
   });
   it('counts the walking cycle', () => {
     expect(gait(0)).toBe(0);

@@ -71,10 +71,11 @@ export function move(yaw: number, forward: number, right: number): { dx: number;
 
 export type EyeMode = 'first' | 'third';
 /**
- * Over the shoulder: the camera swings around the head along the same view, so the figure stays in the
- * picture whatever the head looks at. `up` and `side` only move it off the neck.
+ * Over the shoulder: the camera stands behind the shoulders, a little higher and to the side. It follows
+ * the look only to `tilt` of its angle — at full tilt a glance down at the desk lifted the camera to the
+ * ceiling, and the player saw the room from above instead of their own back.
  */
-export const THIRD = { back: 170, up: 38, side: 38, near: 50, pivot: 0 } as const;
+export const THIRD = { back: 155, up: 38, side: 50, near: 45, pivot: 0, tilt: 0.3 } as const;
 
 export interface Shot { x: number; y: number; z: number; yaw: number; pitch: number; /** distance to the head, 0 in the first person */ far: number }
 
@@ -89,7 +90,8 @@ export function shot(b: Body, yaw: number, pitch: number, mode: EyeMode, blocks:
   // the camera turns around the shoulders, so the figure sits in the lower half of the picture
   head.y -= THIRD.pivot;
   // opposite the view: looking down puts the camera higher, so the head stays in the middle
-  const back = { x: Math.sin(yaw) * Math.cos(pitch), y: -Math.sin(pitch), z: Math.cos(yaw) * Math.cos(pitch) };
+  const lean = pitch * THIRD.tilt;
+  const back = { x: Math.sin(yaw) * Math.cos(lean), y: -Math.sin(lean), z: Math.cos(yaw) * Math.cos(lean) };
   const side = { x: Math.cos(yaw), z: -Math.sin(yaw) };
   const spot = (far: number) => {
     const off = Math.min(1, far / THIRD.near);
@@ -99,14 +101,18 @@ export function shot(b: Body, yaw: number, pitch: number, mode: EyeMode, blocks:
       z: head.z + back.z * far + side.z * THIRD.side * off,
     };
   };
-  // as far back as the room allows; right at a wall the camera slides up to the head
+  // as far back as the room allows, from close in outwards; right at a wall the camera slides up to the
+  // head and the figure is left out (SEE_FIGURE)
   let far = 0;
-  for (let d = THIRD.near; d <= THIRD.back; d += 10) {
+  for (let d = 30; d <= THIRD.back; d += 10) {
     const p = spot(d);
     if (!clear(p.x, p.y, p.z, blocks)) break;
     far = d;
   }
-  return { ...spot(far), yaw, pitch, far };
+  // aim back at the head: the camera stands higher than the eye, so without this it looks over the
+  // figure and the player sees ceiling instead of their own shoulders
+  const drop = Math.atan2(THIRD.up * Math.min(1, far / THIRD.near) + 8, Math.max(1, far));
+  return { ...spot(far), yaw, pitch: pitch - drop, far };
 }
 
 /** Room for the camera itself: inside the walls, under the ceiling, not in the furniture. */
@@ -119,8 +125,8 @@ function clear(x: number, y: number, z: number, blocks: readonly Box[]): boolean
   return !blocks.some((b) => inside(b, x, z, pad) && y < FLOOR + 120);
 }
 
-/** Closer than this the figure would be in the way, so it is not drawn. */
-export const SEE_FIGURE = 85;
+/** Closer than this the camera sits in the neck and the figure would only be in the way. */
+export const SEE_FIGURE = 40;
 
 /** Walking cycle 0 … 1 from the way covered, for the legs of the avatar. */
 export const gait = (distance: number): number => (distance / 150) % 1;

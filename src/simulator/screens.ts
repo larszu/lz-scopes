@@ -13,7 +13,7 @@ import { DESTS, FEEDS, MIXER_KEYS, ROUTER_KEYS, SOURCES, lamps, type Mixer, type
 /** Pixels of the screens. `val<panel><row>`: F-stop, black, camera. */
 export const SCREENS = {
   multiview: [1280, 720], monitor: [1280, 720], wave: [960, 720], vector: [960, 720], laptop: [1440, 810],
-  mixer: [1024, 788], router: [1024, 272],
+  mixer: [1280, 985], router: [1280, 340],
   sign: [528, 176], paint1: [640, 408], paint2: [640, 408], paint3: [640, 408],
   val11: [220, 92], val12: [220, 92], val13: [220, 92], val21: [220, 92], val22: [220, 92], val23: [220, 92], val31: [220, 92], val32: [220, 92], val33: [220, 92],
 } as const satisfies Record<string, readonly [number, number]>;
@@ -184,25 +184,74 @@ function laptop(cv: HTMLCanvasElement, s: Shown, p2: HTMLCanvasElement) {
 }
 
 /** A key of a panel: dark cap, a thin edge, and a lit face when it is on. */
+/** Colours of a key cap: the lit face at the top edge, the body below it. */
+const CAP: Record<'air' | 'preview' | 'on' | 'off', readonly [top: string, bottom: string, glow: string, text: string]> = {
+  air: ['#ff6257', '#b81a10', '#ff2a1c', '#fff4f2'],
+  preview: ['#6fe79a', '#15823f', '#2bd46a', '#f1fff5'],
+  on: ['#f4f8fb', '#aeb9c2', '#dfe8ef', '#14171a'],
+  off: ['#3a4047', '#1b1f23', '', '#9aa3ab'],
+};
+
+/**
+ * One key of a panel. A real desk has moulded caps in a milled well: the light comes from above, the
+ * cap stands a little proud of the panel, and a lit one throws its colour onto the metal around it.
+ */
 function cap(c: CanvasRenderingContext2D, k: PanelKey, W: number, H: number, text: string, lit: 'air' | 'preview' | 'on' | 'off', small = false) {
-  const x = k.x * W, y = k.y * H, w = k.w * W, h = k.h * H, r = Math.min(10, h / 4);
-  const face = { air: '#d8271c', preview: '#2f9d53', on: '#cfd6dc', off: '#23262a' }[lit];
-  c.beginPath(); c.roundRect(x, y, w, h, r);
-  c.fillStyle = '#0b0d0f'; c.fill();
-  c.beginPath(); c.roundRect(x + 3, y + 3, w - 6, h - 6, r - 2);
-  c.fillStyle = face; c.fill();
-  c.fillStyle = lit === 'off' ? '#8b9298' : lit === 'on' ? '#15181b' : '#fff';
-  c.font = `700 ${small ? 24 : 30}px ${SANS}`; c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.fillText(text, x + w / 2, y + h / 2 + 1, w - 18);
+  const x = k.x * W, y = k.y * H, w = k.w * W, h = k.h * H, r = Math.max(3, Math.min(9, h / 6));
+  const [top, bottom, glow, ink] = CAP[lit];
+  c.save();
+  // the well the cap sits in, with its shadow line at the bottom
+  c.beginPath(); c.roundRect(x, y, w, h, r + 2.5);
+  c.fillStyle = '#07090a'; c.fill();
+  // the cap itself, lit from above
+  const px = x + 2.5, py = y + 2, pw = w - 5, ph = h - 5.5;
+  if (glow) { c.shadowColor = glow; c.shadowBlur = Math.round(h / 2.2); }
+  const g = c.createLinearGradient(0, py, 0, py + ph);
+  g.addColorStop(0, top); g.addColorStop(0.55, bottom); g.addColorStop(1, bottom);
+  c.beginPath(); c.roundRect(px, py, pw, ph, r);
+  c.fillStyle = g; c.fill();
+  c.shadowBlur = 0;
+  // the gloss across the upper third, as plastic has it
+  const gloss = c.createLinearGradient(0, py, 0, py + ph * 0.42);
+  gloss.addColorStop(0, 'rgba(255,255,255,.3)'); gloss.addColorStop(1, 'rgba(255,255,255,0)');
+  c.beginPath(); c.roundRect(px + 1.5, py + 1, pw - 3, ph * 0.42, [r, r, 2, 2]);
+  c.fillStyle = gloss; c.fill();
+  // engraved edge
+  c.beginPath(); c.roundRect(px + 0.5, py + 0.5, pw - 1, ph - 1, r);
+  c.strokeStyle = 'rgba(0,0,0,.45)'; c.lineWidth = 1; c.stroke();
+  c.fillStyle = ink;
+  c.font = `700 ${small ? 21 : 26}px ${SANS}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.letterSpacing = '0.04em';
+  c.fillText(text.toUpperCase(), x + w / 2, y + h / 2 + 1, w - 16);
+  c.letterSpacing = '0px';
+  c.restore();
 }
 
+/** The panel around the keys: brushed metal, a screw in each corner, the name engraved at the top. */
 function panelBase(cv: HTMLCanvasElement, head: string, note: string) {
   const c = ctx2d(cv), W = cv.width, H = cv.height;
-  c.fillStyle = '#17191c'; c.fillRect(0, 0, W, H);
-  c.fillStyle = '#0e1012'; c.fillRect(0, 0, W, 8);
+  const g = c.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#2b3036'); g.addColorStop(0.35, '#212529'); g.addColorStop(1, '#171a1e');
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  // brushed: fine lines along the panel
+  c.save();
+  c.globalAlpha = 0.05;
+  for (let y = 0; y < H; y += 3) { c.fillStyle = y % 6 ? '#ffffff' : '#000000'; c.fillRect(0, y, W, 1); }
+  c.restore();
+  // top edge and the engraved name
+  c.fillStyle = 'rgba(255,255,255,.07)'; c.fillRect(0, 0, W, 2);
+  c.fillStyle = 'rgba(0,0,0,.5)'; c.fillRect(0, H - 3, W, 3);
+  for (const [sx, sy] of [[16, 16], [W - 16, 16], [16, H - 16], [W - 16, H - 16]] as const) {
+    c.beginPath(); c.arc(sx, sy, 5, 0, Math.PI * 2);
+    c.fillStyle = '#15181b'; c.fill();
+    c.beginPath(); c.arc(sx - 1, sy - 1, 3.4, 0, Math.PI * 2);
+    c.fillStyle = '#3c434a'; c.fill();
+  }
   c.textBaseline = 'middle'; c.textAlign = 'left';
-  c.fillStyle = '#9aa1a7'; c.font = `700 23px ${SANS}`; c.fillText(head.toUpperCase(), 14, 26);
-  if (note) { c.textAlign = 'right'; c.fillStyle = '#6f767c'; c.font = `600 21px ${SANS}`; c.fillText(note, W - 14, 26); }
+  c.letterSpacing = '0.16em';
+  c.fillStyle = '#aab3ba'; c.font = `700 20px ${SANS}`; c.fillText(head.toUpperCase(), 34, 26);
+  if (note) { c.textAlign = 'right'; c.fillStyle = '#767f86'; c.font = `600 18px ${SANS}`; c.fillText(note, W - 34, 26); }
+  c.letterSpacing = '0px';
   return c;
 }
 
@@ -217,14 +266,36 @@ function mixerPanel(cv: HTMLCanvasElement, s: Shown) {
     else if (id === 'cut') cap(c, key, W, H, k('v.cut'), m.going ? 'off' : 'on');
     else cap(c, key, W, H, k('v.auto'), m.going ? 'air' : 'off');
   }
-  // the bus labels beside the rows, and how far a dissolve has run
-  c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = '#787f85'; c.font = `700 20px ${SANS}`;
-  c.fillText(k('v.pgm').toUpperCase(), 14, 0.1 * H - 13);
-  c.fillText(k('v.pvw').toUpperCase(), 14, 0.33 * H - 13);
-  const bar = { x: 0.035 * W, y: 0.83 * H, w: 0.93 * W, h: 0.07 * H };
-  c.fillStyle = '#0d0f11'; c.fillRect(bar.x, bar.y, bar.w, bar.h);
-  c.fillStyle = m.going ? '#d8271c' : '#2b3035';
-  c.fillRect(bar.x + 3, bar.y + 3, (bar.w - 6) * (m.going ? m.going.t / m.rate : 1), bar.h - 6);
+  // the bus labels beside the rows, engraved into the panel
+  c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = `700 18px ${SANS}`;
+  c.letterSpacing = '0.14em';
+  for (const [label, y] of [[k('v.pgm'), 0.1 * H - 13], [k('v.pvw'), 0.33 * H - 13]] as const) {
+    c.fillStyle = 'rgba(0,0,0,.55)'; c.fillText(label.toUpperCase(), 34, y + 1);
+    c.fillStyle = '#8f979e'; c.fillText(label.toUpperCase(), 34, y);
+  }
+  c.letterSpacing = '0px';
+  // the row of small source keys along the bottom, as every desk has one, and over it the line that
+  // shows how far a dissolve has run (the T-bar itself stands beside the panel, in the room)
+  const row = { x: 0.055 * W, y: 0.845 * H, w: 0.89 * W, h: 0.075 * H };
+  const n = 10, gap = 6, kw = (row.w - gap * (n - 1)) / n;
+  for (let i = 0; i < n; i++) {
+    const kx = row.x + i * (kw + gap);
+    c.beginPath(); c.roundRect(kx, row.y, kw, row.h, 5);
+    c.fillStyle = '#07090a'; c.fill();
+    const g2 = c.createLinearGradient(0, row.y + 1.5, 0, row.y + row.h - 2);
+    g2.addColorStop(0, '#3a4047'); g2.addColorStop(0.55, '#1b1f23'); g2.addColorStop(1, '#1b1f23');
+    c.beginPath(); c.roundRect(kx + 1.5, row.y + 1.5, kw - 3, row.h - 4, 4);
+    c.fillStyle = g2; c.fill();
+    c.fillStyle = i < 4 ? '#5b6670' : '#333a41';
+    c.fillRect(kx + kw / 2 - 7, row.y + row.h / 2 - 2, 14, 3);
+  }
+  const line = { x: row.x, y: row.y - 14, w: row.w, h: 6 };
+  c.beginPath(); c.roundRect(line.x, line.y, line.w, line.h, 3);
+  c.fillStyle = '#0a0c0e'; c.fill();
+  if (m.going) {
+    c.beginPath(); c.roundRect(line.x, line.y, line.w * (m.going.t / m.rate), line.h, 3);
+    c.fillStyle = '#ff3b30'; c.fill();
+  }
 }
 
 function routerPanel(cv: HTMLCanvasElement, s: Shown) {

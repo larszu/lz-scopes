@@ -20,7 +20,7 @@ import texDesk from './assets/room-desk.webp?url';
 import texRcp from './assets/room-rcp.webp?url';
 import texParts from './assets/room-parts.webp?url';
 
-export const PLACES = ['seat', 'monitor', 'scopes', 'panel', 'laptop', 'room'] as const;
+export const PLACES = ['seat', 'monitor', 'scopes', 'panel', 'mixer', 'router', 'laptop', 'room'] as const;
 export type Place = (typeof PLACES)[number];
 type V3 = [number, number, number];
 /** eye, point looked at, field of view that must fit (width and height in degrees) */
@@ -29,6 +29,8 @@ const PLACE: Record<Place, { eye: V3; at: V3; w: number; h: number }> = {
   monitor: { eye: [-11, 35, 37], at: [-11, 34, -17], w: 48, h: 29 },
   scopes: { eye: [-12, 21, 26], at: [-12, 11, -17], w: 50, h: 25 },
   panel: { eye: [-12.6, 35, 33], at: [-12.6, 1.6, 7.6], w: 24, h: 45 },
+  mixer: { eye: [-62.5, 34, 34], at: [-62.5, 3, 6], w: 38, h: 32 },
+  router: { eye: [29, 34, 22], at: [29, 33, -17], w: 36, h: 14 },
   laptop: { eye: [39, 27, 38], at: [39, 11, -4], w: 48, h: 34 },
   room: { eye: [-22, 44, 172], at: [-8, 12, -10], w: 60, h: 46 },
 };
@@ -42,6 +44,8 @@ const KNOB_MESH: Partial<Record<ControlId, string>> = {
 const LEVER_TRAVEL = [2.9, -3.1] as const; // z offset of the lever: closed … open
 
 export interface WorldEvents {
+  /** a key of the mixer or the router panel was pressed, in fractions from its top left corner */
+  press(panel: 'mixer' | 'router', x: number, y: number): void;
   /** a control was turned by hand */
   turn(c: ControlId, v: number): void;
   /** pointer rests on a control (null = none); x, y in CSS pixels inside the canvas */
@@ -52,7 +56,7 @@ export interface WorldEvents {
 }
 
 /** What is under the crosshair: controls of the part, those the exercise uses, or a screen and the place on it. */
-export interface Aim { ids: ControlId[]; use: ControlId[]; screen?: ScreenId; u: number }
+export interface Aim { ids: ControlId[]; use: ControlId[]; screen?: ScreenId; u: number; v: number }
 
 interface MeshInfo { name: string; tex: string | null; n: number; lo: V3; span: V3; pos: number; idx: number; ni: number; uv?: number; col?: number; at?: V3 }
 
@@ -146,6 +150,13 @@ export class World {
     const sign = new PlaneGeometry(33, 11);
     sign.rotateY(Math.PI); sign.translate(-45, 85, 294.5);
     this.addScreen('sign', sign);
+    // the two panels beside the paint controls: the mixer lies on the desk, the router sits in the rack
+    const mixer = new PlaneGeometry(33, 25.4);
+    mixer.rotateX(-Math.PI / 2); mixer.translate(-62.5, 3.35, 6);
+    this.addScreen('mixer', mixer);
+    const router = new PlaneGeometry(30, 8);
+    router.translate(29, 33, -16.8);
+    this.addScreen('router', router);
     this.avatar = addAvatar(this.scene);
     this.scene.updateMatrixWorld();
     this.wake();
@@ -285,9 +296,9 @@ export class World {
   aim(reach = 34): Aim | null {
     const { x, y } = this.centre, near = this.usable.map((c) => ({ c, at: this.locate(c) })).map(({ c, at }) => ({ c, d: at ? Math.hypot(at.x - x, at.y - y) : Infinity })).sort((a, b) => a.d - b.d)[0];
     const hit = this.pickAt(x, y);
-    if (hit.use.length) return { ids: hit.ids, use: hit.use, u: 0 };
-    if (near && near.d < reach) return { ids: [near.c], use: [near.c], u: 0 };
-    return hit.ids.length || hit.screen ? { ids: hit.ids, use: [], screen: hit.screen, u: hit.u } : null;
+    if (hit.use.length) return { ids: hit.ids, use: hit.use, u: 0, v: 0 };
+    if (near && near.d < reach) return { ids: [near.c], use: [near.c], u: 0, v: 0 };
+    return hit.ids.length || hit.screen ? { ids: hit.ids, use: [], screen: hit.screen, u: hit.u, v: hit.v } : null;
   }
   /** Steps in centimetres: forward along the view direction on the floor, right, up. */
   walk(forward: number, right: number, up = 0) {
@@ -333,7 +344,8 @@ export class World {
     this.ray.setFromCamera(new Vector2((x / this.size.w) * 2 - 1, 1 - (y / this.size.h) * 2), this.camera);
     const h = this.ray.intersectObjects(this.hits, false)[0];
     const part = h?.object.userData.part as string | undefined, ids = part ? this.idsOf(part) : [];
-    return { x, y, ids, use: ids.filter((c) => this.usable.includes(c)), screen: h?.object.userData.screen as ScreenId | undefined, u: h?.uv?.x ?? 0 };
+    // u and v count from the top left corner of the screen, like its canvas
+    return { x, y, ids, use: ids.filter((c) => this.usable.includes(c)), screen: h?.object.userData.screen as ScreenId | undefined, u: h?.uv?.x ?? 0, v: 1 - (h?.uv?.y ?? 1) };
   }
 
   private listen() {
@@ -385,6 +397,12 @@ export class World {
       grab = null; const wiped = this.wiping; this.wiping = false; down = null; c.style.cursor = 'grab';
       if (!click || wiped) return;
       // a click on a device goes there, a second one goes back to the seat
+      if (click.screen === 'mixer' || click.screen === 'router') {
+        // at the device a click is a key press; from further away it first takes you there
+        if (this.place === click.screen || this.mode === 'walk') this.on.press(click.screen, click.u, click.v);
+        else this.go(click.screen);
+        return;
+      }
       const to: Place | null = !click.screen ? (click.ids.length ? 'panel' : null) : click.screen === 'wave' || click.screen === 'vector' ? 'scopes'
         : click.screen === 'laptop' ? 'laptop' : click.screen === 'monitor' ? 'monitor' : click.screen === 'multiview' ? 'room' : 'panel';
       if (to && to !== 'room') this.go(to === this.place ? 'seat' : to);

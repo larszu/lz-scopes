@@ -6,6 +6,7 @@ Notes for the next release (not published; copy to `docs/releases/<tag>.md` when
 - **Scopes come back after a graphics driver reset.** They used to stay black until the app was restarted.
 - **Licence window:** “Buy Pro” appears only once the shop is open. Until then all functions stay unlocked.
 - **A/V offset:** pictures missing on a busy computer no longer shift the measured flash by tens of milliseconds.
+- **Generator:** pink noise and band-limited pink noise now have exactly the set level (pink noise was 0.12 dB too loud).
 
 ## Deutsch
 
@@ -13,3 +14,4 @@ Notes for the next release (not published; copy to `docs/releases/<tag>.md` when
 - **Die Scopes kommen nach einem Reset des Grafiktreibers zurück.** Bisher blieben sie schwarz, bis die App neu gestartet wurde.
 - **Lizenzfenster:** „Pro kaufen“ erscheint erst, wenn der Shop geöffnet ist. Bis dahin bleiben alle Funktionen frei.
 - **A/V-Versatz:** Fehlen auf einem ausgelasteten Rechner Bilder, verschiebt das den gemessenen Blitz nicht mehr um Dutzende Millisekunden.
+- **Generator:** Rosa Rauschen und bandbegrenztes rosa Rauschen haben jetzt genau den eingestellten Pegel (rosa Rauschen war 0,12 dB zu laut).

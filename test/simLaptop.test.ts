@@ -1,7 +1,7 @@
 // The laptop of the shading simulator: its own memory, and the frame lies exactly on the screen.
 import { describe, expect, it } from 'vitest';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
-import { inSimulator, laptopStorage } from '../src/simFeed';
+import { inSimulator, laptopStorage, stayHome } from '../src/simFeed';
 import { cssMatrix, screenMatrix } from '../src/simulator/laptop';
 
 describe('memory of the laptop', () => {
@@ -18,6 +18,14 @@ describe('memory of the laptop', () => {
     expect([s.getItem('lz-scopes.lang'), s.getItem('x'), s.getItem('lzs.lizenz'), s.length]).toEqual(['en', '1', null, 2]);
     s.clear(); expect([s.getItem('lz-scopes.lang'), s.length]).toEqual([null, 0]);
     expect([...r.m.keys()]).toEqual(['lz-scopes.lang', 'lz-scopes.v1', 'lzs.lizenz']); expect(r.m.get('lz-scopes.lang')).toBe('de');
+  });
+  it('asks nobody in the single file, but still reads what the file holds', async () => {
+    const asked: string[] = [], w = { fetch: (async (u: RequestInfo | URL) => { asked.push(String(u)); return new Response('here'); }) as typeof fetch, WebSocket: globalThis.WebSocket };
+    stayHome(w);
+    for (const u of ['http://api/health', new URL('https://example.com/x'), '/api/record/roots']) await expect(w.fetch(u)).rejects.toThrow(TypeError);
+    expect(await (await w.fetch('data:text/plain,here')).text()).toBe('here'); expect(asked).toEqual(['data:text/plain,here']);
+    const s = new w.WebSocket('ws://control'), heard: string[] = []; s.onerror = () => heard.push('error'); s.addEventListener('close', (e) => heard.push(`close ${(e as CloseEvent).code}`));
+    await new Promise((r) => setTimeout(r, 5)); expect(heard).toEqual(['error', 'close 1006']); expect(s.readyState).toBe(w.WebSocket.CLOSED);
   });
   it('is on only inside a frame of the game', () => {
     const top = { location: { search: '?simfeed=1' } } as unknown as Window; (top as { parent: Window }).parent = top;

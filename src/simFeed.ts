@@ -40,8 +40,30 @@ export function laptopStorage(real: Pick<Storage, 'getItem'> | null, first: Reco
   };
 }
 
+/** A socket that fails at once, the way one without a listener does. */
+class NoSocket extends EventTarget {
+  readonly readyState = 3; readonly bufferedAmount = 0; readonly protocol = ''; readonly extensions = ''; binaryType = 'blob';
+  onopen: ((e: Event) => void) | null = null; onmessage: ((e: Event) => void) | null = null; onerror: ((e: Event) => void) | null = null; onclose: ((e: Event) => void) | null = null;
+  constructor(readonly url: string | URL) {
+    super();
+    setTimeout(() => { for (const type of ['error', 'close'] as const) { const e = Object.assign(new Event(type), type === 'close' ? { code: 1006, reason: '', wasClean: false } : {}); this[`on${type}`]?.(e); this.dispatchEvent(e); } });
+  }
+  send() { /* closed */ }
+  close() { /* closed */ }
+}
+/**
+ * In the single file the laptop has no address of its own, so there is no bridge either. An address built from the
+ * empty host would name a computer called "api" in the network of the player: nothing is asked there.
+ */
+export function stayHome(w: Pick<Window & typeof globalThis, 'fetch' | 'WebSocket'>) {
+  const real = w.fetch.bind(w);
+  w.fetch = (to, init) => (/^(https?:|\/)/i.test(typeof to === 'string' ? to : 'url' in to ? to.url : to.href) ? Promise.reject(new TypeError('no bridge in the single file')) : real(to, init));
+  w.WebSocket = Object.assign(NoSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }) as unknown as typeof WebSocket;
+}
+
 /** Before the app starts: its own memory, a tidy first view (picture, waveform, parade, vectorscope) and no saved inputs. */
 export function prepare() {
+  if (!window.location.host) stayHome(window);
   let real: Storage | null = null;
   try { real = window.localStorage; } catch { /* blocked */ }
   const panels = (['picture', 'wf-luma', 'parade', 'vector'] as const).map((scope) => ({ scope, ...(scope === 'vector' ? { colorize: true } : {}) }));

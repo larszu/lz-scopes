@@ -434,8 +434,7 @@ const CIE_LINE = 16;
 const cieRows = (w: number) => w < 380 ? 2 : 1;
 function cieFooter(p: PanelState, w: number) {
   if (p.scope !== 'cie') return 0;
-  const smoothing = p.smooth || (p.persist && !p.crt?.on);
-  return CIE_LINE * ((p.gamutShare === false ? 0 : cieRows(w)) + (smoothing ? 1 : 0));
+  return CIE_LINE * (p.gamutShare === false ? 0 : cieRows(w));
 }
 
 /** Unzoomed panel frame, shared by the GL trace, graticule and gesture anchors. */
@@ -498,13 +497,15 @@ export interface DrawOptions {
   sourceList?: () => Source[];
 }
 
+/** One tile as a panel of its own: the panel's settings on the inner scope. */
+const tilePanel = (p: PanelState, scope: ScopeType, sourceId: string): PanelState => ({ ...p, scope, sourceId, tiles: undefined, view: undefined });
 /** Sources of a tile panel with their camera number (index in the source list). */
 export function tilePlan(p: PanelState, body: { w: number; h: number }, o: DrawOptions) {
   const ts = sanitizeTiles(p.tiles);
   const all = o.sourceList?.() ?? [];
   const list = tileSources(all.filter((s) => s.kind !== 'audio'), ts.sources);
   const cells = tileGrid(list.length, body.w, body.h, tileAspect(ts.scope));
-  return { ts, cells, tiles: list.map((s, i) => ({ src: s, no: all.indexOf(s), cell: cells[i], sub: { ...p, scope: ts.scope, sourceId: s.id, tiles: undefined, view: undefined } as PanelState })) };
+  return { ts, cells, tiles: list.map((s, i) => ({ src: s, no: all.indexOf(s), cell: cells[i], sub: tilePanel(p, ts.scope, s.id) })) };
 }
 /** Body rect of one tile's scope (below its ID strip), absolute like `body`. */
 const tileBody = (body: Rect, c: Rect): Rect => ({ x: body.x + c.x, y: body.y + c.y + TILE_HEAD, w: c.w, h: Math.max(1, c.h - TILE_HEAD) });
@@ -949,8 +950,8 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
     const surf = p.scope === 'surface' ? { ...DEFAULT_SURFACE, ...p.surface } : null;
     const params = (s: Source): ScatterParams => ({
       ...(crt ? { crt } : {}),
-      ...(!crt && p.persist ? { persist: p.persist } : {}),
-      ...(p.smooth ? { smooth: p.smooth } : {}),
+      ...(!crt && p.persist && canPersist(p.scope) ? { persist: p.persist } : {}),
+      ...(p.smooth && canSmooth(p.scope) ? { smooth: p.smooth } : {}),
       ...(isWaveform(p.scope) && p.waveFilter === 'lowpass' ? { lowPass: waveLowPass(src) } : {}),
       ...(isWaveform(p.scope) && p.waveFilter === 'recon' ? { recon: RECON_FACTOR } : {}),
       ...(p.scope === 'diamond' ? { diamond: (({ sx, sy, off }) => [sx, sy, off] as [number, number, number])(diamondScale(frame, p.diamondSplit ? DIAMOND_SPLIT : 0)) } : {}),
@@ -1207,8 +1208,8 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
   }
   if (src.probe && ['picture','vector','cie','cube','satlum'].includes(p.scope)) drawPoints(ctx,p,r,src);
   if (xv) ctx.restore();
-  // smoothing changes what is measured, so the panel says it (#179)
-  const note = smoothNote(p, src);
+  // Smoothing changes what is measured, so the panel says it (#179) – in the head, not here:
+  // the bottom strip belongs to the tick labels, the magnifier badge and the gamut legends.
   // Gamut warning (#181) in panel coordinates, outside the zoom clip.
   if (p.scope === 'cie' && p.gamutShare !== false) {
     const target = p.gamutTarget ?? '709';
@@ -1216,7 +1217,7 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
     const pct = (v: number) => `${(v * 100).toFixed(v >= 0.01 ? 1 : 2)} %`;
     const share = g ? t('panel.cie.outside', { pct: pct(g.share), gamut: GAMUTS[target].name }) : t('panel.cie.outsideWait');
     const far = g && g.far > 0 ? `${pct(g.far)} ${t('panel.cie.far')}` : '';
-    const y = body.h - 4 - (note ? CIE_LINE : 0);
+    const y = body.h - 4;
     const room = Math.max(1, body.w - 12);
     ctx.font = FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
     ctx.fillStyle = !g ? 'rgba(230, 215, 170, 0.6)' : g.share > 0.01 ? '#ffb300' : LABEL;
@@ -1226,12 +1227,6 @@ function drawPanelBody(renderer: Renderer, ctx: CanvasRenderingContext2D, key: s
     } else {
       ctx.fillText(far ? `${share} · ${far}` : share, body.w / 2, y - (cieRows(body.w) - 1) * CIE_LINE / 2, room);
     }
-  }
-  if (note) {
-    ctx.fillStyle = '#ffb300'; ctx.font = FONT; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
-    const room = Math.max(1, body.w - 12);
-    const label = ctx.measureText(note).width <= room ? note : smoothNote(p, src, true);
-    ctx.fillText(label, body.w - 6, body.h - 6, room);
   }
   if (ref) drawGhostDeltas(ctx, p.scope === 'hist' ? { ...frame, y: frame.y + 16 } : frame, p.scope, src, ref, o);
 }
@@ -1251,18 +1246,53 @@ export function waveLowPass(src: Source | null): number {
 }
 
 /**
+ * Scopes the signal low-pass (3×3 / 5×5) applies to: the scatter plots and the waveforms. The one
+ * list for the settings, the renderer and the note – a value left over from another scope is kept
+ * for the way back, but neither applied nor claimed.
+ */
+export const canSmooth = (s: ScopeType) => isWaveform(s) || s === 'vector' || s === 'vector3' || s === 'hls' || s === 'cie' || s === 'diamond' || s === 'cube' || s === 'surface' || s === 'satlum' || s === 'chplot';
+/** Scopes with a trace time: the waveforms and the scatter plots whose settings offer it (not the surface). */
+export const canPersist = (s: ScopeType) => isWaveform(s) || s === 'vector' || s === 'vector3' || s === 'hls' || s === 'cie' || s === 'diamond' || s === 'cube' || s === 'satlum' || s === 'chplot';
+/**
  * What the panel has to admit about its own reading (#179): a signal low-pass averages noise
  * away – and a real single-pixel spike with it – and a smoothed trace is older than this frame.
  * Empty when nothing is smoothed; the CRT look is a look, not a filter, and says so itself.
  */
-export function smoothNote(p: PanelState, src?: Source | null, compact = false): string {
+export function smoothNote(p: PanelState, src?: Source | null): string {
   const parts: string[] = [];
   // a reduced analysis width is a low-pass too (area scaling in the bridge): the waveform looks
   // smoother than on a hardware scope in Flat (feedback 11/2026)
   const sw = src?.info?.sourceWidth ?? 0;
-  if (isWaveform(p.scope) && src && src.width > 0 && sw > src.width) parts.push(compact ? `${src.width} / ${sw} px` : t('panel.sig.noteScaled', { w: src.width, sw }));
+  if (isWaveform(p.scope) && src && src.width > 0 && sw > src.width) parts.push(t('panel.sig.noteScaled', { w: src.width, sw }));
   if (isWaveform(p.scope) && p.waveFilter === 'lowpass') parts.push(t('panel.sig.noteLowPass'));
-  if (p.smooth) parts.push(t('panel.sig.noteSignal', { grid: p.smooth === 2 ? '5×5' : '3×3' }));
-  if (p.persist && !p.crt?.on) parts.push(t('panel.sig.noteTrace', { s: p.persist < 0 ? '∞' : num(p.persist / 1000, 1) }));
+  if (p.smooth && canSmooth(p.scope)) parts.push(t('panel.sig.noteSignal', { grid: p.smooth === 2 ? '5×5' : '3×3' }));
+  if (p.persist && canPersist(p.scope) && !p.crt?.on) parts.push(t('panel.sig.noteTrace', { s: p.persist < 0 ? '∞' : num(p.persist / 1000, 1) }));
   return parts.length ? `${t('panel.sig.note')} ${parts.join(' · ')}` : '';
+}
+
+/** The note of a whole panel: a multiviewer says once what holds for its tiles. */
+export function panelNote(p: PanelState, src: Source | null, all: readonly Source[] = []): string {
+  if (p.scope !== 'tiles') return smoothNote(p, src);
+  const ts = sanitizeTiles(p.tiles);
+  const list = tileSources(all.filter((s) => s.kind !== 'audio'), ts.sources);
+  return [...new Set(list.map((s) => smoothNote(tilePanel(p, ts.scope, s.id), s)).filter(Boolean))].join('\n');
+}
+
+/** Line under a panel that has no head to say it (output windows, NDI, widgets). */
+const NOTE_LINE = 16;
+/**
+ * `drawPanel` for views without a panel head: the note the head's flag carries elsewhere gets a
+ * line of its own below the panel, which is drawn that much shorter. It cannot sit on a readout.
+ */
+export function drawPanelNoted(renderer: Renderer, ctx: CanvasRenderingContext2D, key: string, p: PanelState, src: Source | null, body: Rect, o: DrawOptions) {
+  const note = panelNote(p, src, o.sourceList?.() ?? []).split('\n')[0];
+  if (!note) { drawPanel(renderer, ctx, key, p, src, body, o); return; }
+  const h = Math.max(1, body.h - NOTE_LINE), room = Math.max(1, body.w - 12);
+  drawPanel(renderer, ctx, key, p, src, { ...body, h }, o);
+  renderer.clearRect({ x: body.x, y: body.y + h, w: body.w, h: body.h - h });
+  ctx.save();
+  ctx.font = FONT; ctx.fillStyle = '#ffb300'; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
+  // too narrow for the sentence: the one word, legible, instead of the sentence squeezed
+  ctx.fillText(ctx.measureText(note).width <= room ? note : t('panel.sig.chip'), body.w - 6, body.h - 3, room);
+  ctx.restore();
 }

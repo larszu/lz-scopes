@@ -41,7 +41,7 @@ Every command is a JSON object with `cmd`. Panels, sources, presets and scenes c
 | `panel.group` | `panel`, `group` (`A`, `B`, `C`, `D` or `none`): source group (#238). Panels of a group are bound to one source together – switching it in one switches all of them; “all panels” and new devices leave the group alone. `state.panels[].group` shows it |
 | `panel.captions` | `panel` (picture panel), `captions`: `off`, `cc1`–`cc4` (CEA-608), `s1`–`s6` (CEA-708 service), `tt` (newest teletext subtitle page), `tt:801` (that page). Captions of the per-frame ancillary stream on the picture (#235) |
 | `panel.follow` | `panel`, `follow` (picture panel whose source – and split – this panel shows; `0` = its own source again) |
-| `layout.preset` | `preset`: 1–6, id (`lc`) or label (`2x2`, `Colorist`) |
+| `layout.preset` | `preset`: 1–8, id (`lc`) or label (`2x2`, `Colorist`) |
 | `layout.load` | `name` of a saved layout configuration |
 | `panel.scope` | `panel`, `scope` (`picture`, `wf-luma`, `wf-color`, `wf-skin`, `wf-rgb`, `parade`, `yrgb`, `ycbcr`, `vector`, `hls`, `cie`, `diamond`, `cube`, `surface`, `satlum`, `chplot`, `minmax`, `timeline`, `strip`, `qclog`, `hist`, `stats`, `tiles`, `noise`, `wshading`, `skinall`, `chart`, `drift`, `greenscreen`, `audio-meter`, `audio-loudness`, `audio-spectrum`, `audio-phase`, `audio-check`, `audio-surround`, `audio-field`, `audio-spl`, `audio-rta`, `audio-room`, `clock`, `genlock`, `sdi`, `ipnet` (packet timing ST 2110)) |
 | `panel.maximize` | `panel`, `mode` `toggle`\|`on`\|`off`; `off` without `panel` = restore |

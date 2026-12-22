@@ -6,7 +6,7 @@ import { contentRect, defaultPanel, panelFrame, smoothNote } from '../src/panel'
 const panel = (patch: object) => ({ ...defaultPanel('wf-luma'), ...patch });
 
 describe('CIE readout and tick labels', () => {
-  it('reserves separate rows at desktop and six-panel sizes, also with smoothing', () => {
+  it('reserves separate rows at desktop and six-panel sizes; smoothing takes no room from the plot', () => {
     for (const [w, h, lines] of [[640, 380, 1], [327, 218, 2], [188, 160, 2]]) {
       for (const smooth of [0, 1] as const) {
         const p = { ...defaultPanel('cie'), smooth };
@@ -14,7 +14,9 @@ describe('CIE readout and tick labels', () => {
         expect(contentRect(p, w, h)).toEqual(frame);
         expect(frame.w).toBe(frame.h);
         // Tick labels start 3 px below the plot and need a 10 px line.
-        expect(frame.y + frame.h + 13).toBeLessThanOrEqual(h - (lines + smooth) * 16);
+        expect(frame.y + frame.h + 13).toBeLessThanOrEqual(h - lines * 16);
+        // the note about smoothing is in the head and in ⚙, not on the picture
+        expect(frame).toEqual(panelFrame({ ...p, smooth: 0 }, w, h));
         expect(panelFrame({ ...p, gamutShare: false }, w, h).h).toBeGreaterThan(frame.h);
       }
     }
@@ -62,12 +64,10 @@ describe('waveform Low Pass like Tektronix (#246)', () => {
     const s = waveLowPass(src(960, 1920));
     expect(s).toBeLessThan(1.2); expect(s).toBeGreaterThan(0.9);
   });
-  it('shows both resolutions on a narrow panel', () => {
-    const p = panel({ scope: 'wf-luma', waveFilter: 'lowpass' } as never);
-    const small = smoothNote(p, src(960, 1920), true);
-    expect(small).toContain('960 / 1920 px');
-    expect(small).toMatch(/Tiefpass|Low Pass/);
-    expect(small.length).toBeLessThan(smoothNote(p, src(960, 1920)).length);
+  it('names both resolutions when the bridge scaled down', () => {
+    const n = smoothNote(panel({ scope: 'wf-luma', waveFilter: 'lowpass' } as never), src(960, 1920));
+    expect(n).toMatch(/Tiefpass|Low Pass/);
+    expect(n).toContain('960'); expect(n).toContain('1920');
   });
   it('the note says the trace is filtered', () => {
     expect(smoothNote(panel({ scope: 'wf-luma', waveFilter: 'lowpass' } as never))).toMatch(/Tiefpass|Low Pass/);

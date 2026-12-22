@@ -9,25 +9,30 @@ import '../ui/tokens.css';
 import '../ui/components.css';
 import './simulator.css';
 import { button, field, segmented, select } from '../ui/controls';
-import { h, type Kid } from '../ui/dom';
+import { filePicker, h, type Kid } from '../ui/dom';
 import { LANGS, LANG_NAMES, lang, num, setLangPref, t, type Key, type Lang } from '../i18n';
 import { SIGNET, neutralInterface } from '../theme';
 import {
   CONTROL_IDS, DAY, NEUTRAL, exposure, referenceSetup, renderCamera, type ControlId, type Controls, type Light,
 } from './camera';
 import {
-  LEVELS, LIVE, changed, freeExercise, grade, levelById, liveIdeal, liveLight, liveOk, liveStars, measure, setupOf, starsFor,
-  type Criterion, type Exercise, type Grade, type LevelId, type ScopeKind,
+  FOLLOW, LEVELS, LIVE, RUNS, changed, followFair, followRun, freeExercise, grade, levelById, liveStars, measure, setupOf, starsFor,
+  type Criterion, type Exercise, type Grade, type LevelId, type Run, type ScopeKind,
 } from './levels';
 import { controlName, knobText, makeKnob, type Knob } from './knobs';
 import { Pilot } from './pilot';
 import { loadProgress, record, saveProgress } from './progress';
-import { PLATE_H as H, PLATE_W as W, REGIONS, makeScene, type Scene, type SceneId } from './scene';
+import { PLATE_H as H, PLATE_W as W, REGIONS, makeScene, type Rect, type Scene, type SceneId } from './scene';
 import { drawScope } from './scopes';
+import { audienceBehind, placeRig } from './rig';
 import { drawScreens } from './screens';
+import { ShowfileError, readShowfile, type ShowRig } from './showfile';
+import { showPanel, type LoadedCameras, type LoadedRig, type Note } from './showpanel';
+import { cutPoses, mixStage, type StagePictures } from './stage';
 import type { Place, World } from './world';
 import plateStudio from './assets/plate-studio.png?url';
 import plateWindow from './assets/plate-window.png?url';
+import stagePano from './assets/stage.webp?url';
 
 /** Set by vite.simulator.config.ts for the single-file build. */
 declare const __SIM_STANDALONE__: boolean | undefined;
@@ -49,20 +54,53 @@ let free = { seed: Date.now() % 1e9, camera: 'B' as 'B' | 'C', scene: 'studio' a
 interface LiveRun { t: number; good: number; last: number; demo: boolean; done: boolean; level: boolean; neutral: boolean }
 let live: LiveRun | null = null;
 let anim = 0;
+/** Loaded show files: lamps for the stage and names for the cameras. They stay in this page. */
+let rig: (LoadedRig & { run: Run }) | null = null, cameras: LoadedCameras | null = null, notes: Note[] = [];
 
 const scenes = new Map<SceneId, Scene>();
-const sceneOf = (id: SceneId): Scene => scenes.get(id)!;
-async function loadScene(id: SceneId, url: string) {
+/** The pictures of the scene, undefined while they are loading. */
+const sceneOf = (id: SceneId): Scene | undefined => (id === 'stage' ? stageNow() : scenes.get(id));
+async function pixels(url: string): Promise<ImageData> {
   const i = new Image();
   i.src = url; await i.decode();
-  const c = h('canvas', { width: W, height: H }).getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' })!;
+  const c = h('canvas', { width: i.naturalWidth, height: i.naturalHeight }).getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' })!;
   c.drawImage(i, 0, 0);
-  scenes.set(id, makeScene(id, c.getImageData(0, 0, W, H).data));
+  return c.getImageData(0, 0, i.naturalWidth, i.naturalHeight);
+}
+const loadScene = async (id: SceneId, url: string) => { scenes.set(id, makeScene(id, (await pixels(url)).data)); };
+
+/** The stage is only loaded when its exercise is opened, and mixed again whenever the time has moved on. */
+const STAGE_FILES = import.meta.glob<string>('./assets/stage-poses-*.webp', { query: '?url', import: 'default', eager: true });
+let concert: StagePictures | null = null, stageLoads = false, stageT = -1;
+const stageScene: Scene = { id: 'stage', w: W, h: H, data: new Float32Array(W * H * 3) };
+function stageNow(): Scene | undefined {
+  if (!concert) { void loadStage(); return undefined; }
+  const now = live?.t ?? 0;
+  if (now !== stageT) { mixStage(concert, now, stageScene, rig?.stage.lamps); stageT = now; }
+  return stageScene;
+}
+async function loadStage() {
+  if (stageLoads) return;
+  stageLoads = true;
+  try {
+    const pano = (await pixels(stagePano)).data, poses: StagePictures['poses'] = [];
+    for (const [, url] of Object.entries(STAGE_FILES).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))) { const s = await pixels(url); poses.push(...cutPoses(s.data, s.width, poses.length)); }
+    concert = { pano, poses };
+    invalidate();
+  } catch (e) { console.warn('stage pictures not available:', e); stageLoads = false; }
 }
 const px1 = new Uint8ClampedArray(W * H * 4), px2 = new Uint8ClampedArray(W * H * 4), shown = new Uint8ClampedArray(W * H * 4);
 let refKey = '';
 
-const light = (): Light => (live ? liveLight(live.t) : DAY);
+const run = () => (ex.id === 'follow' && rig ? rig.run : RUNS[ex.id]);
+/** Stars of a run; under a loaded light that cannot be ridden it stays practice. */
+const scored = () => ex.id !== 'follow' || !rig || rig.fair;
+const runStars = () => (live && !live.demo && scored() ? liveStars(live.good / runTime()) : 0);
+const cameraName = (c: 0 | 1) => cameras?.list[cameras.pick[c]]?.name ?? '';
+const runTime = () => run()?.duration ?? LIVE.duration;
+const light = (): Light => (live ? run()!.light(live.t) : DAY);
+/** Measuring areas in the picture; on the stage the face, wherever it is. */
+const focusRects = (): Rect[] => { const f = run()?.focus; return f ? [f(live?.t ?? 0)] : ex.focus.map((r) => REGIONS[r]); };
 const running = () => !!live && !live.done;
 
 // ------------------------------------------------------------------ page
@@ -75,7 +113,7 @@ const picBox = h('div', { class: 'picbox' }, picture, marks, wipeLine, tag1, tag
 const scopeCanvas = h('canvas', { class: 'scope', role: 'img' });
 const viewBar = h('div', { class: 'bar2' }), scopeBar = h('div', { class: 'bar2' }), explain = h('p', { class: 'explain' });
 const levelBar = h('nav', { class: 'levels', 'aria-label': k('levels') });
-const task = h('div', { class: 'task' }), dock = h('div', { class: 'dock' }), results = h('div', { class: 'results', 'aria-live': 'polite' }), panel = h('section', { class: 'rcp', 'aria-label': k('panel') });
+const task = h('div', { class: 'task' }), showBox = h('div', { class: 'showbox', hidden: true }), dock = h('div', { class: 'dock' }), results = h('div', { class: 'results', 'aria-live': 'polite' }), panel = h('section', { class: 'rcp', 'aria-label': k('panel') });
 const actionRow = h('div', { class: 'actions' });
 dock.append(actionRow, results);
 const liveBar = h('div', { class: 'livebar', hidden: true });
@@ -179,7 +217,7 @@ function build() {
       segmented(lang(), LANGS.map((l) => [l, l.toUpperCase(), LANG_NAMES[l]] as const), (l) => setLangPref(l as Lang), k('lang')),
       h('a', { class: 'toapp', href: APP_URL }, k('toApp'))),
     levelBar,
-    h('main', null, h('section', { class: 'side' }, task, dock, in3d && help()), stage, h('div', { class: 'below' }, !in3d && explain, panel, !in3d && help())));
+    h('main', null, h('section', { class: 'side' }, task, dock, showBox, in3d && help()), stage, h('div', { class: 'below' }, !in3d && explain, panel, !in3d && help())));
   document.getElementById('sim')!.classList.toggle('w3d', in3d);
   roomHint.textContent = k('w.hint'); roomHint.hidden = hinted || pilot.on;
   pilotHelp.textContent = k('g.help');
@@ -216,18 +254,25 @@ function renderLevels() {
   if (cur) levelBar.scrollLeft = cur.offsetLeft - (levelBar.clientWidth - cur.offsetWidth) / 2;
 }
 
+/** Loading a show file belongs to the exercise on the stage. */
+function renderShow() {
+  showBox.hidden = ex.id !== 'follow';
+  if (showBox.hidden) return;
+  showBox.replaceChildren(showPanel({ rig, cameras, notes }, { load: showPicker.pick, turn: () => { if (rig) { useRig(rig.file, rig.rig, !rig.turned); open('follow'); } }, reset: resetShow, pick: pickCamera }));
+}
+
 function renderTask() {
   const no = LEVELS.findIndex((l) => l.id === ex.id) + 1;
-  const goal = t(`shsim.l.${ex.id}.goal` as Key, { s: LIVE.duration });
+  const goal = t(`shsim.l.${ex.id}.goal` as Key, { s: runTime() });
   task.replaceChildren(
     h('p', { class: 'kick' }, no ? t('shsim.levelN', { n: no }) : k('free')),
     h('h2', null, no ? k(`l.${ex.id}.name`) : k('free')),
-    h('p', { class: 'story' }, k(`l.${ex.id}.story`)),
+    h('p', { class: 'story' }, k(ex.id === 'follow' && rig ? 'show.story' : `l.${ex.id}.story`)),
     h('div', { class: 'goal' }, h('b', null, k('goal')), h('p', null, goal),
-      ex.id === 'live' && h('ul', null,
-        h('li', null, t('shsim.live.goalLevel', { lo: 90 - LIVE.level, hi: 90 + LIVE.level })),
-        h('li', null, t('shsim.live.goalNeutral', { tol: LIVE.neutral })),
-        h('li', null, t('shsim.live.need', { n: LIVE.pass * 100 })))),
+      run() && h('ul', null,
+        h('li', null, ex.id === 'follow' ? t('shsim.follow.goalLevel', { lo: FOLLOW.skin - FOLLOW.level, hi: FOLLOW.skin + FOLLOW.level }) : t('shsim.live.goalLevel', { lo: 90 - LIVE.level, hi: 90 + LIVE.level })),
+        h('li', null, ex.id === 'follow' ? k('follow.goalTone') : t('shsim.live.goalNeutral', { tol: LIVE.neutral })),
+        scored() && h('li', null, t('shsim.live.need', { n: LIVE.pass * 100 })))),
     ...(ex.id === 'free' ? [h('div', { class: 'freeopts' },
       field(k('freeCam'), select(free.camera, [['B', k('makeB')], ['C', k('makeC')]], (v) => { free.camera = v as 'B' | 'C'; open('free'); }, k('freeCam'))),
       field(k('freeScene'), select(free.scene, [['studio', k('sceneStudio')], ['window', k('sceneWindow')]], (v) => { free.scene = v as SceneId; open('free'); }, k('freeScene'))))] : []));
@@ -249,13 +294,13 @@ function resultTable(g: Grade) {
 }
 
 function renderDock() {
-  const isLive = ex.id === 'live', isFree = ex.id === 'free', run = running();
-  const solvedNow = result?.solved || (isLive && live?.done && !live.demo && liveStars(live.good / LIVE.duration) > 0);
+  const isLive = !!run(), isFree = ex.id === 'free', busy = running();
+  const solvedNow = result?.solved || (isLive && live?.done && runStars() > 0);
   const actions: Kid[] = [];
-  if (isLive) actions.push(run ? button(k('stop'), () => open('live'), { attrs: { 'data-act': 'stop' } }) : button(k('start'), () => startLive(false), { variant: solvedNow ? 'default' : 'primary', attrs: { 'data-act': 'start' } }));
+  if (isLive) actions.push(busy ? button(k('stop'), () => open(ex.id), { attrs: { 'data-act': 'stop' } }) : button(k('start'), () => startLive(false), { variant: solvedNow ? 'default' : 'primary', attrs: { 'data-act': 'start' } }));
   else actions.push(button(k('check'), check, { variant: solvedNow ? 'default' : 'primary', attrs: { 'data-act': 'check' } }));
-  if (ex.hints && !run) actions.push(button(hintsShown ? `${k('hint')} ${hintsShown}/${ex.hints}` : k('hint'), showHint, { attrs: { 'data-act': 'hint' } }));
-  if (!run) actions.push(button(k('solve'), solve, { attrs: { 'data-act': 'solve' } }));
+  if (ex.hints && !busy) actions.push(button(hintsShown ? `${k('hint')} ${hintsShown}/${ex.hints}` : k('hint'), showHint, { attrs: { 'data-act': 'hint' } }));
+  if (!busy) actions.push(button(k('solve'), solve, { attrs: { 'data-act': 'solve' } }));
   if (isFree) actions.push(button(k('shuffle'), () => { free.seed++; open('free'); }, { attrs: { 'data-act': 'shuffle' } }));
   else if (!isLive) actions.push(button(k('reset'), () => open(ex.id), { attrs: { 'data-act': 'reset' } }));
   if (solvedNow && !isFree) {
@@ -264,11 +309,11 @@ function renderDock() {
   }
   const parts: Kid[] = [];
   if (isLive && live?.done) {
-    const share = live.good / LIVE.duration, stars = live.demo ? 0 : liveStars(share);
+    const share = live.good / runTime(), stars = runStars();
     parts.push(h('div', { class: ['verdict', stars && 'win'] },
-      h('b', null, stars ? k('result.solved') : k('live.done')), !live.demo && starRow(stars),
-      h('p', null, t('shsim.live.share', { n: Math.round(share * 100) }), stars ? null : `. ${live.demo ? k('result.noStars') : t('shsim.live.need', { n: LIVE.pass * 100 })}`),
-      stars > 0 && h('p', { class: 'learn' }, k('l.live.learn'))));
+      h('b', null, stars ? k('result.solved') : k('live.done')), !live.demo && scored() && starRow(stars),
+      h('p', null, t('shsim.live.share', { n: Math.round(share * 100) }), stars ? null : `. ${!scored() ? k('show.free') : live.demo ? k('result.noStars') : t('shsim.live.need', { n: LIVE.pass * 100 })}`),
+      stars > 0 && h('p', { class: 'learn' }, k(`l.${ex.id}.learn`))));
   }
   if (result) {
     const stars = result.solved && !isFree ? starsFor(hintsShown, solutionShown) : 0;
@@ -292,7 +337,7 @@ function renderDock() {
 
 let solutionFrom: Controls = NEUTRAL;
 function solutionBox() {
-  if (ex.id === 'live') return h('div', { class: 'sol' }, h('b', null, k('sol.title')), h('p', null, k('sol.live')));
+  if (run()) return h('div', { class: 'sol' }, h('b', null, k('sol.title')), h('p', null, k('sol.live')));
   const ids = changed(solutionFrom, ex.solution, ex.controls);
   return h('div', { class: 'sol' }, h('b', null, k('sol.title')),
     ids.length ? h('ul', null, ids.map((c) => h('li', { 'data-sol': c }, h('b', null, controlName(c)), h('span', { class: 'fromto' }, `${knobText(c, solutionFrom[c])} → ${knobText(c, ex.solution[c])}`),
@@ -322,14 +367,16 @@ function renderBars() {
   keepFocus(scopeBar, () => scopeBar.replaceChildren(segmented(scope, (['wave', 'parade', 'vector'] as const).map((s) => [s, k(`scope.${s}`)] as const), (v) => setScope(v as ScopeKind), k('scope')), h('span', { class: 'spacer' }), loupeBtn, ghostBtn));
   explain.textContent = k(`see.${scope}`);
   scopeCanvas.setAttribute('aria-label', k(`scope.${scope}`));
-  tag1.replaceChildren(h('b', null, k('cam1')), ` ${k('cam1Sub')}`);
-  tag2.replaceChildren(h('b', null, k('cam2')), ` ${t('shsim.cam2Sub', { make: ex.camera })}`);
+  tag1.replaceChildren(h('b', null, titled(k('cam1'), 0)), ` ${k('cam1Sub')}`);
+  tag2.replaceChildren(h('b', null, titled(k('cam2'), 1)), ` ${t('shsim.cam2Sub', { make: ex.camera })}`);
   tag1.hidden = view === 'cam2'; tag2.hidden = view === 'cam1';
   wipeLine.hidden = view !== 'split';
-  marks.replaceChildren(...ex.focus.map((f) => { const r = REGIONS[f]; return h('i', { style: { left: `${r[0] * 100}%`, top: `${r[1] * 100}%`, width: `${(r[2] - r[0]) * 100}%`, height: `${(r[3] - r[1]) * 100}%` } }); }));
+  renderMarks();
   picBox.style.setProperty('--wipe', `${wipe * 100}%`);
   wipeLine.setAttribute('aria-valuenow', String(Math.round(wipe * 100)));
 }
+const titled = (camera: string, c: 0 | 1) => (cameraName(c) ? `${camera} · ${cameraName(c)}` : camera);
+const renderMarks = () => marks.replaceChildren(...focusRects().map((r) => h('i', { style: { left: `${r[0] * 100}%`, top: `${r[1] * 100}%`, width: `${(r[2] - r[0]) * 100}%`, height: `${(r[3] - r[1]) * 100}%` } })));
 const setView = (v: View) => { view = v; renderBars(); invalidate(); };
 const setScope = (s: ScopeKind) => { scope = s; renderBars(); invalidate(); };
 
@@ -348,7 +395,7 @@ function open(id: string) {
   if (world && world.place !== 'seat') world.go('seat');
   renderAll();
 }
-function renderAll() { renderLevels(); renderTask(); renderDock(); renderPanel(); renderBars(); renderPlaces(); layoutWorld(); invalidate(); }
+function renderAll() { renderLevels(); renderTask(); renderShow(); renderDock(); renderPanel(); renderBars(); renderPlaces(); layoutWorld(); invalidate(); }
 
 function turn(c: ControlId, v: number) {
   controls = { ...controls, [c]: v };
@@ -364,8 +411,8 @@ function turn(c: ControlId, v: number) {
 function check() {
   if (anim) return;
   render();
-  const s = sceneOf(ex.scene);
-  result = grade(ex.criteria, measure(px2, s.w, s.h, controls.iris), measure(px1, s.w, s.h, NEUTRAL.iris));
+  if (!sceneOf(ex.scene)) return;
+  result = grade(ex.criteria, measure(px2, W, H, controls.iris), measure(px1, W, H, NEUTRAL.iris));
   if (result.solved && ex.id !== 'free' && !solutionShown) {
     progress = record(progress, ex.id as LevelId, { stars: starsFor(hintsShown, false), score: result.score });
     saveProgress(progress); renderLevels();
@@ -383,7 +430,7 @@ function showHint() {
 function solve() {
   if (anim) return;
   solutionFrom = { ...controls }; solutionShown = true; result = null;
-  if (ex.id === 'live') { startLive(true); return; }
+  if (run()) { startLive(true); return; }
   renderDock();
   const from = controls, t0 = performance.now(), ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1100;
   const step = (now: number) => {
@@ -408,21 +455,23 @@ function startLive(demo: boolean) {
 }
 
 function liveStep(now: number) {
-  const l = live;
-  if (!l || l.done) return;
+  const l = live, r = run();
+  if (!l || l.done || !r) return;
+  // the time starts with the first picture
+  if (!sceneOf(ex.scene)) { l.last = now; anim = requestAnimationFrame(liveStep); return; }
   // a hidden tab or a slow frame does not run away from the player
   const dt = Math.max(0, Math.min(0.1, (now - l.last) / 1000));
-  l.last = now; l.t = Math.min(LIVE.duration, l.t + dt);
-  if (l.demo) { controls = liveIdeal(l.t, ex.start); syncKnobs(); }
+  l.last = now; l.t = Math.min(runTime(), l.t + dt);
+  if (l.demo) { controls = r.ideal(l.t, ex.start); syncKnobs(); }
   render();
-  const ok = liveOk(measure(px2, W, H, controls.iris));
+  const ok = r.ok(px2, W, H, controls, l.t);
   l.level = ok.level; l.neutral = ok.neutral;
   if (ok.level && ok.neutral) l.good += dt;
-  if (l.t >= LIVE.duration) {
+  if (l.t >= runTime()) {
     l.done = true; anim = 0; air.hidden = true;
     if (!l.demo) {
-      const share = l.good / LIVE.duration;
-      if (liveStars(share)) { progress = record(progress, 'live', { stars: liveStars(share), score: Math.round(share * 100) }); saveProgress(progress); renderLevels(); }
+      const share = l.good / runTime();
+      if (runStars()) { progress = record(progress, ex.id as LevelId, { stars: runStars(), score: Math.round(share * 100) }); saveProgress(progress); renderLevels(); }
     }
     renderDock();
   } else anim = requestAnimationFrame(liveStep);
@@ -433,12 +482,57 @@ const liveFill = h('i'), liveTime = h('span', { class: 'ltime' }), liveShare = h
 liveBar.append(liveState, liveTime, liveShare, h('div', { class: 'ltrack' }, liveFill));
 function renderLiveBar() {
   if (!live) return;
-  liveFill.style.width = `${(live.t / LIVE.duration) * 100}%`;
-  liveTime.textContent = t('shsim.live.time', { s: Math.ceil(LIVE.duration - live.t) });
+  liveFill.style.width = `${(live.t / runTime()) * 100}%`;
+  liveTime.textContent = t('shsim.live.time', { s: Math.ceil(runTime() - live.t) });
   liveShare.textContent = t('shsim.live.share', { n: live.t ? Math.min(100, Math.round((live.good / live.t) * 100)) : 100 });
   liveState.textContent = k(live.level ? (live.neutral ? 'live.good' : 'live.neutral') : 'live.level');
   liveState.classList.toggle('bad', !(live.level && live.neutral));
 }
+
+// ------------------------------------------------------------------ show files
+
+const showPicker = filePicker('', (files) => void loadShow(files), true);
+showPicker.input.dataset.show = 'file';
+document.body.append(showPicker.input);
+
+let loading = 0;
+function useRig(file: string, data: ShowRig, turned: boolean) {
+  const placed = placeRig(data, turned);
+  rig = { file, rig: data, turned, stage: placed, fair: followFair(placed.lamps), run: followRun(placed.lamps) };
+  stageT = -1;
+}
+function resetShow() { loading++; rig = null; cameras = null; notes = []; stageT = -1; open('follow'); }
+function pickCamera(c: 0 | 1, at: number) { if (cameras) { cameras.pick[c] = at; renderBars(); invalidate(); } }
+
+/** Reads the files one after the other in this page; nothing is sent anywhere. */
+async function loadShow(files: File[]) {
+  const mine = ++loading, found: Note[] = [];
+  notes = [{ busy: true }]; open('follow');
+  for (const f of files.slice(0, 8)) {
+    let note: Note | null = null;
+    try {
+      const s = await readShowfile(f.name, f.size, async () => new Uint8Array(await f.arrayBuffer()));
+      if (mine !== loading) return; // a newer file or the way back was chosen meanwhile
+      if (s.kind === 'native') note = { native: s.program };
+      else if (s.kind === 'cameras') cameras = { file: f.name, list: s.cameras, pick: [0, Math.min(1, s.cameras.length - 1)] };
+      else if (s.rig.lamps.length) useRig(f.name, s.rig, audienceBehind(s.rig));
+      else note = { problem: 'noLamps', file: f.name };
+    } catch (e) {
+      if (!(e instanceof ShowfileError)) console.warn('show file:', e);
+      note = { problem: e instanceof ShowfileError ? e.code : 'read', file: f.name };
+    }
+    if (note) found.push(note);
+  }
+  if (mine !== loading) return;
+  notes = found; open('follow');
+}
+
+const dropHere = h('div', { class: 'drophere', hidden: true, 'aria-hidden': 'true' }, h('b', null));
+document.body.append(dropHere);
+const withFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+document.addEventListener('dragover', (e) => { if (withFiles(e)) { e.preventDefault(); dropHere.firstElementChild!.textContent = k('show.drop'); dropHere.hidden = false; } });
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) dropHere.hidden = true; });
+document.addEventListener('drop', (e) => { if (!withFiles(e)) return; e.preventDefault(); dropHere.hidden = true; const f = [...e.dataTransfer!.files]; if (f.length) void loadShow(f); });
 
 // ------------------------------------------------------------------ drawing
 
@@ -448,7 +542,13 @@ function invalidate() { if (!pending) pending = requestAnimationFrame(() => { pe
 function render() {
   const s = sceneOf(ex.scene), key = `${ex.scene}:${ex.refKnee}`;
   if (!s) return; // the pictures are still loading
-  if (key !== refKey) { renderCamera(s, referenceSetup(ex.refKnee), px1); refKey = key; }
+  const moving = run()?.focus;
+  if (moving) {
+    // camera 1 stands next to camera 2 and is ridden right; where only the multiview shows it, every third picture is enough
+    if (!in3d) renderMarks();
+    if (!running() || view !== 'cam2' || ghost || frameNo % 3 === 0) renderCamera(s, { ...referenceSetup(ex.refKnee), controls: run()!.ideal(live?.t ?? 0, { ...NEUTRAL, knee: ex.refKnee }) }, px1);
+    refKey = '';
+  } else if (key !== refKey) { renderCamera(s, referenceSetup(ex.refKnee), px1); refKey = key; }
   renderCamera(s, setupOf(ex, controls, light()), px2);
   let out = view === 'cam1' ? px1 : px2;
   if (view === 'split') {
@@ -460,20 +560,27 @@ function render() {
   }
   if (in3d) { if (world) renderRoom(out); return; }
   picture.getContext('2d')!.putImageData(new ImageData(out as Uint8ClampedArray<ArrayBuffer>, W, H), 0, 0);
-  drawScope(scopeCanvas, out, W, H, { kind: scope, loupe, ghost: ghost && view !== 'cam1' ? px1 : null, focus: ex.focus.map((f) => REGIONS[f]) });
+  drawScope(scopeCanvas, out, W, H, { kind: scope, loupe, ghost: ghost && view !== 'cam1' ? px1 : null, focus: focusRects() });
 }
 
 let frameNo = 0;
+/** What the multiview shows large of both cameras: the chart, on the stage the face. */
+function detail(): { rect: Rect; name: string } {
+  const f = run()?.focus?.(live?.t ?? 0);
+  if (!f) return { rect: [0.055, 0.44, 0.375, 1], name: k('w.chart') };
+  const x = Math.max(0.12, Math.min(0.88, (f[0] + f[2]) / 2));
+  return { rect: [x - 0.12, 0, x + 0.12, 0.42], name: k('w.face') };
+}
 function renderRoom(out: Uint8ClampedArray) {
   const w = world!, onAir = running();
   w.setValues(controls); w.setWipe(view === 'split');
   w.setTally('rcp1', onAir ? 'off' : 'air'); w.setTally('rcp2', onAir ? 'air' : 'preview'); w.setTally('multi', 'off');
   w.setTally('monitor', view === 'cam1' ? (onAir ? 'off' : 'air') : onAir ? 'air' : 'preview');
-  const status = live && !live.done ? `${t('shsim.live.time', { s: Math.ceil(LIVE.duration - live.t) })} · ${k(live.level ? (live.neutral ? 'live.good' : 'live.neutral') : 'live.level')}`
+  const status = live && !live.done ? `${t('shsim.live.time', { s: Math.ceil(runTime() - live.t) })} · ${k(live.level ? (live.neutral ? 'live.good' : 'live.neutral') : 'live.level')}`
     : result?.solved ? k('result.solved') : k('w.practice');
   drawScreens(w.screens, {
-    w: W, h: H, px1, px2, out, view, wipe, scope, loupe, ghost, focus: ex.focus, controls, usable: ex.controls, make: ex.camera, onAir, status,
-    task: ex.id === 'free' ? k('free') : k(`l.${ex.id}.name`),
+    w: W, h: H, px1, px2, out, view, wipe, scope, loupe, ghost, focus: focusRects(), detail: detail(), controls, usable: ex.controls, make: ex.camera, onAir, status,
+    task: ex.id === 'free' ? k('free') : k(`l.${ex.id}.name`), names: [titled(k('cam1'), 0), titled(k('cam2'), 1)],
   }, onAir && frameNo++ % 3 !== 0, (id) => w.touch(id));
 }
 

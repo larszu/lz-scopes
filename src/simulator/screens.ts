@@ -7,7 +7,7 @@ import { RANGE, exposure, type ControlId, type Controls } from './camera';
 import { controlName, knobText } from './knobs';
 import { drawScope } from './scopes';
 import type { ScopeKind } from './levels';
-import { REGIONS, type Rect, type RegionId } from './scene';
+import type { Rect } from './scene';
 
 /** Pixels of the screens. `val<panel><row>`: F-stop, black, camera. */
 export const SCREENS = {
@@ -23,9 +23,14 @@ export interface Shown {
   px1: Uint8ClampedArray; px2: Uint8ClampedArray; out: Uint8ClampedArray;
   view: 'cam1' | 'cam2' | 'split'; wipe: number;
   scope: ScopeKind; loupe: boolean; ghost: boolean;
-  focus: readonly RegionId[];
+  /** measuring areas */
+  focus: readonly Rect[];
+  /** part of the picture that the multiview shows of both cameras side by side */
+  detail: { rect: Rect; name: string };
   controls: Controls; usable: readonly ControlId[]; make: string;
   onAir: boolean; status: string; task: string;
+  /** camera 1 and 2, with their names from a loaded camera list */
+  names: readonly [string, string];
 }
 
 const SANS = '"Public Sans", system-ui, sans-serif', MONO = 'ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -55,9 +60,9 @@ function label(c: CanvasRenderingContext2D, x: number, y: number, text: string, 
   c.fillStyle = '#e8e8e8'; c.fillText(text, x0 + size / 2, y + 1);
 }
 
-function marks(c: CanvasRenderingContext2D, focus: readonly RegionId[], x: number, y: number, w: number, ht: number) {
-  for (const f of focus) {
-    const r = REGIONS[f], a = [x + r[0] * w, y + r[1] * ht, (r[2] - r[0]) * w, (r[3] - r[1]) * ht] as const;
+function marks(c: CanvasRenderingContext2D, focus: readonly Rect[], x: number, y: number, w: number, ht: number) {
+  for (const r of focus) {
+    const a = [x + r[0] * w, y + r[1] * ht, (r[2] - r[0]) * w, (r[3] - r[1]) * ht] as const;
     c.setLineDash([]); c.lineWidth = 5; c.strokeStyle = 'rgba(0, 0, 0, .55)'; c.strokeRect(...a);
     c.setLineDash([10, 7]); c.lineWidth = 2.5; c.strokeStyle = '#fff'; c.strokeRect(...a); c.setLineDash([]);
   }
@@ -73,11 +78,12 @@ function multiview(cv: HTMLCanvasElement, s: Shown, p1: HTMLCanvasElement, p2: H
     label(c, x + 8, y + ch - 24, text, 21);
     if (tally) { c.strokeStyle = tally; c.lineWidth = 7; c.strokeRect(x - 2.5, y - 2.5, cw + 5, ch + 5); }
   };
-  cell(0, (x, y, a, b) => c.drawImage(p1, x, y, a, b), `1  ${k('cam1')}`, s.onAir ? undefined : RED);
-  cell(1, (x, y, a, b) => c.drawImage(p2, x, y, a, b), `2  ${k('cam2')}`, s.onAir ? RED : GREEN);
-  // the chart of both cameras side by side: the quickest way to see a difference
-  const crop = (p: HTMLCanvasElement, x: number, y: number, a: number, b: number) => c.drawImage(p, 0.055 * s.w, 0.44 * s.h, 0.32 * s.w, 0.56 * s.h, x, y, a, b);
-  cell(2, (x, y, a, b) => { crop(p1, x, y, a / 2 - 2, b); crop(p2, x + a / 2 + 2, y, a / 2 - 2, b); }, `1 | 2  ${k('w.chart')}`);
+  cell(0, (x, y, a, b) => c.drawImage(p1, x, y, a, b), `1  ${s.names[0]}`, s.onAir ? undefined : RED);
+  cell(1, (x, y, a, b) => c.drawImage(p2, x, y, a, b), `2  ${s.names[1]}`, s.onAir ? RED : GREEN);
+  // the chart or the face of both cameras side by side: the quickest way to see a difference
+  const d = s.detail.rect;
+  const crop = (p: HTMLCanvasElement, x: number, y: number, a: number, b: number) => c.drawImage(p, d[0] * s.w, d[1] * s.h, (d[2] - d[0]) * s.w, (d[3] - d[1]) * s.h, x, y, a, b);
+  cell(2, (x, y, a, b) => { crop(p1, x, y, a / 2 - 2, b); crop(p2, x + a / 2 + 2, y, a / 2 - 2, b); }, `1 | 2  ${s.detail.name}`);
   cell(3, (x, y, a, b) => {
     c.fillStyle = '#111315'; c.fillRect(x, y, a, b);
     c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -92,8 +98,8 @@ function monitor(cv: HTMLCanvasElement, s: Shown, out: HTMLCanvasElement) {
   const c = ctx2d(cv), W = cv.width, H = cv.height;
   c.imageSmoothingQuality = 'high'; c.drawImage(out, 0, 0, W, H);
   marks(c, s.focus, 0, 0, W, H);
-  if (s.view !== 'cam2') label(c, 16, 34, `${k('cam1')}  ${k('w.ref')}`, 25);
-  if (s.view !== 'cam1') label(c, W - 16, 34, k('cam2'), 25, true);
+  if (s.view !== 'cam2') label(c, 16, 34, `${s.names[0]}  ${k('w.ref')}`, 25);
+  if (s.view !== 'cam1') label(c, W - 16, 34, s.names[1], 25, true);
   if (s.view === 'split') {
     const x = s.wipe * W;
     c.fillStyle = 'rgba(0, 0, 0, .5)'; c.fillRect(x - 3, 0, 6, H); c.fillStyle = '#fff'; c.fillRect(x - 1.5, 0, 3, H);
@@ -103,7 +109,7 @@ function monitor(cv: HTMLCanvasElement, s: Shown, out: HTMLCanvasElement) {
 }
 
 function scope(cv: HTMLCanvasElement, s: Shown, kind: ScopeKind, w: number, head: string) {
-  drawScope(cv, s.out, s.w, s.h, { kind, loupe: s.loupe && s.scope === kind, ghost: s.ghost && s.view !== 'cam1' ? s.px1 : null, focus: s.focus.map((f): Rect => REGIONS[f]), size: { w, h: (w * cv.height) / cv.width, dpr: cv.width / w } });
+  drawScope(cv, s.out, s.w, s.h, { kind, loupe: s.loupe && s.scope === kind, ghost: s.ghost && s.view !== 'cam1' ? s.px1 : null, focus: s.focus, size: { w, h: (w * cv.height) / cv.width, dpr: cv.width / w } });
   const c = ctx2d(cv);
   c.setTransform(1, 0, 0, 1, 0, 0);
   if (head) label(c, cv.width - 14, 28, head, 20, true);

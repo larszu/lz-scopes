@@ -11,7 +11,8 @@
 import { chartReference } from '../match/chartRef';
 import plates from './assets/plates.json';
 
-export type SceneId = 'studio' | 'window';
+/** `stage` moves and is mixed in stage.ts, the other two are one picture each. */
+export type SceneId = 'studio' | 'window' | 'stage';
 export type RegionId = 'white' | 'black' | 'grey' | 'skin' | 'window';
 /** x0, y0, x1, y1 as fractions of the picture */
 export type Rect = [number, number, number, number];
@@ -20,6 +21,7 @@ type Lin = [number, number, number];
 /** Size of the rendered pictures and their encoding: linear = RANGE · (code / 255) ^ GAMMA. */
 export const PLATE_W = 640, PLATE_H = 360;
 const PLATE_RANGE = 2, PLATE_GAMMA = 2.4, SURFACE = 0.5;
+export const PLATE_LIN = Float32Array.from({ length: 256 }, (_, i) => PLATE_RANGE * (i / 255) ** PLATE_GAMMA);
 
 const CHART = plates.chart as Rect, CARD = plates.card as Rect, WIN = plates.window as Rect;
 const CELL_W = (CHART[2] - CHART[0]) / 6, CELL_H = (CHART[3] - CHART[1]) / 4;
@@ -54,7 +56,7 @@ export interface Scene { id: SceneId; w: number; h: number; /** linear RGB, 3 fl
 export function makeScene(id: SceneId, plate: ArrayLike<number>, step = 1): Scene {
   const ch = plate.length / (PLATE_W * PLATE_H), w = PLATE_W / step, h = PLATE_H / step;
   if (ch !== 3 && ch !== 4) throw new Error(`plate ${id}: ${plate.length} values`);
-  const lin = Float32Array.from({ length: 256 }, (_, i) => PLATE_RANGE * (i / 255) ** PLATE_GAMMA);
+  const lin = PLATE_LIN;
   const data = new Float32Array(w * h * 3), off = [1 / 6, 1 / 2, 5 / 6];
   for (let y = 0; y < PLATE_H; y++) for (let x = 0; x < PLATE_W; x++) {
     const i = (y * PLATE_W + x) * ch, o = (Math.floor(y / step) * w + Math.floor(x / step)) * 3;

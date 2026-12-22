@@ -13,26 +13,29 @@ const linuxX64 = ['lz-scopes-1.6.0-x86_64.AppImage', 'lz-scopes-1.6.0-amd64.deb'
 const linuxArm64 = ['lz-scopes-1.6.0-arm64.AppImage', 'lz-scopes-1.6.0-arm64.deb', 'latest-linux-arm64.yml'];
 const linux = [...linuxX64, ...linuxArm64];
 
+// the shading simulator as one file (job `simulator` in release.yml)
+const sim = ['shading-simulator.html'];
+
 describe('release completeness (#51)', () => {
   const sources = { sources: { files: [{ name: 'ffmpeg-9.0.2.tar.xz' }, { name: 'BtbN-FFmpeg-Builds-6c9aec5.tar.gz' }] } };
   it('a complete release passes', () => {
-    expect(missingAssets([...v120, ...linux], requiredAssets(sources))).toEqual([]);
+    expect(missingAssets([...v120, ...linux, ...sim], requiredAssets(sources))).toEqual([]);
   });
   it('v1.1.0 (no assets at all) and a release without the Windows installers fail', () => {
-    expect(missingAssets([], requiredAssets(sources)).length).toBe(14);
-    expect(missingAssets([...v120, ...linux].filter((n) => !n.endsWith('.exe')), requiredAssets(sources))).toEqual(['Windows-Installer (NSIS)', 'Windows portable']);
+    expect(missingAssets([], requiredAssets(sources)).length).toBe(15);
+    expect(missingAssets([...v120, ...linux, ...sim].filter((n) => !n.endsWith('.exe')), requiredAssets(sources))).toEqual(['Windows-Installer (NSIS)', 'Windows portable']);
   });
   it('every ffmpeg source archive of the manifest is required', () => {
     const req = requiredAssets();
     expect(req.length).toBeGreaterThan(6);
-    expect(missingAssets([...v120, ...linux].filter((n) => n !== 'ffmpeg-9.0.2.tar.xz'), requiredAssets(sources))).toEqual(['Quelltext ffmpeg-9.0.2.tar.xz']);
+    expect(missingAssets([...v120, ...linux, ...sim].filter((n) => n !== 'ffmpeg-9.0.2.tar.xz'), requiredAssets(sources))).toEqual(['Quelltext ffmpeg-9.0.2.tar.xz']);
   });
   it('a release without the Linux build (v1.5.0 and earlier) is incomplete', () => {
-    expect(missingAssets(v120, requiredAssets(sources))).toEqual(['Linux AppImage (x64)', 'Linux deb (amd64)', 'Update-Feed Linux latest-linux.yml',
+    expect(missingAssets([...v120, ...sim], requiredAssets(sources))).toEqual(['Linux AppImage (x64)', 'Linux deb (amd64)', 'Update-Feed Linux latest-linux.yml',
       'Linux AppImage (arm64)', 'Linux deb (arm64)', 'Update-Feed Linux arm64 latest-linux-arm64.yml']);
   });
   it('a release with Linux x64 only (v1.6.0 to v1.9.0) misses the arm64 build', () => {
-    expect(missingAssets([...v120, ...linuxX64], requiredAssets(sources))).toEqual(['Linux AppImage (arm64)', 'Linux deb (arm64)', 'Update-Feed Linux arm64 latest-linux-arm64.yml']);
+    expect(missingAssets([...v120, ...linuxX64, ...sim], requiredAssets(sources))).toEqual(['Linux AppImage (arm64)', 'Linux deb (arm64)', 'Update-Feed Linux arm64 latest-linux-arm64.yml']);
   });
 });
 

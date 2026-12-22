@@ -30,8 +30,10 @@ describe('ffmpeg: manifest and licence rules', () => {
     expect(licenseOf('')).toBe('LGPL-2.1-or-later');
     expect(licenseOf('--enable-gpl --enable-version3 --enable-nonfree')).toMatch(/not redistributable/);
   });
-  it('fetch check rejects nonfree and builds without SRT/x264/x265', () => {
-    expect(checkFlags(new Set(['--enable-gpl', '--enable-libsrt', '--enable-libx264', '--enable-libx265']))).toEqual([]);
+  it('fetch check rejects nonfree and builds without SRT/RIST/x264/x265', () => {
+    const required = ['--enable-gpl', '--enable-libsrt', '--enable-libx264', '--enable-libx265'];
+    expect(checkFlags(new Set(required)).join()).toMatch(/librist/);
+    expect(checkFlags(new Set([...required, '--enable-librist']))).toEqual([]);
     expect(checkFlags(new Set(['--enable-gpl', '--enable-libsrt', '--enable-libx264', '--enable-libx265', '--enable-nonfree'])).join()).toMatch(/nonfree/);
     expect(checkFlags(new Set(['--enable-gpl', '--enable-libx264', '--enable-libx265'])).join()).toMatch(/libsrt/);
   });
@@ -129,5 +131,33 @@ describe('ffmpeg: broadcast formats (#233)', () => {
     const line = formatsLine({ path: 'x', origin: 'vendor', version: '9', license: null, srt: true, inputSrt: true, formats: f });
     expect(line).toMatch(/^liest ProRes, Dolby E, AC-3\/E-AC-3, SDP\/RTP · nicht JPEG XS/);
     expect(formatsLine({ path: 'x', origin: 'vendor', version: '9', license: null, srt: true, inputSrt: true })).toBe('');
+  });
+});
+
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+// @ts-expect-error plain JS module
+import { validateInput } from '../server/index.mjs';
+
+describe('rist:// input (#304)', () => {
+  /** a stand-in "ffmpeg" that lists the given input protocols */
+  const fake = (name: string, inputs: string[]) => {
+    const f = join(mkdtempSync(join(tmpdir(), 'rist-')), name);
+    writeFileSync(f, `#!/bin/sh\ncase "$*" in\n *-protocols*) printf 'Supported file protocols:\\nInput:\\n${inputs.map((i) => `  ${i}\\n`).join('')}Output:\\n  file\\n';;\n *-version*) echo "ffmpeg version 9.9";;\nesac\n`);
+    chmodSync(f, 0o755);
+    return f;
+  };
+  it('is an accepted source scheme', () => {
+    expect(validateInput('rist://@:8193?listen=1')).toBeNull();
+    expect(validateInput('ftp://x')).not.toBeNull();
+  });
+  it('picks the first ffmpeg with librist, none otherwise', async () => {
+    if (process.platform === 'win32') return;
+    const plain = fake('ffmpeg-a', ['file', 'srt']), withRist = fake('ffmpeg-b', ['file', 'rist']);
+    expect(await ffmpegFor('rist://h:1', [plain, withRist])).toBe(withRist);
+    expect(await ffmpegFor('rist://h:1', [plain])).toBeNull();
+    expect(await ffmpegFor('rtsp://h/x', [plain, withRist])).toBe(plain);
+    expect(noFfmpegMessage('rist://h:1', [plain]).code).toBe('ffmpeg.noRist');
   });
 });

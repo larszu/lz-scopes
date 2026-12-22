@@ -40,7 +40,6 @@ export default {
   'menu.freeze': 'Einfrieren',
   'menu.stage': 'Messpunkt',
   'menu.stageNext': 'Weiterschalten',
-  'menu.theme': 'Oberfläche',
   'menu.fullscreen': 'Vollbild',
   'menu.sources': 'Quellen',
   'menu.bridge': 'Bridge und ffmpeg …',

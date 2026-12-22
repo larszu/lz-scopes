@@ -47,11 +47,12 @@ for (const scheme of ['dark', 'light'] as const) {
       const page = await ctx.newPage();
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
-      // appearance "like the system": headless Chromium reports dark unless the context says light
+      // Old workspaces following the system always migrate to neutral grey.
       await page.addInitScript(() => { try { if (!localStorage.getItem('lz-scopes.v1')) localStorage.setItem('lz-scopes.v1', JSON.stringify({ scheme: 'system', panels: [] })); } catch { /* ignore */ } });
       await page.goto(base);
       await expect(page.locator('.panel').first()).toBeVisible({ timeout: 60_000 });
-      await expect(page.locator('html')).toHaveAttribute('data-scheme', scheme);
+      await expect(page.locator('html')).toHaveAttribute('data-scheme', 'dark');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'neutral');
       const tag = `${w}x${hgt}-${scheme}`;
       await page.waitForTimeout(1500);
       await page.screenshot({ path: join(SHOTS, `${tag}-main.png`) });

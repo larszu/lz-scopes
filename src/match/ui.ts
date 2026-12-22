@@ -169,6 +169,12 @@ export function matchPanelSettings(p: PanelState, src: Source | null, c: MatchUi
   const opts: [string, string][] = [['', t('match.choose')],
     ...c.targets.map((tg) => [`target:${tg.name}`, t('match.optTarget', { name: `${tg.group ? `${tg.group} · ` : ''}${tg.name}` })] as [string, string]),
     ...c.sources.filter((s) => s !== src && s.kind !== 'audio').map((s) => [`src:${s.id}`, t('match.optRefCam', { name: s.name })] as [string, string])];
+  if (src?.probe) {
+    const points = [src.probe,...src.extraProbes].map((q,i): [string,string] =>
+      [q.name ? 'name:'+q.name : String(i+1), String(i+1)+' · '+(q.name || q.x+'/'+q.y)]);
+    rows.push(row(t('settings.stage.point'),select(m.probe ?? '', [['',t('match.choose')],...points],
+      value => { m.probe = value || undefined; c.save(); })));
+  }
   rows.push(row(t('match.compareWith'), select(m.ref ?? '', opts, (v) => { m.ref = v || undefined; c.save(); },
     t('match.compareWithTitle'))));
   rows.push(row(t('match.tolerance'), select(String(m.tol ?? 3), [['2', 'ΔE 2'], ['3', 'ΔE 3'], ['5', 'ΔE 5']], (v) => { m.tol = Number(v); c.save(); },
@@ -176,7 +182,7 @@ export function matchPanelSettings(p: PanelState, src: Source | null, c: MatchUi
   const n = m.series?.length ?? 0;
   rows.push(line(
     button(`${t('match.addSeries')}${n ? ` (${n})` : ''}`, () => {
-      const v = src ? measure(src) : null;
+      const v = src ? measure(src,m.probe) : null;
       if (!src || !v) { c.alert(t('match.needProbeOrRoi')); return; }
       const sp = spaceOf(src);
       if (m.seriesSpace && JSON.stringify(m.seriesSpace) !== JSON.stringify(sp)) m.series = [];

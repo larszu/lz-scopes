@@ -29,6 +29,15 @@ test('Einstellungen-Fenster mit allen Rubriken', async () => {
   await expect(dlg).toBeVisible();
   const tabs = await dlg.locator('[role=tab]').allTextContents();
   for (const t of ['Oberfläche', 'Display', 'Scopes', 'Messpunkt / CST', 'Latenz', 'Uhr / Timecode', 'Bridge / ffmpeg', 'Audio', 'Tastatur', 'Über / Lizenzen']) expect(tabs).toContain(t);
+  const find = dlg.locator('.set-find');
+  await find.fill('Aufnah');
+  await expect(dlg.locator('[role=tab]')).toHaveCount(1);
+  await expect(dlg.locator('.set-body')).toHaveAttribute('data-page', 'record');
+  await find.fill('zzzzzzz');
+  await expect(dlg.locator('.set-body [role=status]')).toBeVisible();
+  await find.press('Escape');
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator('[role=tab]')).toHaveCount(tabs.length);
   await dlg.locator('[role=tab]', { hasText: 'Tastatur' }).click();
   await expect(dlg.locator('table.keys')).toContainText('Layout-Vorlage');
   // Escape closes; keys typed inside do not reach the global shortcuts
@@ -42,9 +51,9 @@ test('Einstellungen-Fenster mit allen Rubriken', async () => {
 
 test('Menübefehle und Häkchen folgen dem Zustand', async () => {
   const { page } = a;
-  await menuClick(a, 'theme:lzm');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'lzm');
-  await until(async () => (await checked('theme:lzm')) === true, 10_000, 'Häkchen Oberfläche');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'neutral');
+  expect(await checked('theme:lzm')).toBeNull();
+  expect(await checked('theme:original')).toBeNull();
 
   expect(await checked('sidebar')).toBe(true);
   await menuClick(a, 'sidebar');

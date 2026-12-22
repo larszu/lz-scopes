@@ -239,3 +239,19 @@ COMPANION_DEV_MODULES=~/companion-dev npm run sync   # in Companions Ordner für
 In Companion unter *Settings → Developer modules path* den Ordner (`~/companion-dev`) eintragen, dann die Verbindung „LZ Scopes“ anlegen.
 
 **Eigenes Repo?** Für den eigenen Einsatz nicht: Companion lädt das Modul aus dem Entwickler-Ordner. Für die offizielle Modulliste von Bitfocus braucht es ein eigenes Repo in der Bitfocus-Organisation (`companion-module-<hersteller>-<produkt>`, freie Lizenz, Paket per `@companion-module/tools`). Der Ordner `companion/` ist so aufgebaut, dass er sich dafür unverändert herauslösen lässt.
+
+## Messpunkte und NDI®-Ausgänge
+
+Pro Anfrage einen Befehl senden. In einem Bildpanel die Punkte von 1 bis 9 ohne Lücken anlegen. Die Koordinaten laufen von 0 bis 1 ab links oben. Namen dürfen bis zu 24 Zeichen lang sein. Löschen verschiebt die Nummern der folgenden Punkte. Die Antwort enthält RGB, Y′ und Alpha, bei fehlendem Bild jeweils `null`.
+
+`ndi.start` öffnet oder verbindet den gespeicherten Ausgang neu. `clean` liefert die Quelle, `scopes` das Layout oder das gewählte Einzelpanel. Das Laden des Layouts allein startet keine Übertragung.
+
+```jsonl
+{"cmd":"probe.set","panel":1,"point":1,"x":0.5,"y":0.5,"name":"Grey"}
+{"cmd":"probe.list","panel":1}
+{"cmd":"probe.delete","panel":1,"point":1}
+{"cmd":"ndi.start","slot":"clean"}
+{"cmd":"ndi.start","slot":"scopes"}
+{"cmd":"ndi.stop","slot":"clean"}
+{"cmd":"ndi.stop","slot":"scopes"}
+```

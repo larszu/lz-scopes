@@ -8,6 +8,7 @@
 // panel. A tab alone in its group shows only grip and number; stacked tabs keep their names.
 // Compact mode (phones) keeps the plain tabs and puts the head back into the panel.
 
+import { enableHeaderDrag } from './dockDrag';
 import { createCloseButton, createDockview, type DockviewApi, type IContentRenderer, type IHeaderActionsRenderer, type ITabRenderer } from 'dockview-core';
 
 export interface DockHost {
@@ -170,6 +171,7 @@ export function createDock(el: HTMLElement, host: DockHost) {
       };
     },
   });
+  enableHeaderDrag(el, api);
   api.onDidLayoutChange(() => host.onLayout());
 
   let sizing: Record<number, [number, number]> = {};

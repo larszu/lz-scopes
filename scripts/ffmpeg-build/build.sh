@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LZ Scopes' own minimal ffmpeg build: FFmpeg + x264 + x265 (10 bit) + libsrt + mbedTLS + zlib,
+# LZ Scopes' own minimal ffmpeg build: FFmpeg + x264 + x265 (10 bit) + libsrt + librist + mbedTLS + zlib,
 # everything static, GPLv3, no nonfree. Optional with LZS_FFMPEG_JPEGXS=1: SVT-JPEG-XS (JPEG XS
 # decoder for ST 2110-22 and VSF TR-07, #233) – not in the release build until the JPEG XS patent
 # question is settled (docs/research/ffmpeg-lizenz.md). Sources and checksums: sources.txt (same folder).
@@ -14,7 +14,7 @@
 # Linux: ALSA input device, linked dynamically against the system's libasound (LGPL-2.1; every
 # desktop with Electron has it). Everything else stays static.
 #
-# Needs: curl, tar, make, cmake, nasm (x86), pkg-config; mingw-w64 for win32-x64; libasound2-dev for Linux.
+# Needs: curl, tar, make, cmake, nasm (x86), pkg-config, meson, ninja; mingw-w64 for win32-x64; libasound2-dev for Linux.
 # Result: <out>/ffmpeg-<version>-<target>.zip with ffmpeg, ffprobe, BUILD-INFO.txt.
 # Research and licence duties: docs/research/ffmpeg-lizenz.md
 set -euo pipefail
@@ -26,7 +26,7 @@ OUT="${2:-$BASE/out}"
 SRC="$BASE/sources"
 WORK="$BASE/$TARGET"
 PREFIX="$WORK/prefix"
-LZS_REV="lzs2" # bump when the build changes without a new FFmpeg version
+LZS_REV="lzs3" # bump when the build changes without a new FFmpeg version
 JPEGXS="${LZS_FFMPEG_JPEGXS:-0}"
 [[ $JPEGXS == 1 ]] && LZS_REV="${LZS_REV}jxs" # never mistaken for the release build
 JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
@@ -112,6 +112,42 @@ cmake -S "$WORK/build/$d" -B "$WORK/build/$d/b" "${CMAKE_ARGS[@]}" -DENABLE_PROG
   -DUSE_SHARED_MBEDTLS_LIBRARY=OFF -DUSE_STATIC_MBEDTLS_LIBRARY=ON -DMBEDTLS_FATAL_WARNINGS=OFF
 cmake --build "$WORK/build/$d/b" -j"$JOBS" && cmake --install "$WORK/build/$d/b"
 
+# ---- librist (the same mbedcrypto as libsrt, no HTTP tools or shared host dependencies)
+d=$(unpack librist)
+RIST_ARGS=(--wrap-mode=nodownload)
+if [[ $TARGET == win32-x64 ]]; then
+  cat > "$WORK/mingw.ini" <<EOF
+[binaries]
+c = '$CC'
+cpp = '$CXX'
+ar = '$AR'
+strip = '$HOST-strip'
+windres = '$HOST-windres'
+pkgconfig = 'pkg-config'
+cmake = 'cmake'
+[built-in options]
+c_args = ['-I$PREFIX/include']
+c_link_args = ['-L$PREFIX/lib']
+[host_machine]
+system = 'windows'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'
+EOF
+  RIST_ARGS+=(--cross-file "$WORK/mingw.ini" -Dhave_mingw_pthreads=true)
+fi
+CFLAGS="-I$PREFIX/include" LDFLAGS="-L$PREFIX/lib" meson setup "$WORK/build/$d/b" "$WORK/build/$d" \
+  --prefix="$PREFIX" --libdir=lib --buildtype=release --default-library=static \
+  -Dtest=false -Dbuilt_tools=false -Dbuiltin_lz4=true -Dbuiltin_cjson=true -Dfallback_builtin=false \
+  -Dcmake_prefix_path="$PREFIX" "${RIST_ARGS[@]}"
+meson compile -C "$WORK/build/$d/b" -j "$JOBS"
+meson install -C "$WORK/build/$d/b"
+pc="$PREFIX/lib/pkgconfig/librist.pc"
+extra="-lmbedcrypto"
+[[ $TARGET == win32-x64 ]] && extra="$extra -liphlpapi -lws2_32 -lbcrypt -lwinpthread"
+sed -i.bak "s/^Libs.private:.*/& $extra/" "$pc" && rm -f "$pc.bak"
+grep -q '^Libs.private:' "$pc" || echo "Libs.private: $extra" >> "$pc"
+
 # ---- libsrt
 d=$(unpack srt)
 cmake -S "$WORK/build/$d" -B "$WORK/build/$d/b" "${CMAKE_ARGS[@]}" -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DENABLE_APPS=OFF \
@@ -166,10 +202,37 @@ fi
 
 # ---- FFmpeg
 d=$(unpack ffmpeg)
+# Report the receiver's own per-flow counters without recording peer addresses or secrets.
+python3 - "$WORK/build/$d/libavformat/librist.c" <<'STATS'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+a = 'static int librist_open('
+b = 'ret = rist_receiver_set_output_fifo_size('
+assert s.count(a) == s.count(b) == 1
+# FFmpeg 9.0.2 translates even rist_destroy's success (0) into AVERROR_EXTERNAL.
+# Only translate errors on close. Other risterr2ret callers handle setup/read failures.
+close = 's->ctx = NULL;\n\n    return risterr2ret(ret);'
+assert s.count(close) == 1
+s = s.replace(close, close.replace('return risterr2ret(ret);', 'return ret == 0 ? 0 : risterr2ret(ret);'))
+s = s.replace(a, r'''static int lzs_stats(void *opaque, const struct rist_stats *stats)
+{
+    if (stats->stats_type == RIST_STATS_RECEIVER_FLOW) {
+        const struct rist_stats_receiver_flow *f = &stats->stats.receiver_flow;
+        fprintf(stderr, "LZS_RIST %u %u %u\n", f->recovered, f->lost, f->rtt);
+    }
+    rist_stats_free(stats);
+    return 0;
+}
+
+'''+a)
+p.write_text(s.replace(b,'rist_stats_callback_set(s->ctx, 1000, lzs_stats, NULL);\n        '+b))
+STATS
 (cd "$WORK/build/$d" && ./configure --prefix="$PREFIX" --pkg-config=pkg-config --pkg-config-flags=--static \
   --extra-version="$LZS_REV" --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib" \
   --enable-gpl --enable-version3 --disable-autodetect --disable-debug --disable-doc --disable-ffplay \
-  --enable-zlib --enable-mbedtls --enable-libsrt --enable-libx264 --enable-libx265 "${FF_ARGS[@]}" \
+  --enable-zlib --enable-mbedtls --enable-librist --enable-libsrt --enable-libx264 --enable-libx265 "${FF_ARGS[@]}" \
   || { tail -50 ffbuild/config.log; exit 1; })
 make -C "$WORK/build/$d" -j"$JOBS"
 make -C "$WORK/build/$d" install

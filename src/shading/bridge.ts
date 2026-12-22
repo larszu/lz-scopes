@@ -5,6 +5,7 @@
 import { capsKey, type Paint, type PaintField } from './model';
 import { T } from './text';
 import { cameraDataOf, tallyOf, type CameraData } from './guide';
+import { gesperrtFunktion, gesperrtText } from '../lizenz';
 
 export interface BridgeCamera {
   cameraNumber: number;
@@ -57,6 +58,8 @@ export class CameraBridgeLink {
   }
 
   connect() {
+    // Free/Pro: the LZ Camera Bridge functions are Pro; locked, the link stays off and says why
+    if (gesperrtFunktion('camera-bridge')) { this.lastError = gesperrtText('camera-bridge'); this.status = 'closed'; this.onChange(); return; }
     this.wanted = true;
     if (this.ws) return;
     this.status = 'connecting';
@@ -64,7 +67,7 @@ export class CameraBridgeLink {
     try { ws = new WebSocket(this.url()); } catch (e) { this.lastError = (e as Error).message; this.status = 'closed'; this.later(); return; }
     this.ws = ws;
     ws.onopen = () => { this.delay = 2000; this.status = 'open'; this.lastError = ''; ws.send(JSON.stringify({ type: 'listCameras' })); this.onChange(); };
-    ws.onclose = () => { if (this.ws !== ws) return; this.ws = null; this.status = 'closed'; this.onChange(); this.later(); };
+    ws.onclose = () => { if (this.ws !== ws) return; this.ws = null; this.states.clear(); this.data.clear(); this.status = 'closed'; this.onChange(); this.later(); };
     ws.onerror = () => { this.lastError = T.unreachable; };
     ws.onmessage = (e) => {
       let m: Record<string, unknown>;
@@ -76,6 +79,7 @@ export class CameraBridgeLink {
 
   disconnect() {
     this.wanted = false;
+    this.states.clear(); this.data.clear();
     if (this.retry) clearTimeout(this.retry);
     this.retry = null;
     this.ws?.close();
@@ -98,6 +102,7 @@ export class CameraBridgeLink {
         const n = Number(c.cameraNumber);
         this.configs.set(n, cfg);
         if (c.connected) this.cameraErrors.delete(n);
+        else { this.states.delete(n); this.data.delete(n); }
         // the label only, never host or credentials
         return { cameraNumber: n, label: String(cfg.label ?? cfg.name ?? T.camN(n)), mode: capsKey(String(cfg.connectionMode ?? ''), cfg.cgiFamily ? String(cfg.cgiFamily) : undefined), connected: !!c.connected };
       });

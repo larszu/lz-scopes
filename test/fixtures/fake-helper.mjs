@@ -78,5 +78,11 @@ rec('INFO', info);
 rec('STAT', { message: 'Signal erkannt' });
 let k = 0;
 // --psf: the mode name flips p ↔ PsF on every frame like an UltraStudio Recorder 3G with format detection
-const t = setInterval(() => { if (mode === '--psf') rec('INFO', { ...info, name: k % 2 ? '1080p25' : '1080PsF25' }); rec('TIME', { tc: `10:00:00:${String(k).padStart(2, '0')}`, df: false }); rec('FRAM', frame); if (++k >= n) { clearInterval(t); setTimeout(() => process.exit(0), 300); } }, 40);
+const t = setInterval(() => { if (mode === '--psf') rec('INFO', { ...info, name: k % 2 ? '1080p25' : '1080PsF25' }); rec('TIME', { tc: `10:00:00:${String(k).padStart(2, '0')}`, df: false });
+  if (mode === '--interlaced') {
+    const pts = Buffer.alloc(8);
+    pts.writeBigInt64LE(BigInt(k * 1920));
+    rec('FPTS', pts);
+  }
+  rec('FRAM', frame); if (++k >= n) { clearInterval(t); setTimeout(() => process.exit(0), 300); } }, 40);
 }

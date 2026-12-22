@@ -10,6 +10,7 @@ import clock from './de/clock';
 import audio from './de/audio';
 import ui from './de/ui';
 import record from './de/record';
+import lizenz from './de/lizenz';
 
 import bridgeui from './de/bridgeui';
 import chain from './de/chain';
@@ -29,7 +30,6 @@ import scope from './de/scope';
 import shading from './de/shading';
 import source from './de/source';
 import testmedia from './de/testmedia';
-import theme from './de/theme';
 import native from './de/native';
 import sysprofile from './de/sysprofile';
 import perf from './de/perf';
@@ -60,6 +60,7 @@ export const de: Record<Key, Msg> = {
   ...audio,
   ...ui,
   ...record,
+  ...lizenz,
   ...bridgeui,
   ...chain,
   ...color,
@@ -78,7 +79,6 @@ export const de: Record<Key, Msg> = {
   ...shading,
   ...source,
   ...testmedia,
-  ...theme,
   ...native,
   ...sysprofile,
   ...perf,

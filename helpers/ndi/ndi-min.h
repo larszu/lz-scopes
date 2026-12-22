@@ -82,6 +82,8 @@ typedef struct {
   int64_t timestamp;
 } NDI_video_frame_v2;
 
+typedef struct { int length; int64_t timecode; char* p_data; } NDI_metadata_frame;
+
 typedef bool (*NDI_initialize_fn)(void);
 typedef void (*NDI_destroy_fn)(void);
 typedef const char* (*NDI_version_fn)(void);
@@ -92,6 +94,7 @@ typedef void (*NDI_find_destroy_fn)(NDI_find_instance);
 typedef NDI_recv_instance (*NDI_recv_create_v3_fn)(const NDI_recv_create_v3*);
 typedef int32_t (*NDI_recv_capture_v3_fn)(NDI_recv_instance, NDI_video_frame_v2*, void* audio, void* metadata, uint32_t timeout_ms);
 typedef void (*NDI_recv_free_video_v2_fn)(NDI_recv_instance, const NDI_video_frame_v2*);
+typedef void (*NDI_recv_free_metadata_fn)(NDI_recv_instance, const NDI_metadata_frame*);
 typedef void (*NDI_recv_destroy_fn)(NDI_recv_instance);
 typedef void (*NDI_recv_get_performance_fn)(NDI_recv_instance, NDI_recv_performance* total, NDI_recv_performance* dropped);
 typedef void (*NDI_recv_get_queue_fn)(NDI_recv_instance, NDI_recv_queue* total);

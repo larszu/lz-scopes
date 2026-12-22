@@ -12,7 +12,7 @@ import { ROOT, freePort, launchApp, until } from './app';
 //   - one opening/closing logic: click, Esc, click outside, trigger again; one open at a time;
 //     focus back to the trigger
 //   - keyboard: Tab order reaches the header, focus ring visible, arrow keys in the menu bar
-//   - WCAG AA contrast of UI text in every skin (neutral, LZM, original) and scheme
+//   - WCAG AA contrast of UI text after migrating every old skin and scheme
 //   - targets ≥ 24 px (WCAG 2.2 2.5.8), ≥ 44 px on touch viewports
 //   - no horizontal scroll, no cut-off labels, no console errors
 // Findings land in test-results/ui-audit/<case>.json; the test fails on any finding.
@@ -74,7 +74,7 @@ async function geometry(page: Page, sel: string, where: string, f: Finding[]) {
 /** Labels cut off (ellipsis or hidden overflow) inside `scope`. */
 async function truncation(page: Page, scope: string, where: string, f: Finding[]) {
   const cut = await page.evaluate((scope) => [...document.querySelectorAll<HTMLElement>(`${scope} :is(button, label, [role=tab], .mb-label, .modal-title, .popover-head, .field > span, summary, h2, h3, option)`)]
-    .filter((e) => e.getClientRects().length > 0 && e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible')
+    .filter((e) => e.getClientRects().length > 0 && e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && (e.matches('[role=tab]') || getComputedStyle(e).overflowX !== 'visible'))
     .map((e) => (e.textContent ?? '').trim().slice(0, 40)), scope);
   for (const c of new Set(cut)) f.push({ check: 'truncated', where, detail: c });
 }
@@ -369,13 +369,15 @@ for (const lang of ['de', 'en'] as const) {
   }
 }
 
-// Contrast of the UI text in every skin and scheme (light: neutral and LZM; the original skin is dark only).
+// Legacy preferences and the OS setting must all resolve to the same neutral interface.
 for (const [theme, scheme] of [['neutral', 'dark'], ['neutral', 'light'], ['lzm', 'dark'], ['lzm', 'light'], ['original', 'dark']] as const) {
   test(`contrast ${theme} ${scheme}`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: scheme });
     const page = await ctx.newPage();
     const f: Finding[] = [];
     await openApp(page, { lang: 'en', theme, scheme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'neutral');
+    await expect(page.locator('html')).toHaveAttribute('data-scheme', 'dark');
     await contrast(page, 'header', 'header', f);
     await contrast(page, '#side', 'sources', f);
     await contrast(page, '.phead', 'panel head', f);
@@ -552,6 +554,8 @@ for (const [theme, scheme] of [['neutral', 'dark'], ['neutral', 'light'], ['lzm'
     const page = await ctx.newPage();
     const f: Finding[] = [];
     await openApp(page, { lang: 'en', theme, scheme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'neutral');
+    await expect(page.locator('html')).toHaveAttribute('data-scheme', 'dark');
     await eachTool(page, 'en', async (s) => {
       await contrast(page, s.sel, s.where, f);
       if (s.where.startsWith('popover')) await page.keyboard.press('Escape');

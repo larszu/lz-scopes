@@ -223,7 +223,7 @@ export function dispatch(id: string, a: MenuActions) {
     case 'perfTest': return a.perfTest?.();
     case 'help': return a.help?.();
     case 'open': { const u = URLS[arg]; if (u) window.open(u, '_blank', 'noopener'); return; }
-    // own page next to the app (simulator.html); the desktop app hands it to the system browser
+    // own page next to the app (simulator.html); the desktop app opens it in a window of its own
     case 'simulator': window.open('./simulator.html', '_blank', 'noopener'); return;
     case 'manual': return a.manual?.(arg === 'en' ? 'en' : 'de');
   }

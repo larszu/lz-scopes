@@ -5,6 +5,14 @@
 export const DESKS = ['ma3', 'eos'];
 const MAX_EXPAND = 200;
 const ATTR = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+/**
+ * Own user on an Eos. Without a number a command goes to the operator's user and into whatever mode
+ * that is in: in Blind it would miss the stage. A number nobody uses creates a virtual user.
+ */
+const EOS_USER = 98;
+
+/** Error with a code that the dialog translates; the sentence is for the API and the log. */
+export const fault = (code, message, status) => Object.assign(new Error(message), { code, ...(status ? { status } : {}) });
 
 /**
  * Fixture selection: numbers and ranges joined by "+" or ",": "101 Thru 104 + 110".
@@ -43,8 +51,8 @@ export function setMessages(desk, fixtures, values, prefix = '') {
     // the address names the channel, no selection involved; all parameters of a channel in one message
     const param = list.filter(([k]) => k !== 'intens'), level = list.find(([k]) => k === 'intens');
     return expand(ranges).flatMap((n) => [
-      ...(param.length ? [{ address: `/eos/chan/${n}/param/${param.map(([k]) => k).join('/')}`, args: param.map(([, v]) => round2(v)) }] : []),
-      ...(level ? [{ address: `/eos/chan/${n}/intens`, args: [round2(level[1])] }] : []),
+      ...(param.length ? [{ address: `/eos/user/${EOS_USER}/chan/${n}/param/${param.map(([k]) => k).join('/')}`, args: param.map(([, v]) => round2(v)) }] : []),
+      ...(level ? [{ address: `/eos/user/${EOS_USER}/chan/${n}/intens`, args: [round2(level[1])] }] : []),
     ]);
   }
   return [ma3Line(prefix, ranges, list.map(([k, v]) => `Attribute "${k}" At Absolute PercentFine ${round2(v).toFixed(2)}`))];
@@ -56,7 +64,19 @@ export function releaseMessages(desk, fixtures, attributes, prefix = '') {
   const ranges = parseFixtures(fixtures);
   if (!ranges) throw new Error('fixtures: numbers and ranges, e.g. 101 Thru 104 + 110');
   if (!Array.isArray(attributes) || !attributes.length || attributes.length > 12 || !attributes.every((a) => typeof a === 'string' && ATTR.test(a))) throw new Error('attributes: 1 … 12 names');
-  return [ma3Line(prefix, ranges, attributes.map((a) => `Off Attribute "${a}"`))];
+  // the layer is named as in setMessages: without it the one selected on the desk decides
+  return [ma3Line(prefix, ranges, attributes.map((a) => `Off Absolute Attribute "${a}"`))];
+}
+
+/**
+ * A line for the Command Line History of a grandMA3 (Echo, 2.0 or newer): the result shows where the
+ * macro was pressed. Nothing but letters, digits and . , : + ( ) % - gets through, so it stays a text.
+ */
+export function echoMessages(desk, text, prefix = '') {
+  if (desk !== 'ma3') return [];
+  const plain = String(text).replace(/[äöüÄÖÜß→–]/g, (c) => ({ ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss', '→': '-', '–': '-' })[c]).replaceAll('Δu′v′', 'duv')
+    .replace(/[^A-Za-z0-9 .,:+()%-]/g, ' ').replace(/ +/g, ' ').trim().slice(0, 200);
+  return plain ? [{ address: address(prefix), args: [`Echo "LZ Scopes: ${plain}"`] }] : [];
 }
 
 /**
@@ -65,8 +85,9 @@ export function releaseMessages(desk, fixtures, attributes, prefix = '') {
  * between, and no lost packet can separate them. ClearSelection comes first, so that wrong fixture
  * numbers leave nothing selected instead of the lamps selected before (perhaps the key light).
  */
-const ma3Line = (prefix, ranges, commands) => ({ address: `${prefix ? `/${prefix}` : ''}/cmd`, args: [['ClearSelection', `Fixture ${fixturesText(ranges)}`, ...commands].join('; ')] });
+const ma3Line = (prefix, ranges, commands) => ({ address: address(prefix), args: [['ClearSelection', `Fixture ${fixturesText(ranges)}`, ...commands].join('; ')] });
 
+const address = (prefix) => `${prefix ? `/${prefix}` : ''}/cmd`;
 const round2 = (v) => Math.round(v * 100) / 100;
 function expand(ranges) {
   const out = new Set();

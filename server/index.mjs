@@ -1391,7 +1391,10 @@ let ST2110 = null;
 let COMPANION = null;
 /** lighting desk of the lamp colour match; a trigger from it goes to the main window like a control command */
 let LIGHTDESK = null;
+/** <configDir>/lightdesk.json: the connection is taken up again at the next start */
+let LIGHTDESK_FILE = '';
 const lightDesk = () => (LIGHTDESK ??= new LightDesk({
+  file: LIGHTDESK_FILE,
   onCommand: async (raw) => {
     const lock = sperre('abgleich'), v = validateCommand(raw);
     if (lock) throw new Error(lock.message);
@@ -1400,6 +1403,8 @@ const lightDesk = () => (LIGHTDESK ??= new LightDesk({
     if (!r.ok) throw new Error(r.error);
   },
 }));
+/** The app quits in the middle of a lamp match: a promise until the lamps are back, null when there is nothing to do. */
+export const releaseLamps = () => (LIGHTDESK?.back ? LIGHTDESK.restore() : null);
 const companion = () => (COMPANION ??= new CompanionRegistry({}));
 // module processes never outlive LZ Scopes
 process.once('exit', () => { for (const it of COMPANION?.items.values() ?? []) it.conn.child?.kill(); });
@@ -1650,7 +1655,7 @@ const server = createServer((req, res) => {
   const proLock = sperre(proArea);
   if (proLock) { res.writeHead(403, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); return res.end(JSON.stringify({ ok: false, error: proLock.message, code: proLock.code, params: proLock.params })); }
   if (path === '/api/companion' || path.startsWith('/api/companion/')) return companionHttp(companion(), accessProblem)(req, res, path);
-  if (path === '/api/lightdesk' || path.startsWith('/api/lightdesk/')) return lightdeskHttp(lightDesk(), accessProblem)(req, res, path);
+  if (path === '/api/lightdesk' || path.startsWith('/api/lightdesk/')) return lightdeskHttp(lightDesk(), (r) => (localApp(r) ? null : accessProblem(r)))(req, res, path);
   if (path === '/api/camera-bridges') {
     // LZ Camera Bridges found via DNS-SD (server/cameraBridges.mjs) – names and addresses only
     return cameraBridges().then((list) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(list)); });
@@ -2031,18 +2036,35 @@ const accessProblem = (req) => controlAccess({
   origin: req.headers.origin, host: req.headers.host,
 });
 
+/**
+ * The app on this computer, which has no token to show. Host has to be a loopback name: a foreign page
+ * whose own name was pointed at 127.0.0.1 has a matching Origin and Host as well. What a proxy on this
+ * computer passes on comes from somewhere else.
+ */
+const localApp = (req) => /^(127(\.\d{1,3}){3}|localhost|\[::1\])(:\d+)?$/i.test(req.headers.host ?? '')
+  && !req.headers['x-forwarded-for'] && !req.headers.forwarded
+  && !controlAccess({ remote: req.socket.remoteAddress, origin: req.headers.origin, host: req.headers.host });
+
 /** Window name of an app connection ('' = the main window); set when it connects (/control?role=app&window=name). */
 const windowOf = (ws) => ws.windowName ?? '';
-/** The window a command goes to: the named one, or without a name the most recent main window (#238). */
-function targetWindow(win = '') {
+const matching = (ws) => !!states.get(ws)?.lampMatch?.running;
+/**
+ * The window a command goes to: the named one, or without a name the most recent main window (#238).
+ * light.*: the one with a running lamp match.
+ */
+function targetWindow(win = '', cmd = '') {
   const all = [...appClients].filter((w) => windowOf(w) === win);
-  return all[all.length - 1] ?? null;
+  return (!win && cmd.startsWith('light.') && all.find(matching)) || (all[all.length - 1] ?? null);
 }
+/** ms until a window has to answer; measuring the front light waits for calm light and for slow light meters */
+const ANSWER_MS = { 'light.reference': 70_000, 'light.match': 15_000 };
 const windowNames = () => [...new Set([...appClients].map(windowOf).filter(Boolean))];
 
 /** Forward a validated command to a window of the app (default: the main window); resolves with its reply. */
-export function sendToApp(command, timeoutMs = 4000, win = '') {
-  const app = targetWindow(win);
+export function sendToApp(command, timeoutMs = ANSWER_MS[command.cmd] ?? 4000, win = '') {
+  const app = targetWindow(win, command.cmd);
+  // Stop goes to every main window, so that it never misses the one with the match
+  if (command.cmd === 'light.stop' && !win) for (const w of appClients) if (w !== app && !windowOf(w)) w.send(JSON.stringify({ type: 'command', id: `c${++seq}`, command }));
   if (!app) return Promise.resolve({ ok: false, status: win ? 404 : 503, error: win ? `No LZ Scopes window "${win}" connected (open the app with ?window=${win})` : 'No LZ Scopes main window connected' });
   const id = `c${++seq}`;
   return new Promise((ok) => {
@@ -2066,7 +2088,7 @@ async function runControl(raw) {
   }
   // `window` picks the target window of the app and is not part of the command the window sees
   const { window: win = '', ...command } = v.command;
-  const reply = await sendToApp(command, 4000, win);
+  const reply = await sendToApp(command, undefined, win);
   const state = win ? states.get(targetWindow(win)) ?? null : controlState();
   return { status: reply.ok ? 200 : reply.status ?? 422, body: { ok: reply.ok, ...(reply.error ? { error: reply.error } : {}), ...(reply.result !== undefined ? { result: reply.result } : {}), state, ...(win ? { window: win } : {}) } };
 }
@@ -2116,6 +2138,9 @@ ctlWss.on('connection', (ws, req) => {
       else if (m.type === 'result' && pending.has(m.id)) { const done = pending.get(m.id); pending.delete(m.id); done(m); }
     });
     ws.on('close', () => {
+      // A page that is gone (closed, reloaded, crashed) cannot put its lamps back. One that only lost
+      // this connection is here again by then (src/remote.ts) and says that it goes on matching.
+      setTimeout(() => { if (LIGHTDESK?.back && ![...appClients].some(matching)) void LIGHTDESK.restore(); }, 3000);
       appClients.delete(ws); states.delete(ws);
       if (![...appClients].some((c) => !windowOf(c)) && !ws.windowName) { appState = null; broadcast({ type: 'connected', connected: false }); }
     });
@@ -2229,6 +2254,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
   OPS.on(applyOps);
   if (configDir && !ST2110) ST2110 = hookSt2110(new St2110Service({ dir: join(configDir, 'st2110') }));
   LIZENZ_DIR = configDir;
+  if (configDir) LIGHTDESK_FILE = join(configDir, 'lightdesk.json');
   if (configDir && !COMPANION) COMPANION = new CompanionRegistry({ configDir, modulesDir: process.env.LZS_COMPANION_MODULES || undefined });
   DEV = dev;
   LISTEN_HOST = host;
@@ -2238,6 +2264,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
       const p = server.address().port;
       // licence file of this bridge (<configDir>/lizenz.lzlizenz) and LZ_LIZENZPFLICHT
       await ladeLizenz(configDir).catch((e) => console.warn(`licence not read: ${e.message}`));
+      if (LIGHTDESK_FILE && !sperre('abgleich')) void lightDesk().resume();
       // the iPhone/iPad app finds a bridge that listens on the network via Bonjour (server/bonjour.mjs)
       const mdns = await announce({ port: p, host });
       applyOps();

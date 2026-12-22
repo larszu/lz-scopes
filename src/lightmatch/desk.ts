@@ -22,16 +22,20 @@ export const DIMMER: Record<DeskId, string> = { ma3: 'Dimmer', eos: 'intens' };
 export const DEFAULT_PORT = 8000;
 
 export interface LampSettings {
+  /** the front light was measured last, not only the camera's white taken: ask for it again */
+  measured: boolean;
   desk: DeskId; host: string; port: number; listenPort: number; prefix: string;
   /** fixtures that are never touched: the reference light */
   protect: string;
   fixtures: string;
   /** id of CHANNEL_SETS or 'custom' */
   set: string; custom: string;
+  /** … as each group of fixtures was last matched, so that a macro for another lamp type finds its channels */
+  groups: Record<string, { set: string; custom: string }>;
   level: boolean;
 }
 const LS = 'lz-scopes.lampmatch';
-const DEFAULTS: LampSettings = { desk: 'ma3', host: '', port: DEFAULT_PORT, listenPort: DEFAULT_PORT, prefix: '', protect: '', fixtures: '', set: 'rgb', custom: '', level: false };
+const DEFAULTS: LampSettings = { measured: false, desk: 'ma3', host: '', port: DEFAULT_PORT, listenPort: DEFAULT_PORT, prefix: '', protect: '', fixtures: '', set: 'rgb', custom: '', groups: {}, level: false };
 export function loadSettings(): LampSettings {
   try { return { ...DEFAULTS, ...(JSON.parse(localStorage.getItem(LS) ?? '{}') as Partial<LampSettings>) }; } catch { return { ...DEFAULTS }; }
 }
@@ -47,7 +51,7 @@ export function channelsOf(s: LampSettings): string[] {
 export class DeskError extends Error { constructor(message: string, public code = '') { super(message); } }
 
 /** One call to /api/lightdesk; throws with the server's sentence. */
-export async function deskApi(base: string, op: '' | 'connect' | 'disconnect' | 'set' | 'release', body?: object): Promise<DeskStatus & { sent?: string[] }> {
+export async function deskApi(base: string, op: '' | 'connect' | 'disconnect' | 'set' | 'release' | 'say', body?: object): Promise<DeskStatus & { sent?: string[] }> {
   let r: Response;
   try {
     r = await fetch(`${base}/api/lightdesk${op ? `/${op}` : ''}`, {
@@ -63,9 +67,7 @@ export async function deskApi(base: string, op: '' | 'connect' | 'disconnect' | 
 export const connectionOf = (s: LampSettings): DeskConfig => ({ desk: s.desk, host: s.host.trim(), port: s.port, prefix: s.desk === 'ma3' ? s.prefix.trim() : '', listenPort: s.listenPort, protect: s.protect });
 
 export class DeskLamp implements Lamp {
-  /** values have gone out, so there is something to let go of */
-  sent = false;
-  constructor(private base: () => string, private fixtures: string, public params: string[]) {}
-  async set(v: LampValues) { await deskApi(this.base(), 'set', { fixtures: this.fixtures, values: v }); this.sent = true; }
-  async release() { await deskApi(this.base(), 'release', { fixtures: this.fixtures, attributes: this.params }); }
+  readonly master?: string;
+  constructor(private base: () => string, desk: DeskId, private fixtures: string, public params: string[]) { this.master = params.find((p) => p === DIMMER[desk]); }
+  async set(v: LampValues, keep: LampValues) { await deskApi(this.base(), 'set', { fixtures: this.fixtures, values: v, keep }); }
 }

@@ -2,12 +2,12 @@
 // linear XYZ. The camera's own white balance is part of the measurement on purpose – what has to
 // match is the look on this camera, not the number of a meter.
 
-import { GAMUTS, mul3, rgbToXyzMatrix, signalToLinear } from '../color';
+import { GAMUTS, isGamma, mul3, rgbToXyzMatrix, signalToLinear } from '../color';
 import type { Space } from '../deltae';
 import type { Source } from '../sources';
 import { spaceOf } from '../match/panel';
 import { type Clock, realClock } from '../colormatch/engine';
-import { LampError, type Xyz } from './engine';
+import { deltaOf, LampError, type Xyz } from './engine';
 
 /** x, y, width, height as fractions of the picture */
 export type Patch = [number, number, number, number];
@@ -28,8 +28,11 @@ export function readingOf(rgb: ArrayLike<number>, space: Space): PatchReading {
   return { rgb: sig as [number, number, number], xyz, clipped: clip > n * 0.02, dark: n === 0 || Math.max(...sig) < 0.08 };
 }
 
-/** Target "what the camera calls white": equal R′G′B′, at the brightness of `y`. */
-export function neutralXyz(space: Space, y = 0.5): Xyz {
+/**
+ * Target "what the camera calls white": equal R′G′B′. `y`: brightness the lamp is measured at – well
+ * exposed, about 75 % signal in SDR; in HDR and log 1 is white itself, and there is room above it.
+ */
+export function neutralXyz(space: Space, y = isGamma(space.transfer) ? 0.5 : 0.8): Xyz {
   const w = mul3(rgbToXyzMatrix(GAMUTS[space.gamut]), [1, 1, 1]);
   return w.map((v) => (v / w[1]) * y) as Xyz;
 }
@@ -82,4 +85,33 @@ export function readSource(s: Source | undefined, p: Patch, anyLevel = false): P
   if (r.clipped && !anyLevel) throw new LampError('clipped');
   if (r.dark && !anyLevel) throw new LampError('dark');
   return r;
+}
+
+/**
+ * Mean of the light once it stands still: three half seconds in a row look the same (`slow`: two
+ * readings of a light meter). Light that is still fading must not become the reference. `read(true)`
+ * takes any level, `read()` complains about it.
+ */
+export async function steadyMean(read: (anyLevel?: boolean) => Promise<Xyz>, { clock = realClock, slow = false, signal }: { clock?: Clock; slow?: boolean; signal?: AbortSignal } = {}): Promise<Xyz> {
+  const halt = new Promise<never>((_, no) => { signal?.addEventListener('abort', () => no(signal.reason), { once: true }); });
+  halt.catch(() => {});
+  const next = (anyLevel?: boolean) => { signal?.throwIfAborted(); return Promise.race([read(anyLevel), halt]); };
+  const mean = (l: Xyz[]) => [0, 1, 2].map((k) => l.reduce((s, c) => s + c[k], 0) / l.length) as Xyz;
+  const group = async () => {
+    const l: Xyz[] = [];
+    for (const t0 = clock.now(); l.length < (slow ? 1 : 4) || (!slow && clock.now() - t0 < 500);) l.push(await next(true));
+    return mean(l);
+  };
+  const t0 = clock.now(), need = slow ? 2 : 3;
+  for (const l: Xyz[] = []; ;) {
+    const c = await group(), late = clock.now() - t0;
+    l.push(c);
+    // too dark or overexposed: the light may only just be coming on
+    let level: unknown = slow && !(c[1] > 0) ? new LampError('dark') : null;
+    if (!slow) await next().catch((e) => { signal?.throwIfAborted(); level = e; });
+    if (level) { if (late > 2000 && l.length >= need) throw level; continue; }
+    const last = l.slice(-need);
+    if (last.length === need && last.every((a, i) => last.slice(i + 1).every((b) => { const d = deltaOf(b, a); return d.duv <= (slow ? 0.002 : 0.001) && Math.abs(d.ev) <= (slow ? 0.07 : 0.03); }))) return mean(last);
+    if (slow ? l.length > 6 : late > 6000) throw new LampError('unsteady');
+  }
 }

@@ -3793,7 +3793,8 @@ function controlState() {
 // ---------------------------------------------------------------- keys & boot
 
 document.addEventListener('keydown', (e) => {
-  if ((e.target as HTMLElement).closest('input, select, textarea')) return;
+  // an open dialog has the keys to itself, also while nothing in it has the focus (src/ui/modal.ts)
+  if ((e.target as HTMLElement).closest('input, select, textarea') || document.querySelector('dialog.modal:modal')) return;
   const keys = Object.keys(PRESETS);
   // ⌥1 … ⌥9: all unpinned panels to source 1 … 9 (#256); e.code, because ⌥ changes e.key on a Mac
   const digit = /^Digit([1-9])$/.exec(e.code);

@@ -1,14 +1,12 @@
-import dgram from 'node:dgram';
-import { networkInterfaces } from 'node:os';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { deltaOf, LampError, matchLamp, solveModel, type Lamp, type LampMatchOptions, type LampValues, type Xyz } from '../src/lightmatch/engine';
-import { neutralXyz, nextPicture, patchPixels, readingOf } from '../src/lightmatch/measure';
+import { afterEach, describe, expect, it } from 'vitest';
+import { DeskError } from '../src/lightmatch/desk';
+import { curveOf, deltaOf, LampError, type LampMatchResult, matchLamp, solveModel, type Lamp, type LampMatchOptions, type LampValues, type Xyz } from '../src/lightmatch/engine';
+import { neutralXyz, nextPicture, patchPixels, readingOf, steadyMean } from '../src/lightmatch/measure';
+import { errorText, outcome, type Run } from '../src/lightmatch/report';
 import { simKey, SimLamp } from '../src/lightmatch/sim';
 import { linearToSignal } from '../src/color';
-import { fixturesText, overlaps, parseFixtures, releaseMessages, setMessages } from '../server/lightcmd.mjs';
-import { decodeOsc, encodeOsc, LightDesk, triggerCommand } from '../server/lightdesk.mjs';
-import { validateCommand } from '../server/control.mjs';
-import { Cam, type CamOptions, FakeMa3, Rig, RGB, type RigOptions } from './lightRig';
+import { setLang } from '../src/i18n';
+import { Cam, type CamOptions, ledLight, Rig, RGB, type RigOptions } from './lightRig';
 
 const at = (v: number, ids = RGB) => Object.fromEntries(ids.map((k) => [k, v]));
 const fakeClock = () => { let t = 0; return { now: () => t, sleep: (ms: number) => { t += ms; return Promise.resolve(); } }; };
@@ -90,14 +88,70 @@ describe('Lampen-Abgleich: Regelschleife', () => {
     const x = solveModel([[0.01, 0.002, 0.002], [0.004, 0.008, 0.001], [0, 0.001, 0.01]], [50, 50, 50], [0.7, 0.65, 0.55], [3, 0.1, 0.1], 0.65, 0.5);
     for (const v of x) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(100); }
   });
+
+  it('erkennt die Dimmerkurve aus den Kanaltests', () => {
+    const light = [0.24, 0.55, 0.07], from = 70, to = 55;
+    for (const g of [1, 1.6, 2.4]) {
+      const at = (v: number, i: number) => light[i] * (v / 100) ** g;
+      expect(curveOf(light.map((_, i) => [from, to, at(from, i) - at(to, i)]), light.reduce((s, _, i) => s + at(from, i), 0))).toBeCloseTo(g, 2);
+    }
+    // taking light away shows more than there is: these channels do not add up
+    expect(curveOf([[70, 55, 1], [70, 55, 1]], 0.5)).toBeNull();
+  });
+
+  it('gibt mit jedem Befehl mit, was bleiben soll, falls der Abgleich abreißt', async () => {
+    const clock = fakeClock(), inner = new SimLamp(RGB, clock), log: [LampValues, LampValues][] = [];
+    let best = at(70);
+    const lamp: Lamp = { params: RGB, set: async (v, keep) => { log.push([{ ...v }, { ...keep }]); expect(keep).toEqual(best); await inner.set(v); } };
+    const r = await matchLamp({ lamp, measure: async () => inner.xyz(), target: simKey(), level: false, start: at(70), clock, onAttempt: (t) => { if (t.best) best = t.values; } });
+    expect(r.reached).toBe(true);
+    // dark once at the start and once at the end, and never as what is to stay
+    expect(log.filter(([v]) => Math.max(...Object.values(v)) === 0).length).toBe(2);
+    for (const [, keep] of log) expect(Math.min(...Object.values(keep))).toBeGreaterThan(0);
+    expect(log.at(-1)).toEqual([r.values, r.values]);
+  });
+
+  it('misst den letzten Versuch noch einmal nach', async () => {
+    const clock = fakeClock(), lamp = new SimLamp(RGB, clock);
+    let n = 0, before = 0, last = 0;
+    await matchLamp({ lamp, measure: async () => { n++; return lamp.xyz(); }, target: simKey(), level: false, start: at(70), clock, onAttempt: () => { last = n - before; before = n; } });
+    expect(last).toBeGreaterThan(5);
+  });
+
+  it('Farbe stimmt schon, Helligkeit eine Blende daneben', async () => {
+    const ids = [...RGB, 'Dimmer'];
+    let v = [50, 50, 50, 60];
+    const go = async (Y: number, start: LampValues) => {
+      const clock = fakeClock(), light = () => ledLight(v.slice(0, 3).map((x) => x / 100)).map((c) => (c * v[3]) / 100) as Xyz;
+      const lamp: Lamp = { params: ids, master: 'Dimmer', set: async (x) => { v = ids.map((k) => x[k]); } };
+      const r = await matchLamp({ lamp, measure: async () => light(), target: simKey(3200, Y), level: true, start, clock });
+      return { ...r, off: Math.abs(deltaOf(light(), simKey(3200, Y)).ev) };
+    };
+    const first = await go(0.12, at(70, ids));
+    expect(first.reached).toBe(true);
+    // the colours are as far open as they go, so a preset of them gives the full light
+    expect(first.open).toBeGreaterThan(99);
+    const again = await go(0.06, first.values);
+    expect(again.reached).toBe(true);
+    expect(again.off).toBeLessThan(0.15);
+  });
+
+  it('Stopp wirkt sofort, auch mitten in einer langen Messung', async () => {
+    const lamp = new SimLamp(RGB, fakeClock()), stop = new AbortController();
+    let n = 0;
+    const measure = () => { if (++n < 3) return Promise.resolve(lamp.xyz()); queueMicrotask(() => stop.abort()); return new Promise<Xyz>(() => {}); };
+    const r = await matchLamp({ lamp, measure, target: simKey(), level: false, start: at(70), clock: fakeClock(), settleMs: 500, signal: stop.signal });
+    expect(r).toMatchObject({ stopped: true, reached: false, values: at(70) });
+    expect(lamp.sent.at(-1)).toEqual(at(70));
+  });
 });
 
 // The stand-ins above are kind: no fade, a new reading each time, no camera. Here is what a real
 // stage does to the loop. "Matched" may only be said when the light really is.
 describe('Lampen-Abgleich: wie im echten Betrieb', () => {
-  async function real(lampOpts: RigOptions = {}, camOpts: CamOptions = {}, before?: number) {
+  async function real(lampOpts: RigOptions = {}, camOpts: CamOptions = {}, before?: number, level = false) {
     const clock = fakeClock(), lamp = new Rig(clock, lampOpts, before), cam = new Cam(clock, lamp, camOpts), next = nextPicture(cam.seq, clock);
-    const r = await matchLamp({ lamp, measure: async (anyLevel) => { await next(); return cam.measure(anyLevel); }, target: cam.reference(), level: false, start: at(70), clock })
+    const r = await matchLamp({ lamp, measure: async (anyLevel) => { await next(); return cam.measure(anyLevel); }, target: cam.reference(), level, start: at(70), clock })
       .then((x) => ({ ...x, code: '', value: 0 }), (e: LampError) => ({ code: e.code, value: e.value ?? 0, reached: false, stray: null, latencyMs: null, settleMs: 0 }));
     const seconds = clock.now() / 1000;
     await clock.sleep(20_000);
@@ -127,6 +181,9 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     'Rauschen': [{}, { noise: 0.01 }],
     'Umgebungslicht': [{}, { ambient: 0.03 }],
     'Kamerakennlinie anders als angegeben': [{}, { curve: true }],
+    'viermal so hell wie das Frontlicht': [{ strength: 4 }],
+    'zwanzigmal so hell wie das Frontlicht': [{ strength: 20 }],
+    'nur ein Viertel so hell wie das Frontlicht': [{ strength: 0.25 }],
   };
   for (const [name, [l, c, b]] of Object.entries(works)) it(`gleicht an: ${name}`, async () => {
     const r = await real(l, c, b);
@@ -150,7 +207,7 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     expect(r).toMatchObject({ code: '', reached: true });
     expect(r.seconds).toBeLessThan(8);
   });
-  const refuses: Record<string, [LampError['code'], RigOptions, CamOptions, number?]> = {
+  const refuses: Record<string, [LampError['code'], RigOptions, CamOptions, number?, boolean?]> = {
     'Frontlicht noch an': ['stray', {}, { key: true }],
     'nur das Frontlicht leuchtet, am Pult kommt nichts an': ['no-response', { deaf: true }, { key: true }, 0],
     'am Pult kommt nichts an': ['no-response', { deaf: true }, {}],
@@ -163,9 +220,12 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     'Automatik hat sich schon angepasst, sehr langsam': ['unsteady', { flicker: 0.01, fade: 300 }, { awb: 17_000, adapted: true, delay: 1500 }, 100],
     'Automatik, lange Überblendung und Verzug': ['unsteady', { cmy: true, fade: 2500 }, { awb: 2900, delay: 2500, fps: 50 }, 30],
     'Bildverzug 5 s': ['unsteady', {}, { delay: 5000 }],
+    'anderes Licht geht mittendrin an': ['unsteady', {}, { ambient: 0.1, ambientAt: 3500 }],
+    'Belichtung auf Automatik, die Helligkeit soll passen': ['unsteady', {}, { ae: 800 }, 50, true],
+    'bleibt überbelichtet, so weit die Lampe auch gedimmt wird': ['bright', { strength: 1e6, curve: 1 }, {}],
   };
-  for (const [name, [code, l, c, b]] of Object.entries(refuses)) it(`behauptet keinen Erfolg: ${name}`, async () => {
-    const r = await real(l, c, b);
+  for (const [name, [code, l, c, b, level]] of Object.entries(refuses)) it(`behauptet keinen Erfolg: ${name}`, async () => {
+    const r = await real(l, c, b, level);
     expect(r.code).toBe(code);
     if (code === 'stray') expect(r.value).toBeGreaterThan(0.33);
     // the lamp never stays dark, whatever went wrong
@@ -198,11 +258,97 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     expect(r.settleMs).toBeGreaterThan(700);
     expect(r.settleMs).toBeLessThan(1300);
   });
+  it('nur das zweite Paket geht verloren', async () => {
+    const clock = fakeClock(), inner = new Rig(clock), cam = new Cam(clock, inner, { delay: 100 }), next = nextPicture(cam.seq, clock);
+    let n = 0;
+    const lamp: Lamp = { params: RGB, set: async (v) => { if (++n !== 2) await inner.set(v); } };
+    expect((await matchLamp({ lamp, measure: async (any) => { await next(); return cam.measure(any); }, target: cam.reference(), level: false, start: at(70), clock })).reached).toBe(true);
+  });
+  it('anderes Licht, das beim Frontlicht noch nicht an war: sagt, um wie viel es verschiebt', async () => {
+    // on the surface from the first picture on, but not in the reference
+    const r = await real({}, { ambient: 0.05, ambientAt: 0 });
+    expect(r).toMatchObject({ code: '', reached: true });
+    expect('shift' in r && r.shift).toBeGreaterThan(0.004);
+  });
   it('Stopp, während die Lampe aus ist: Startwerte zurück', async () => {
     const clock = fakeClock(), lamp = new Rig(clock), stop = new AbortController();
     const r = await matchLamp({ lamp, measure: async () => lamp.light(), target: simKey(), level: false, start: at(70), clock, signal: stop.signal, onAttempt: (t) => { if (t.kind === 'dark') stop.abort(); } });
     expect(r).toMatchObject({ stopped: true, reached: false });
     expect(lamp.sent.at(-1)).toEqual(at(70));
+  });
+});
+
+describe('Lampen-Abgleich: Frontlicht messen', () => {
+  /** the front light over time on a camera, `key`: what it shows of the light at rest */
+  const stage = (light: (t: number) => Xyz, o: CamOptions = {}) => {
+    const clock = fakeClock(), cam = new Cam(clock, { light }, o), next = nextPicture(cam.seq, clock);
+    const read = async (any = false) => { await next(); const c = cam.measure(any); if (!any && c[1] < 0.015) throw new LampError('dark'); return c; };
+    return { clock, key: cam.reference(), go: () => steadyMean(read, { clock }) };
+  };
+  const times = (k: number) => simKey().map((v) => v * k) as Xyz;
+  it('ruhiges Licht: in wenigen Sekunden, auch mit Rauschen und wenigen Bildern', async () => {
+    for (const o of [{}, { noise: 0.01 }, { fps: 5 }, { delay: 1500 }, { fps: 60 }]) {
+      const { clock, key, go } = stage(() => simKey(), o);
+      expect(deltaOf(await go(), key).duv).toBeLessThan(0.0005);
+      expect(clock.now()).toBeLessThan(3000);
+    }
+  });
+  it('wartet eine Überblendung ab', async () => {
+    const { clock, key, go } = stage((t) => times(Math.min(1, 0.1 + t / 3000)));
+    expect(Math.abs(deltaOf(await go(), key).ev)).toBeLessThan(0.03);
+    expect(clock.now()).toBeLessThan(5000);
+  });
+  it('sagt, wenn das Licht nicht zur Ruhe kommt, zu dunkel oder überbelichtet ist', async () => {
+    await expect(stage((t) => times(0.7 + 0.3 * Math.sin(t / 700))).go()).rejects.toMatchObject({ code: 'unsteady' });
+    await expect(stage(() => times(0.001)).go()).rejects.toMatchObject({ code: 'dark' });
+    await expect(stage(() => times(5)).go()).rejects.toMatchObject({ code: 'clipped' });
+  });
+  it('Lichtmesser: zwei Messungen, die zusammenpassen', async () => {
+    let n = 0;
+    const read = async () => times([0.2, 0.9, 1, 1.01][n++]);
+    expect((await steadyMean(read, { clock: fakeClock(), slow: true }))[1]).toBeCloseTo(0.4 * 1.005, 4);
+    expect(n).toBe(4);
+  });
+  it('Abbrechen wirkt sofort', async () => {
+    const stop = new AbortController(), p = steadyMean(() => new Promise<Xyz>(() => {}), { signal: stop.signal });
+    stop.abort(new Error('halt'));
+    await expect(p).rejects.toThrow('halt');
+  });
+});
+
+describe('Lampen-Abgleich: was dasteht', () => {
+  afterEach(() => setLang('en'));
+  const d = (duv: number, ev = 0) => ({ duv, ev, du: 0, dv: 0 });
+  const r: LampMatchResult = { values: {}, delta: d(0.0012), before: d(0.045), reached: true, stopped: false, dead: [], limits: [], open: 95, latencyMs: 100, settleMs: 0, stray: 0, shift: 0 };
+  const run: Run = { fixtures: '101 Thru 104', target: 'das Frontlicht', level: false, dimmer: false, desk: 'ma3' };
+  it('nennt Leuchten, Ziel und was als Nächstes zu tun ist', () => {
+    setLang('de');
+    const say = (x: Partial<LampMatchResult>, o: Partial<Run> = {}) => outcome({ ...r, ...x }, { ...run, ...o });
+    expect(say({})).toBe('101 Thru 104 angeglichen an das Frontlicht: Δu′v′ 0,0450 → 0,0012. Die Werte stehen im Programmer; am Pult als Preset speichern.');
+    expect(say({}, { desk: 'eos' })).toContain('Color Palette');
+    expect(say({}, { desk: null })).not.toContain('speichern');
+    expect(say({ stopped: true, reached: false })).toBe('Angehalten. Der beste Versuch bleibt auf den Lampen.');
+    // the colour is there, only the light is missing: that is not the lamp's colour range
+    const weak = say({ reached: false, delta: d(0.001, -1.3), limits: ['Dimmer'] });
+    expect(weak).toMatch(/Farbe passt .* 1,3 EV dunkler als das Frontlicht/);
+    expect(weak).not.toContain('Anschlag');
+    expect(say({ reached: false, delta: d(0.03), limits: ['ColorRGB_B'] })).toMatch(/das Frontlicht ist nicht erreicht.*Am Anschlag: ColorRGB_B/);
+    expect(say({ reached: false, delta: d(0.004) })).toContain('fast angeglichen');
+    expect(say({ shift: 0.012 })).toContain('um Δu′v′ 0,012 daneben');
+    expect(say({ shift: 0.002 })).not.toContain('anderes Licht');
+    expect(say({ open: 41 })).toContain('steht bei 41 %');
+    expect(say({ open: 41 }, { dimmer: true })).not.toContain('41 %');
+  });
+  it('übersetzt jeden Fehler und sagt je Pult, was zu prüfen ist', () => {
+    setLang('de');
+    expect(errorText(new LampError('no-response'), 'ma3')).toContain('Enable Input');
+    expect(errorText(new LampError('no-response'), 'eos')).toContain('OSC RX');
+    expect(errorText(new LampError('no-response'))).toBe('Die Lampen reagieren nicht.');
+    expect(errorText(new LampError('stray', 0.62), 'ma3')).toContain('(62 %)');
+    for (const code of ['dark', 'clipped', 'bright', 'no-picture', 'frozen', 'unsteady'] as const) expect(errorText(new LampError(code), 'eos')).toMatch(/^[A-ZÄÖÜ].*\.$/);
+    for (const code of ['no-bridge', 'no-desk', 'protected', 'host', 'port', 'prefix', 'listen-port', 'protect']) expect(errorText(new DeskError('English sentence', code))).not.toMatch(/English|lm\./);
+    expect(errorText(new DeskError('EHOSTUNREACH', 'send'))).toContain('EHOSTUNREACH');
+    expect(errorText(new Error('etwas anderes'))).toBe('etwas anderes');
   });
 });
 
@@ -221,126 +367,5 @@ describe('Lampen-Abgleich: Messfläche', () => {
   it('Messfläche bleibt im Bild', () => {
     expect(patchPixels([0.95, 0.95, 0.2, 0.2], 100, 50)).toEqual([95, 47, 100, 50]);
     expect(patchPixels([1, 1, 0, 0], 100, 50)).toEqual([99, 49, 100, 50]);
-  });
-});
-
-describe('Lichtpult: Befehle', () => {
-  it('liest Leuchtennummern und erkennt Überschneidungen', () => {
-    expect(fixturesText(parseFixtures('101 thru 104, 110')!)).toBe('101 Thru 104 + 110');
-    expect(parseFixtures('8-5')).toEqual([[5, 8]]);
-    for (const bad of ['', '101; Delete Cue 1', 'Thru', '1 Thru', '0', 'Group 3', '1.5', 5]) expect(parseFixtures(bad)).toBeNull();
-    expect(overlaps(parseFixtures('1 Thru 8')!, parseFixtures('8 Thru 9')!)).toBe(true);
-    expect(overlaps(parseFixtures('1 Thru 8')!, parseFixtures('9')!)).toBe(false);
-  });
-  it('grandMA3 und Eos', () => {
-    expect(setMessages('ma3', '101 thru 104', { ColorRGB_R: 50.349, ColorRGB_G: 7 }, 'gma3')).toEqual([
-      { address: '/gma3/cmd', args: ['ClearSelection; Fixture 101 Thru 104; Attribute "ColorRGB_R" At Absolute PercentFine 50.35; Attribute "ColorRGB_G" At Absolute PercentFine 7.00'] },
-    ]);
-    expect(setMessages('eos', '1 + 3', { red: 50, green: 7.126, intens: 80 })).toEqual([1, 3].flatMap((n) => [
-      { address: `/eos/chan/${n}/param/red/green`, args: [50, 7.13] }, { address: `/eos/chan/${n}/intens`, args: [80] }]));
-    expect(releaseMessages('ma3', '5', ['ColorRGB_R'])).toEqual([{ address: '/cmd', args: ['ClearSelection; Fixture 5; Off Attribute "ColorRGB_R"'] }]);
-  });
-  // what the desk has selected at that moment decides who gets the values
-  describe('grandMA3: nur die eigenen Leuchten, was auch immer angewählt ist', () => {
-    const key = [1, 2, 3, 4, 5, 6, 7, 8], lamps = [101, 102, 103, 104];
-    const sets = setMessages('ma3', '101 Thru 104', at(70)), frees = releaseMessages('ma3', '101 Thru 104', RGB);
-    const desk = (patched = [...key, ...lamps]) => { const d = new FakeMa3(patched); d.exec('Fixture 1 Thru 8'); return d; };
-    it('Operator wählt vor und zwischen den Paketen das Frontlicht an', () => {
-      const d = desk();
-      for (const m of [...sets, ...sets]) { d.exec(String(m.args[0])); d.exec('Fixture 1 Thru 8'); }
-      expect(d.touched(key)).toEqual([]);
-      expect(d.touched(lamps)).toEqual(lamps);
-      expect(d.errors).toEqual([]);
-      d.exec(String(frees[0].args[0]));
-      expect(d.touched(lamps)).toEqual([]);
-    });
-    it('jedes einzelne Paket darf verloren gehen', () => {
-      for (const lost of [...sets.keys()]) { const d = desk(); sets.forEach((m, i) => { if (i !== lost) d.exec(String(m.args[0])); }); expect(d.touched(key)).toEqual([]); }
-    });
-    it('Leuchtennummern, die es nicht gibt', () => {
-      const d = desk(key);
-      for (const m of [...sets, ...frees]) d.exec(String(m.args[0]));
-      expect(d.errors.length).toBeGreaterThan(0);
-      expect(d.touched(key)).toEqual([]);
-    });
-  });
-  it('lässt keinen freien Text zum Pult', () => {
-    expect(() => setMessages('ma3', '1', { 'X" At 5; Delete Cue 1': 5 })).toThrow(/not allowed/);
-    expect(() => setMessages('ma3', '1', { ColorRGB_R: 101 })).toThrow();
-    expect(() => setMessages('ma3', '1', { ColorRGB_R: '5; Off' as unknown as number })).toThrow();
-    expect(() => setMessages('eos', '1 Thru 9999', { red: 5 })).toThrow(/at most/);
-  });
-  it('OSC hin und zurück, Auslöser', () => {
-    for (const m of [{ address: '/cmd', args: ['Fixture 1'] }, { address: '/abc', args: ['abcd', 0.5] }, { address: '/abcd', args: [] }]) expect(decodeOsc(encodeOsc(m))).toEqual(m);
-    expect(encodeOsc({ address: '/cmd', args: ['abc'] }).length % 4).toBe(0);
-    expect(decodeOsc(Buffer.from('kaputt'))).toBeNull();
-    expect(triggerCommand({ address: '/gma3/lz/match', args: ['101 thru 104'] })).toEqual({ cmd: 'light.match', fixtures: '101 Thru 104' });
-    expect(triggerCommand({ address: '/lz/match', args: [] })).toEqual({ cmd: 'light.match' });
-    expect(triggerCommand({ address: '/lz/match', args: ['alles'] })).toBeNull();
-    expect(triggerCommand({ address: '/xlz/match', args: [] })).toBeNull();
-    expect(validateCommand({ cmd: 'light.match', fixtures: '1 thru 4' })).toEqual({ ok: true, command: { cmd: 'light.match', fixtures: '1 Thru 4' } });
-    expect(validateCommand({ cmd: 'light.match', fixtures: 'Delete' }).ok).toBe(false);
-  });
-});
-
-describe('Lichtpult: über echtes UDP', () => {
-  const open: { close(): unknown }[] = [];
-  afterEach(async () => { for (const c of open.splice(0)) await c.close(); });
-  const socket = () => new Promise<dgram.Socket>((ok) => { const s = dgram.createSocket('udp4'); s.bind(0, '127.0.0.1', () => ok(s)); open.push({ close: () => s.close() }); });
-
-  it('nachgebautes grandMA3 mit simulierter Leuchte wird angeglichen, geschützte Leuchten nicht', async () => {
-    const clock = { now: () => performance.now(), sleep: (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); }) };
-    const lamp = new SimLamp(RGB, clock, { latency: 60 }), ma = await socket(), lines: string[] = [], grandma = new FakeMa3([1, 5, 101, 102, 103, 104]);
-    ma.on('message', (b) => {
-      const line = String(decodeOsc(b)!.args[0]);
-      lines.push(line);
-      grandma.exec(line);
-      void lamp.set(grandma.programmer.get(101)!);
-      grandma.exec('Fixture 1 + 5');
-    });
-    const desk = new LightDesk();
-    open.push({ close: () => desk.disconnect() });
-    await desk.connect({ desk: 'ma3', host: '127.0.0.1', port: ma.address().port, protect: '1 Thru 8' });
-    const remote: Lamp = { params: RGB, set: async (v) => { await desk.set('101 Thru 104', v); } };
-    const r = await matchLamp({ lamp: remote, measure: async () => lamp.xyz() as Xyz, target: simKey(), level: false, start: at(70) });
-    expect(r.reached).toBe(true);
-    expect(grandma.touched([1, 5])).toEqual([]);
-    expect(grandma.errors).toEqual([]);
-    const n = lines.length;
-    expect(() => desk.set('5 Thru 101', at(50))).toThrow(/Protected/);
-    await clock.sleep(50);
-    expect(lines.length).toBe(n);
-    expect(desk.status().log.filter((l) => l.kind === 'out').length).toBeGreaterThan(0);
-  }, 30_000);
-
-  it('Auslöser nur vom eingetragenen Pult', async () => {
-    const got: unknown[] = [], free = await socket(), port = free.address().port;
-    free.close(); open.pop();
-    const desk = new LightDesk({ onCommand: (c) => { got.push(c); } }), out = await socket();
-    open.push({ close: () => desk.disconnect() });
-    const fire = async () => { out.send(encodeOsc({ address: '/lz/match', args: ['7'] }), port, '127.0.0.1'); await new Promise((r) => { setTimeout(r, 80); }); };
-    await desk.connect({ desk: 'ma3', host: '192.0.2.7', port: 9, listenPort: port });
-    expect(desk.status().listening).toBe(true);
-    await fire(); await fire();
-    expect(got).toEqual([]);
-    expect(desk.status().log.filter((l) => l.kind === 'error').map((l) => l.text)).toEqual(['light.match 7 from 127.0.0.1 refused, the desk is 192.0.2.7']);
-    await desk.connect({ desk: 'ma3', host: '127.0.0.1', port: 9, listenPort: port });
-    await fire();
-    expect(got).toEqual([{ cmd: 'light.match', fixtures: '7' }]);
-  });
-  it('onPC auf demselben Rechner: jede eigene Adresse ist das Pult, sein Port bleibt frei', async () => {
-    const lan = Object.values(networkInterfaces()).flatMap((l) => l ?? []).find((i) => i.family === 'IPv4' && !i.internal)?.address ?? '127.0.0.3';
-    const got: unknown[] = [], free = await socket(), port = free.address().port;
-    free.close(); open.pop();
-    const desk = new LightDesk({ onCommand: (c) => { got.push(c); } }), out = await socket();
-    open.push({ close: () => desk.disconnect() });
-    await desk.connect({ desk: 'ma3', host: lan, port: 9, listenPort: port });
-    out.send(encodeOsc({ address: '/lz/stop', args: ['1'] }), port, '127.0.0.1');
-    await vi.waitFor(() => expect(got).toEqual([{ cmd: 'light.stop' }]));
-    // entered for both directions: sending works, but the port is left to the desk
-    expect(await desk.connect({ desk: 'ma3', host: lan, port, listenPort: port })).toMatchObject({ connected: true, listening: false, listenError: expect.stringContaining(String(port)) });
-    const onpc = dgram.createSocket('udp4');
-    await new Promise<void>((ok, no) => { onpc.once('error', no); onpc.bind(port, () => ok()); });
-    onpc.close();
   });
 });

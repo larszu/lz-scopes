@@ -14,21 +14,27 @@
 //   (keyword_at.html); Attribute "ColorRGB_R" At Absolute … (keyword_absolute.html), PercentFine 50.35
 //   (keyword_percentfine.html); Off Attribute … knocks an attribute of the selection out of the
 //   programmer (keyword_attribute.html).
-// - ETC Eos: /eos/chan/<n>/param/<name 1>/<name 2>=<value>,<value> and /eos/chan/<n>/intens=<value>,
-//   0…100 (Eos Family Online Help, "OSC Eos Control" and "Eos OSC Conventions").
+//   Echo "text" writes a line into the Command Line History (keyword_echo.html, 2.0 or newer).
+// - ETC Eos: /eos/user/<u>/chan/<n>/param/<name 1>/<name 2>=<value>,<value> and
+//   /eos/user/<u>/chan/<n>/intens=<value>, 0…100 (Eos Family Online Help, "OSC Eos Control" and
+//   "Eos OSC Conventions").
 //
 //   GET  /api/lightdesk              status and log
 //   POST /api/lightdesk/connect      { desk, host, port, prefix?, listenPort?, protect? }
 //   POST /api/lightdesk/disconnect   {}
-//   POST /api/lightdesk/set          { fixtures, values: { <attribute>: percent } }
+//   POST /api/lightdesk/set          { fixtures, values: { <attribute>: percent }, keep?: { … } }
 //   POST /api/lightdesk/release      { fixtures, attributes: [ … ] }   (grandMA3 only)
+//   POST /api/lightdesk/say          { text }                          (grandMA3 only)
 
 import dgram from 'node:dgram';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 
-import { DESKS, fixturesText, messageText, overlaps, parseFixtures, releaseMessages, setMessages } from './lightcmd.mjs';
+import { DESKS, echoMessages, fault, fixturesText, messageText, overlaps, parseFixtures, releaseMessages, setMessages } from './lightcmd.mjs';
 
 const LOG_MAX = 200;
+/** values go out once more after this time: UDP can lose a packet, and nobody would notice */
+const AGAIN_MS = 200;
 
 // ---- OSC 1.0 (opensoundcontrol.stanford.edu/spec-1_0.html): only s, i and f, no bundles
 
@@ -43,7 +49,7 @@ export function encodeOsc({ address, args = [] }) {
   return Buffer.concat([pad4(Buffer.from(address, 'ascii')), pad4(Buffer.from(tags, 'ascii')), ...body]);
 }
 
-/** @returns {{ address: string, args: (string | number)[] } | null} */
+/** T and F give true and false, N and I null. @returns {{ address: string, args: (string | number | boolean | null)[] } | null} */
 export function decodeOsc(buf) {
   let o = 0;
   const str = () => {
@@ -61,6 +67,7 @@ export function decodeOsc(buf) {
   const args = [];
   for (const c of tags.slice(1)) {
     if (c === 's') { const s = str(); if (s === null) return null; args.push(s); continue; }
+    if ('TFNI'.includes(c)) { args.push(c === 'T' ? true : c === 'F' ? false : null); continue; }
     if ((c !== 'i' && c !== 'f') || o + 4 > buf.length) return null;
     args.push(c === 'i' ? buf.readInt32BE(o) : buf.readFloatBE(o));
     o += 4;
@@ -70,16 +77,21 @@ export function decodeOsc(buf) {
 
 /**
  * Trigger from the desk → control command: /lz/reference, /lz/match [fixtures], /lz/stop. The desk
- * may put its own prefix in front. Anything else is null.
+ * may put its own prefix in front. A button sends its state along: the number 1 means pressed, as if
+ * there was no value (lamps as in the dialog), 0 released. Fixture 1 alone therefore comes as a text.
+ * Null: nothing to do. `error`: meant for LZ Scopes, but not readable.
+ * @returns {{ cmd: string, fixtures?: string, error?: string } | null}
  */
 export function triggerCommand(msg) {
-  const m = /(?:^|\/)lz\/(reference|match|stop)$/.exec(msg?.address ?? '');
+  const m = /(?:^|\/)lz\/(\S*)\s*$/.exec(msg?.address ?? '');
   if (!m) return null;
-  if (m[1] !== 'match') return { cmd: `light.${m[1]}` };
-  const f = msg.args.find((a) => (typeof a === 'string' && a.trim()) || typeof a === 'number');
-  if (f === undefined) return { cmd: 'light.match' };
-  const ranges = parseFixtures(String(f));
-  return ranges ? { cmd: 'light.match', fixtures: fixturesText(ranges) } : null;
+  if (!['reference', 'match', 'stop'].includes(m[1])) return { cmd: '', error: `unknown: ${msg.address.trim().slice(0, 60)}` };
+  const cmd = `light.${m[1]}`, v = msg.args.find((a) => a !== null && (typeof a !== 'string' || a.trim()));
+  // Stop always stops, a second time does no harm
+  if ((v === 0 || v === false) && cmd !== 'light.stop') return null;
+  if (cmd !== 'light.match' || v === undefined || v === 1 || v === true) return { cmd };
+  const ranges = parseFixtures(String(v));
+  return ranges ? { cmd, fixtures: fixturesText(ranges) } : { cmd, error: `fixture numbers not readable: ${String(v).slice(0, 60)}` };
 }
 
 const isIp = (v) => typeof v === 'string' && /^(\d{1,3}\.){3}\d{1,3}$/.test(v) && v.split('.').every((n) => Number(n) <= 255);
@@ -88,37 +100,53 @@ const isOwn = (ip) => ip.startsWith('127.') || Object.values(networkInterfaces()
 const isPort = (v) => Number.isInteger(v) && v >= 1 && v <= 65535;
 
 export class LightDesk {
-  /** @param {{ onCommand?: (c: Record<string, unknown>) => unknown }} o */
+  /**
+   * `file`: the connection is remembered there until "disconnect", see resume().
+   * @param {{ onCommand?: (c: Record<string, unknown>) => unknown, file?: string }} o
+   */
   constructor(o = {}) {
     this.onCommand = o.onCommand ?? (() => {});
+    this.file = o.file ?? '';
     this.cfg = null;
     this.out = null;
     this.in = null;
     this.listenError = '';
     this.log = [];
     this.queue = Promise.resolve();
+    /** timer of the second sending */
+    this.again = null;
+    /** messages that put the lamps back while a match has something else on them */
+    this.back = null;
+    /** groups with values in the programmer of a grandMA3: fixtures → attribute names */
+    this.held = new Map();
   }
 
   note(kind, text) {
     this.log.push({ t: Date.now(), kind, text });
     if (this.log.length > LOG_MAX) this.log.splice(0, this.log.length - LOG_MAX);
   }
+  /** one line, however often it happens in a row */
+  noteOnce(kind, text) { if (this.log.at(-1)?.text !== text) this.note(kind, text); }
 
   status() {
-    return { connected: !!this.cfg, ...(this.cfg ?? {}), listening: !!this.in, listenError: this.listenError, log: this.log.slice(-60) };
+    return { connected: !!this.cfg, ...(this.cfg ?? {}), listening: !!this.in, listenError: this.listenError,
+      held: [...this.held].map(([fixtures, names]) => ({ fixtures, attributes: [...names] })), log: this.log.slice(-60) };
   }
 
   async connect(c) {
-    if (!DESKS.includes(c?.desk)) throw new Error(`desk: ${DESKS.join(', ')}`);
-    if (!isIp(c.host)) throw new Error('host: IPv4 address of the desk');
-    if (!isPort(c.port)) throw new Error('port: 1 … 65535');
+    if (!DESKS.includes(c?.desk)) throw fault('desk', `desk: ${DESKS.join(', ')}`);
+    if (!isIp(c.host)) throw fault('host', 'host: IPv4 address of the desk');
+    if (!isPort(c.port)) throw fault('port', 'port: 1 … 65535');
     const prefix = c.prefix ? String(c.prefix) : '';
-    if (prefix && !/^[\w-]{1,40}$/.test(prefix)) throw new Error('prefix: letters, digits, _ and - (no slash)');
+    if (prefix && !/^[\w-]{1,40}$/.test(prefix)) throw fault('prefix', 'prefix: letters, digits, _ and - (no slash)');
     const listenPort = c.listenPort || 0;
-    if (listenPort && !isPort(listenPort)) throw new Error('listenPort: 1 … 65535');
+    if (listenPort && !isPort(listenPort)) throw fault('listen-port', 'listenPort: 1 … 65535');
     const protect = c.protect ? parseFixtures(c.protect) : [];
-    if (!protect) throw new Error('protect: numbers and ranges, e.g. 1 Thru 8');
+    if (!protect) throw fault('protect', 'protect: numbers and ranges, e.g. 1 Thru 8');
+    const last = `${c.desk} ${c.host}`;
     await this.disconnect();
+    if (this.last !== last) this.held.clear();
+    this.last = last;
     this.out = dgram.createSocket('udp4');
     this.out.on('error', (e) => this.note('error', e.message));
     this.cfg = { desk: c.desk, host: c.host, port: c.port, prefix, listenPort, protect: fixturesText(protect) };
@@ -126,24 +154,36 @@ export class LightDesk {
     if (listenPort === c.port && isOwn(c.host)) this.note('error', this.listenError = `port ${listenPort} belongs to the desk on this computer`);
     else if (listenPort) await this.listen(listenPort);
     this.note('info', `connected ${c.desk} ${c.host}:${c.port}`);
+    if (this.file) try { writeFileSync(this.file, JSON.stringify(this.cfg)); } catch { /* read-only profile */ }
     return this.status();
   }
+
+  /** Takes the last connection up again after a start: the macros on the desk work without anyone opening the dialog. */
+  async resume() {
+    let c;
+    try { c = JSON.parse(readFileSync(this.file, 'utf8')); } catch { return; }
+    await this.connect(c).catch((e) => this.note('error', e.message));
+  }
+  forget() { if (this.file) try { rmSync(this.file, { force: true }); } catch { /* read-only profile */ } }
 
   listen(port) {
     return new Promise((done) => {
       const s = dgram.createSocket('udp4');
       s.on('message', (buf, from) => {
-        const c = triggerCommand(decodeOsc(buf)), desk = this.cfg?.host;
+        const desk = this.cfg?.host, msg = decodeOsc(buf);
+        // the desk's own command line arrives here too (Send Command): silent unless it is meant for us
+        const c = msg ? triggerCommand(msg) : /\/lz\/(reference|match|stop)/.test(buf.toString('latin1', 0, 80)) ? { cmd: '', error: 'message not readable' } : null;
         if (!c || !desk) return;
-        const text = `${c.cmd}${c.fixtures ? ` ${c.fixtures}` : ''}`;
-        // only the configured desk may trigger; anyone else shows in the log, once in a row
-        if (from.address !== desk && !(isOwn(desk) && isOwn(from.address))) {
-          const no = `${text} from ${from.address} refused, the desk is ${desk}`;
-          if (this.log.at(-1)?.text !== no) this.note('error', no);
-          return;
-        }
+        const own = from.address === desk || (isOwn(desk) && isOwn(from.address)), text = `${c.cmd}${c.fixtures ? ` ${c.fixtures}` : ''}`;
+        if (c.error) { if (own) this.noteOnce('error', [c.cmd, c.error].filter(Boolean).join(': ')); return; }
+        // only the configured desk may trigger; anyone else shows in the log
+        if (!own) return this.noteOnce('error', `${text} from ${from.address} refused, the desk is ${desk}`);
         this.note('in', text);
-        Promise.resolve(this.onCommand(c)).catch((e) => this.note('error', String(e?.message ?? e)));
+        Promise.resolve(this.onCommand(c)).catch((e) => {
+          const why = String(e?.message ?? e);
+          this.note('error', why);
+          void this.say(why).catch(() => {});
+        });
       });
       s.once('error', (e) => { this.listenError = e.message; this.note('error', e.message); try { s.close(); } catch { /* not open */ } if (this.in === s) this.in = null; done(); });
       s.bind(port, () => { this.in = s; done(); });
@@ -151,6 +191,8 @@ export class LightDesk {
   }
 
   async disconnect() {
+    await this.restore();
+    clearTimeout(this.again);
     const close = (s) => (s ? new Promise((r) => { try { s.close(() => r()); } catch { r(); } }) : null);
     const [a, b] = [this.out, this.in];
     this.out = this.in = this.cfg = null;
@@ -159,28 +201,61 @@ export class LightDesk {
   }
 
   guard(fixtures) {
-    if (!this.cfg) throw Object.assign(new Error('No desk connected'), { status: 409 });
+    if (!this.cfg) throw fault('no-desk', 'No desk connected', 409);
     const r = parseFixtures(fixtures), p = this.cfg.protect ? parseFixtures(this.cfg.protect) : null;
-    if (r && p && overlaps(r, p)) throw Object.assign(new Error(`Protected fixtures: ${this.cfg.protect}`), { status: 423, code: 'protected' });
+    if (r && p && overlaps(r, p)) throw fault('protected', `Protected fixtures: ${this.cfg.protect}`, 423);
   }
 
-  set(fixtures, values) {
+  /**
+   * `keep`: what is to stay on the lamps. As long as something else is on them, the bridge can put
+   * that back when the page that runs the match is gone.
+   */
+  async set(fixtures, values, keep) {
     this.guard(fixtures);
-    return this.send(setMessages(this.cfg.desk, fixtures, values, this.cfg.prefix));
+    const { desk, prefix } = this.cfg, messages = setMessages(desk, fixtures, values, prefix), back = keep ? setMessages(desk, fixtures, keep, prefix) : null;
+    this.back = back && JSON.stringify(back) !== JSON.stringify(messages) ? back : null;
+    if (desk === 'ma3') {
+      const group = fixturesText(parseFixtures(fixtures));
+      this.held.set(group, new Set([...(this.held.get(group) ?? []), ...Object.keys(values)]));
+    }
+    return this.twice(messages);
   }
-  release(fixtures, attributes) {
+  /** Sends the messages now and once more a moment later, unless newer ones have gone out by then. */
+  twice(messages) {
+    clearTimeout(this.again);
+    this.again = setTimeout(() => { if (this.cfg) void this.send(messages, false).catch(() => {}); }, AGAIN_MS);
+    return this.send(messages);
+  }
+  /** Puts the lamps back that a match has left on something else, see set(). */
+  async restore() {
+    const back = this.back;
+    this.back = null;
+    if (!back || !this.cfg) return;
+    this.note('info', 'match interrupted, lamps back');
+    // twice at once: afterwards the connection may be gone
+    await this.send(back).then(() => this.send(back, false)).catch(() => {});
+  }
+
+  async release(fixtures, attributes) {
     this.guard(fixtures);
-    return this.send(releaseMessages(this.cfg.desk, fixtures, attributes, this.cfg.prefix));
+    const messages = releaseMessages(this.cfg.desk, fixtures, attributes, this.cfg.prefix);
+    clearTimeout(this.again);
+    this.back = null;
+    this.held.delete(fixturesText(parseFixtures(fixtures)));
+    return this.send(messages);
   }
+
+  /** A line for the operator at the desk; only a grandMA3 has a place for it. */
+  async say(text) { return this.cfg ? this.send(echoMessages(this.cfg.desk, text, this.cfg.prefix)) : []; }
 
   /** One write at a time and in order. */
-  send(messages) {
+  send(messages, log = true) {
     const run = async () => {
       for (const m of messages) {
-        if (!this.out || !this.cfg) throw new Error('No desk connected');
+        if (!this.out || !this.cfg) throw fault('no-desk', 'No desk connected', 409);
         const { port, host } = this.cfg;
-        await new Promise((ok, no) => { this.out.send(encodeOsc(m), port, host, (e) => (e ? no(e) : ok())); });
-        this.note('out', messageText(m));
+        await new Promise((ok, no) => { this.out.send(encodeOsc(m), port, host, (e) => (e ? no(fault('send', e.message)) : ok())); });
+        if (log) this.note('out', messageText(m));
       }
       return messages.map(messageText);
     };
@@ -208,8 +283,9 @@ export function lightdeskHttp(desk, access) {
       try {
         const op = path.slice('/api/lightdesk/'.length);
         if (op === 'connect') return send(200, { ok: true, ...(await desk.connect(m)) });
-        if (op === 'disconnect') { await desk.disconnect(); return send(200, { ok: true, ...desk.status() }); }
-        if (op === 'set') return send(200, { ok: true, sent: await desk.set(m.fixtures, m.values) });
+        if (op === 'disconnect') { await desk.disconnect(); desk.forget(); return send(200, { ok: true, ...desk.status() }); }
+        if (op === 'set') return send(200, { ok: true, sent: await desk.set(m.fixtures, m.values, m.keep) });
+        if (op === 'say') return send(200, { ok: true, sent: await desk.say(String(m.text ?? '')) });
         if (op === 'release') return send(200, { ok: true, sent: await desk.release(m.fixtures, m.attributes) });
         return send(404, { ok: false, error: 'unknown' });
       } catch (e) {

@@ -15,18 +15,21 @@ const TO_RGB = inv3(rgbToXyzMatrix(GAMUTS['709'])), TO_XYZ = rgbToXyzMatrix(GAMU
 
 /**
  * The command line of a grandMA3 as its manual describes it: Fixture … selects, Attribute … At …
- * and Off Attribute … act on whatever is selected. A command that fails changes nothing, the ones
- * after it still run (the manual does not say; this is the dangerous reading).
+ * and Off Absolute Attribute … act on whatever is selected, Echo writes into the Command Line
+ * History. A command that fails changes nothing, the ones after it still run (the manual does not
+ * say; this is the dangerous reading).
  */
 export class FakeMa3 {
   selection: number[] = [];
   programmer = new Map<number, LampValues>();
   errors: string[] = [];
+  history: string[] = [];
   constructor(private patched: number[]) {}
   exec(line: string) {
     for (const c of line.split(';').map((s) => s.trim())) {
-      const fix = /^Fixture (.+)$/i.exec(c), at = /^Attribute "(\w+)" At Absolute PercentFine (\d+(?:\.\d+)?)$/i.exec(c), off = /^Off Attribute "(\w+)"$/i.exec(c);
+      const fix = /^Fixture (.+)$/i.exec(c), at = /^Attribute "(\w+)" At Absolute PercentFine (\d+(?:\.\d+)?)$/i.exec(c), off = /^Off Absolute Attribute "(\w+)"$/i.exec(c), echo = /^Echo "([^"]*)"$/i.exec(c);
       if (/^ClearSelection$/i.test(c)) this.selection = [];
+      else if (echo) this.history.push(echo[1]);
       else if (fix) {
         const list = fix[1].split('+').flatMap((p) => { const [a, b] = p.split(/thru/i).map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); }).filter((n) => this.patched.includes(n));
         if (list.length) this.selection = list; else this.errors.push(c);
@@ -43,6 +46,8 @@ export interface RigOptions {
   /** ms until the lamp starts to follow, then linear fade (desk) or smoothing (lamp) */
   latency?: number; fade?: number; smooth?: number;
   curve?: number; bits?: number; flicker?: number;
+  /** how much light it gives, 1 = the usual lamp */
+  strength?: number;
   /** the user profile counts in CMY: 0 % = open */
   invert?: boolean;
   /** white source with cyan, magenta and yellow flags instead of LEDs */
@@ -71,7 +76,7 @@ export class Rig implements Lamp {
     let g = this.at(t).map((v) => v / 100);
     if (this.o.invert) g = g.map((v) => 1 - v);
     if (this.o.flicker) g = g.map((v, i) => v * (1 + this.o.flicker! * Math.sin(2 * Math.PI * (2.7 + i * 0.6) * t / 1000)));
-    return this.o.cmy ? flagLight(g) : ledLight(g, this.o.curve);
+    return (this.o.cmy ? flagLight(g) : ledLight(g, this.o.curve)).map((v) => (v - 0.002) * (this.o.strength ?? 1) + 0.002) as Xyz;
   }
 }
 /** light of a three-colour LED on the white surface, channels 0…1 */
@@ -86,10 +91,12 @@ function flagLight(g: number[]): Xyz {
 
 export interface CamOptions {
   fps?: number; delay?: number; noise?: number;
-  /** the key light is still on, or other light (Y at 6500 K) is on the surface */
-  key?: boolean; ambient?: number;
+  /** the key light is still on, or other light (Y at 6500 K) is on the surface – from `ambientAt` on, so not in the reference */
+  key?: boolean; ambient?: number; ambientAt?: number;
   /** automatic white balance: time constant in ms; `adapted`: it has already settled on the lamp */
   awb?: number; adapted?: boolean;
+  /** automatic exposure: time constant in ms; brings every picture to the brightness of the key light */
+  ae?: number;
   /** the picture stops at this time, for good or for a while */
   stallAt?: number; stallFor?: number;
   /** curve steeper than its signal claims, with a knee */
@@ -98,6 +105,7 @@ export interface CamOptions {
 /** Camera on the white surface, balanced on the key light. The same picture always reads the same. */
 export class Cam {
   private gain = [1, 1, 1];
+  private iris = 1;
   private k = -1;
   constructor(private clock: Now, private lamp: { light(t: number): Xyz }, private o: CamOptions = {}) {}
   /** number of the picture that has arrived */
@@ -116,12 +124,16 @@ export class Cam {
     return mul3(TO_XYZ, rgb.map((v) => Math.min(1, v))) as Xyz;
   }
   /** what the reference measurement gave: the key light on the same surface */
-  reference = (): Xyz => this.shown(this.o.ambient ? add(simKey(), simKey(6500, this.o.ambient)) : simKey());
+  reference = (): Xyz => this.shown(this.o.ambient && this.o.ambientAt === undefined ? add(simKey(), simKey(6500, this.o.ambient)) : simKey());
   /** a reading for the loop: overexposed is an error unless any level will do */
   measure = (anyLevel = false): Xyz => { const c = this.read(); if (this.clipped && !anyLevel) throw new LampError('clipped'); return c; };
   read = (): Xyz => {
     const k = this.seq(), key = simKey();
-    const scene = (i: number): Xyz => { const l = this.lamp.light(i * this.dt); return this.o.key ? add(l, key) : this.o.ambient ? add(l, simKey(6500, this.o.ambient)) : l; };
+    const scene = (i: number): Xyz => { const l = this.lamp.light(i * this.dt); return this.o.key ? add(l, key) : this.o.ambient && i * this.dt >= (this.o.ambientAt ?? -Infinity) ? add(l, simKey(6500, this.o.ambient)) : l; };
+    if (this.o.ae) {
+      if (this.k < 0) this.k = k;
+      for (; this.k < k; this.k++) this.iris += (Math.max(0.25, Math.min(4, key[1] / Math.max(1e-3, scene(this.k)[1]))) - this.iris) * Math.min(1, this.dt / this.o.ae);
+    }
     if (this.o.awb) {
       const ideal = (l: Xyz) => l.map((v, j) => (key[j] / key[1]) / (v / l[1]));
       if (this.k < 0) { this.k = k; if (this.o.adapted) this.gain = ideal(scene(k)); }
@@ -129,7 +141,7 @@ export class Cam {
       for (; this.k < k; this.k++) { const s = scene(this.k); if (s[1] > 0.02) this.gain = ideal(s).map((g, j) => this.gain[j] + (g - this.gain[j]) * (this.dt / this.o.awb!)); }
     }
     const rnd = (j: number) => { const x = Math.sin(k * 12.9898 + j * 78.233) * 43758.5453; return x - Math.floor(x) - 0.5; };
-    return this.shown(scene(k).map((v, j) => v * this.gain[j]) as Xyz).map((v, j) => v * (1 + 2 * (this.o.noise ?? 0.002) * rnd(j))) as Xyz;
+    return this.shown(scene(k).map((v, j) => v * this.gain[j] * this.iris) as Xyz).map((v, j) => v * (1 + 2 * (this.o.noise ?? 0.002) * rnd(j))) as Xyz;
   };
 }
 const knee = (v: number) => { const w = Math.max(0, v) ** 1.1; return w > 0.6 ? 0.6 + (w - 0.6) * 0.4 : w; };

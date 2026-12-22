@@ -29,7 +29,8 @@ export interface Lamp {
   params: string[];
   /** the one of `params` that dims all the others */
   master?: string;
-  set(v: LampValues): Promise<void>;
+  /** `keep`: the values that are to stay should the run end here, however that happens */
+  set(v: LampValues, keep: LampValues): Promise<void>;
 }
 
 export interface Delta {
@@ -75,6 +76,8 @@ export interface LampMatchResult {
   dead: string[];
   /** channels at 0 or 100 % although the target was not reached: outside the lamp's colour range */
   limits: string[];
+  /** how far the widest colour channel is open, 0…100 % */
+  open: number;
   latencyMs: number | null;
   /** fade time of desk and lamp after the first reaction */
   settleMs: number;
@@ -230,7 +233,9 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
   const start = ids.map((id) => round(clamp(o.start[id] ?? 70))), black = ids.map(() => 0), dead: string[] = [];
   /** smallest change between two means that is more than noise: relative, and as Δu′v′ */
   const seen = () => Math.max(0.004, 0.5 * noise), same = () => Math.max(0.003, 0.08 * noise);
-  const write = async (x: number[]) => { check(); written = x; await o.lamp.set(toValues(x)); };
+  /** what the lamp gets back when the run ends now: never dark, never a probe step */
+  const keep = () => (best as Try | null)?.x ?? (up ? start : start.map((v) => round(100 - v)));
+  const write = async (x: number[]) => { check(); written = x; await o.lamp.set(toValues(x), toValues(keep())); };
 
   /**
    * Mean of the picture once it stands still: two groups of pictures agree, at most 2 s more. Six
@@ -347,7 +352,7 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
   };
   const result = (stopped: boolean, x: number[], d: Delta): LampMatchResult => {
     const reached = !stopped && good(d);
-    return { values: toValues(x), delta: d, before: before ?? d, reached, stopped, dead,
+    return { values: toValues(x), delta: d, before: before ?? d, reached, stopped, dead, open: Math.max(...x.filter((_, k) => k !== master)),
       limits: reached || stopped ? [] : ids.filter((id, i) => !dead.includes(id) && (x[i] <= 0 || x[i] >= 100)), latencyMs: latency, settleMs: slow === undefined ? settle : 0,
       stray: night && best ? night[1] / best.c[1] : null, shift: night && deltaOf(alone(o.target), o.target).duv };
   };
@@ -554,15 +559,14 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
     }
     return result(false, best!.x, d);
   } catch (e) {
-    // Never leave the lamp dark or on a probe step. Also sent when these values should be there
-    // already: that packet may be the one that got lost.
-    const keep = (best as Try | null) ?? { x: up ? start : start.map((v) => round(100 - v)), d: NO_DELTA };
+    // also sent when these values should be there already: that packet may be the one that got lost
+    const last = keep();
     let failed: unknown = null;
-    if (written) await o.lamp.set(toValues(keep.x)).catch((q) => { failed = q; });
+    if (written) await o.lamp.set(toValues(last), toValues(last)).catch((q) => { failed = q; });
     // overexposed, however far it was dimmed
     if (clipped(e)) throw new LampError('bright');
     if (!(e instanceof Stopped)) throw e;
     if (failed) throw failed;
-    return result(true, keep.x, keep.d);
+    return result(true, last, (best as Try | null)?.d ?? NO_DELTA);
   }
 }

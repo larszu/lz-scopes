@@ -38,7 +38,7 @@ import type { Command } from '../server/control.mjs';
 import type { GenConfig } from './audio/dsp/signals';
 import { burstName } from './audio/dsp/s337';
 import { audioPanelSettings, audioRow, audioSourceControls, mountGenerator, setDolbyEDecoder } from './audio/ui';
-import { dolbyEUrl, linkDolbyE } from './audio/dolbyeLink';
+import { dolbyEKey, dolbyEUrl, linkDolbyE } from './audio/dolbyeLink';
 import { setAvPathProvider } from './audio/panels';
 import { setClockHooks } from './clock/panel';
 import { genlockPanelSettings, setGenlockBridge } from './genlock';
@@ -602,6 +602,12 @@ setDolbyEDecoder((origin, pair, bits, programs) => {
   s.connectStream(url, bridgeUrl());
   linkDolbyE(origin, s, pair, bits, () => sources.includes(s) && sources.includes(origin));
 });
+// the detector finds the pair only after the card was drawn: draw the cards again when that changes
+let dolbyESeen = '';
+setInterval(() => {
+  const key = dolbyEKey(sources);
+  if (key !== dolbyESeen) { dolbyESeen = key; renderSources(); }
+}, 1000);
 
 /**
  * A capture device (DeckLink, AJA, NDI, capture card) just went live: the unpinned panels switch to it,

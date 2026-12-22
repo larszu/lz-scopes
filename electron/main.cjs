@@ -160,7 +160,7 @@ async function createWindow() {
     const r = await dialog.showOpenDialog(mainWindow, {
       title: text('mediaFile'),
       properties: ['openFile'],
-      filters: [{ name: text('mediaFilter'), extensions: ['mov', 'mp4', 'm4v', 'mxf', 'mkv', 'avi', 'webm', 'ts', 'm2ts', 'mts', 'y4m', 'yuv', 'braw', 'r3d', 'tif', 'tiff', 'dpx', 'exr', 'png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
+      filters: [{ name: text('mediaFilter'), extensions: ['mov', 'mp4', 'm4v', 'mxf', 'mkv', 'avi', 'webm', 'ts', 'm2ts', 'mts', 'y4m', 'yuv', 'braw', 'r3d', 'wav', 'bwf', 'w64', 'rf64', 'tif', 'tiff', 'dpx', 'exr', 'png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
     });
     if (r.canceled || !r.filePaths[0]) return null;
     try { return addMediaFile(r.filePaths[0]); } catch { return null; }

@@ -6,7 +6,7 @@ import { buildDolbyEHeader, dolbyEPrograms, parseDolbyE } from '../src/audio/dsp
 import { S337Detector, burstName, eac3Extension, emdfPayloadIds, parseDolbyBsi, wordBytes } from '../src/audio/dsp/s337';
 import { AvSyncMeter, matchAv, pathDelays } from '../src/audio/dsp/avsync';
 import { DEFAULT_GEN, ToneGenerator } from '../src/audio/dsp/signals';
-import { pairPcm } from '../src/audio/dolbyeLink';
+import { dolbyEKey, dolbyEPairs, pairPcm } from '../src/audio/dolbyeLink';
 import { ROOM_LAYOUTS, roomLayout, speaker } from '../src/audio/roomPanel';
 import { FFMPEG_LAYOUTS } from '../src/audio/dsp/layouts';
 import { avCodeBits, avCodeCells, avCodeValue, avTone, avUnwrap, readAvCode, readAvTone } from '../server/avcode.mjs';
@@ -302,5 +302,22 @@ describe('room meter layouts (BS.2051, #234)', () => {
     expect(roomLayout(24, '22.2')).toBe('22.2');
     expect(roomLayout(16, '', '22.2')).toBeNull();
     expect(roomLayout(8, '7.1')).toBeNull();
+  });
+});
+
+describe('Dolby E: which sources offer the decoding', () => {
+  const burst = (dataType: number) => ({ pair: 1, bits: 20, dataType, dolbyE: { programs: '5.1+2' } });
+  const src = (kind: string, url: string, types: number[]) =>
+    ({ id: 's1', kind, url, audio: { fs, s337: { result: () => types.map(burst) } } }) as unknown as Parameters<typeof dolbyEPairs>[0];
+  it('streams and files through the bridge, not the browser path', () => {
+    expect(dolbyEPairs(src('stream', 'decklink:0', [28]))).toHaveLength(1);
+    expect(dolbyEPairs(src('file', 'file:mitschnitt.mov', [28]))).toHaveLength(1);
+    expect(dolbyEPairs(src('file', '', [28]))).toHaveLength(0);
+    expect(dolbyEPairs(src('stream', 'decklink:0', [1, 16]))).toHaveLength(0);
+    expect(dolbyEPairs({ ...src('stream', 'x', [28]), audio: null })).toHaveLength(0);
+  });
+  it('the key changes when Dolby E appears', () => {
+    expect(dolbyEKey([src('file', 'file:a.mov', [])])).toBe('');
+    expect(dolbyEKey([src('file', 'file:a.mov', [28])])).toBe('s1/1/20/5.1+2');
   });
 });

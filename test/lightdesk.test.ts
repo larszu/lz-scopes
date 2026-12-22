@@ -261,6 +261,16 @@ describe('Lichtpult: über echtes UDP', () => {
     await last.resume();
     expect(last.status().connected).toBe(false);
   });
+  it('zweimal zugleich verbunden: das letzte gilt, und nichts bleibt offen', async () => {
+    const d = new LightDesk(), listenPort = await freePort(), c = { desk: 'ma3' as const, host: HOME, port: await freePort(), listenPort };
+    await Promise.all([d.connect({ ...c, protect: '1 Thru 4' }), d.connect({ ...c, protect: '1 Thru 8' })]);
+    expect(d.status()).toMatchObject({ connected: true, listening: true, listenError: '', protect: '1 Thru 8' });
+    await d.disconnect();
+    // the port is free again
+    const s = dgram.createSocket('udp4');
+    open.push(s);
+    await new Promise<void>((ok, no) => { s.once('error', no); s.bind(listenPort, () => ok()); });
+  });
   it('sagt, was an den Angaben nicht stimmt', async () => {
     const desk = lightDesk(), cfg = { desk: 'ma3', host: HOME, port: 8000 } as const;
     for (const [bad, code] of [[{ host: 'pult' }, 'host'], [{ port: 0 }, 'port'], [{ prefix: '/gma3' }, 'prefix'], [{ listenPort: 70_000 }, 'listen-port'], [{ protect: 'alle' }, 'protect']] as const) await expect(desk.connect({ ...cfg, ...bad })).rejects.toMatchObject({ code });
@@ -366,11 +376,16 @@ describe('Lichtpult: in der Bridge', () => {
     await call('set', { fixtures: '101', values: at(0), keep: at(55) });
     fire('/lz/stop');
     await vi.waitFor(() => expect(ma.programmer.get(101)).toEqual(at(55)), 6000);
+    // … nor when it comes from Companion
+    await call('set', { fixtures: '101', values: at(0), keep: at(45) });
+    const stop = await fetch(`http://${HOME}:${bridge.port}/api/control`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer geheim' }, body: JSON.stringify({ cmd: 'light.stop' }) });
+    expect(stop.status).toBe(504);
+    await vi.waitFor(() => expect(ma.programmer.get(101)).toEqual(at(45)), 1000);
     studio.state(false);
     await sleep(100);
     fire('/lz/match');
-    await vi.waitFor(() => expect(dialog.got).toEqual(['light.stop', 'light.match']));
-    expect(newest.got).toEqual(['light.stop']);
+    await vi.waitFor(() => expect(dialog.got).toEqual(['light.stop', 'light.stop', 'light.match']));
+    expect(newest.got).toEqual(['light.stop', 'light.stop']);
     // a window that is gone gives back its own lamps, whatever another one is doing
     await call('set', { fixtures: '102', values: at(0), keep: at(20) });
     dialog.state(true, { fixtures: '101' });

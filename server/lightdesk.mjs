@@ -115,6 +115,8 @@ export class LightDesk {
     this.listenError = '';
     this.log = [];
     this.queue = Promise.resolve();
+    /** connecting and disconnecting, one after the other */
+    this.turn = Promise.resolve();
     /** timers of the second sending: fixtures → timer */
     this.again = new Map();
     /** fixtures → messages that put them back while a match has something else on them */
@@ -135,7 +137,16 @@ export class LightDesk {
       held: [...this.held].map(([fixtures, names]) => ({ fixtures, attributes: [...names] })), log: this.log.slice(-60) };
   }
 
-  async connect(c) {
+  /** Two windows, or the start of the bridge and a click: each finds what the one before has left. */
+  inTurn(job) {
+    const p = this.turn.then(job);
+    this.turn = p.then(() => {}, () => {});
+    return p;
+  }
+  connect(c) { return this.inTurn(() => this.open(c)); }
+  disconnect() { return this.inTurn(() => this.close()); }
+
+  async open(c) {
     if (!DESKS.includes(c?.desk)) throw fault('desk', `desk: ${DESKS.join(', ')}`);
     if (!isIp(c.host)) throw fault('host', 'host: IPv4 address of the desk');
     if (!isPort(c.port)) throw fault('port', 'port: 1 … 65535');
@@ -146,7 +157,7 @@ export class LightDesk {
     const protect = c.protect ? parseFixtures(c.protect) : [];
     if (!protect) throw fault('protect', 'protect: numbers and ranges, e.g. 1 Thru 8');
     const last = `${c.desk} ${c.host}`;
-    await this.disconnect();
+    await this.close();
     if (this.last !== last) this.held.clear();
     this.last = last;
     this.out = dgram.createSocket('udp4');
@@ -196,7 +207,7 @@ export class LightDesk {
     });
   }
 
-  async disconnect() {
+  async close() {
     await this.restore();
     for (const t of this.again.values()) clearTimeout(t);
     this.again.clear();

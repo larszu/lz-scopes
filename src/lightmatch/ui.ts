@@ -186,8 +186,11 @@ export function openLampMatch(host: LampMatchHost, command = false) {
   const at = (e: PointerEvent): [number, number] => { const r = view.getBoundingClientRect(); return [Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))]; };
   let drag: [number, number] | null = null, warned = false;
   const placed = () => { remember(); if (warned !== moved()) render(); };
-  view.addEventListener('pointerdown', (e) => { if (busy) return; drag = at(e); view.setPointerCapture(e.pointerId); });
+  view.addEventListener('pointerdown', (e) => { if (busy || e.button !== 0) return; drag = at(e); view.setPointerCapture(e.pointerId); });
+  view.addEventListener('pointercancel', () => { drag = null; });
   view.addEventListener('pointermove', (e) => {
+    // the button came up elsewhere, over a menu for example
+    if (!e.buttons) drag = null;
     if (!drag || busy) return;
     const [x, y] = at(e), w = Math.abs(x - drag[0]), hh = Math.abs(y - drag[1]);
     if (w > 0.02 && hh > 0.02) setPatch([Math.min(x, drag[0]), Math.min(y, drag[1]), w, hh]);

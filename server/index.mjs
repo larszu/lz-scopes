@@ -1400,9 +1400,7 @@ const lightDesk = () => (LIGHTDESK ??= new LightDesk({
     const lock = sperre('abgleich'), v = validateCommand(raw);
     if (lock) throw new Error(lock.message);
     if (!v.ok) throw new Error(v.error);
-    const r = await sendToApp(v.command);
-    // a window that hangs cannot put its lamps back
-    if (!r.ok && v.command.cmd === 'light.stop') await LIGHTDESK?.restore();
+    const r = await commandApp(v.command);
     if (!r.ok) throw new Error(r.error);
   },
 }));
@@ -2079,6 +2077,13 @@ export function sendToApp(command, timeoutMs = ANSWER_MS[command.cmd] ?? 4000, w
   });
 }
 
+/** … and Stop reaches the lamps in any case: a window that hangs cannot put them back. */
+async function commandApp(command, win = '') {
+  const reply = await sendToApp(command, undefined, win);
+  if (command.cmd === 'light.stop' && !reply.ok && (!win || reply.status === 504)) await LIGHTDESK?.restore();
+  return reply;
+}
+
 async function runControl(raw) {
   // remote control (control API, Bitfocus Companion) is Pro
   const lock = sperre('companion');
@@ -2093,7 +2098,7 @@ async function runControl(raw) {
   }
   // `window` picks the target window of the app and is not part of the command the window sees
   const { window: win = '', ...command } = v.command;
-  const reply = await sendToApp(command, undefined, win);
+  const reply = await commandApp(command, win);
   const state = win ? states.get(targetWindow(win)) ?? null : controlState();
   return { status: reply.ok ? 200 : reply.status ?? 422, body: { ok: reply.ok, ...(reply.error ? { error: reply.error } : {}), ...(reply.result !== undefined ? { result: reply.result } : {}), state, ...(win ? { window: win } : {}) } };
 }

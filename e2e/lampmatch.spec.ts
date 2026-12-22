@@ -106,6 +106,12 @@ test('Lampen angleichen: vom Pult gestartet, Kamera misst, nur die eigenen Leuch
     // the camera is there: it is chosen, and its white is the target without a measurement
     await expect(dlg.getByRole('combobox', { name: 'Messen mit' })).toHaveValue(cam.id);
     await expect(dlg.getByText('Referenz: Kamera-Weiß')).toBeVisible();
+    // a click puts the measuring area there, a right click does not
+    const patch = () => page.evaluate(() => (JSON.parse(localStorage.getItem('lz-scopes.lampmatch') ?? '{}') as { view?: { patch: number[] } }).view?.patch[0] ?? null);
+    await dlg.locator('.lm-view').click({ button: 'right', position: { x: 8, y: 8 } });
+    expect(await patch()).toBeNull();
+    await dlg.locator('.lm-view').click();
+    expect(await patch()).toBeCloseTo(0.44, 1);
     await dlg.getByLabel('IP-Adresse des Pults').fill('127.0.0.1');
     await dlg.getByLabel('OSC-Port des Pults').fill(String(ma.address().port));
     await dlg.getByLabel('Geschützte Leuchten').fill('1 Thru 8');

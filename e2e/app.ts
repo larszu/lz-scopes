@@ -152,6 +152,8 @@ async function plainElectron(o: { executablePath?: string; args: string[]; cwd: 
   const browser = await chromium.connectOverCDP(await url('DevTools'), { noDefaults: true });
   return {
     evaluate, process: () => p,
+    // for a test that watches the app end by itself: Node does not end while the inspector is attached
+    release: async () => { await browser.close().catch(() => {}); node.close(); },
     firstWindow: () => until(() => browser.contexts()[0]?.pages()[0], 120_000, 'Fenster'),
     close: async () => {
       const late = setTimeout(() => p.kill('SIGKILL'), 60_000);

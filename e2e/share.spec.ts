@@ -178,7 +178,9 @@ test.describe('verdeckte Fenster', () => {
     expect(await outputs(a)).toHaveLength(1);
     const p = a.app.process();
     const gone = new Promise<void>((ok) => { p.once('exit', () => ok()); });
-    await a.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('view='))!.close(); }).catch(() => {});
+    // closed a moment later, once the test has let go: an attached inspector alone would keep the process waiting
+    await a.app.evaluate(({ BrowserWindow }) => { setTimeout(() => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('view='))!.close(), 2000); });
+    await (a.app as unknown as { release: () => Promise<void> }).release();
     await Promise.race([gone, new Promise((_, fail) => { setTimeout(() => fail(new Error('App läuft nach dem Schließen des Hauptfensters weiter')), 30_000); })]);
   });
 });

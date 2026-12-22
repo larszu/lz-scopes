@@ -5,9 +5,11 @@ Notes for the next release (not published; copy to `docs/releases/<tag>.md` when
 - **The window no longer stands still when the first picture appears on slow graphics.** Without a graphics card (remote desktop, virtual machine) the picture view took up to 18 seconds to prepare on one processor core, and the whole window waited for it. It now takes about one second.
 - **Scopes come back after a graphics driver reset.** They used to stay black until the app was restarted.
 - **Licence window:** “Buy Pro” appears only once the shop is open. Until then all functions stay unlocked.
+- **A/V offset:** pictures missing on a busy computer no longer shift the measured flash by tens of milliseconds.
 
 ## Deutsch
 
 - **Das Fenster steht beim ersten Bild auf langsamer Grafik nicht mehr still.** Ohne Grafikkarte (Fernzugriff, virtuelle Maschine) brauchte die Bildansicht auf einem Prozessorkern bis zu 18 Sekunden Vorbereitung, und das ganze Fenster wartete darauf. Jetzt ist es rund eine Sekunde.
 - **Die Scopes kommen nach einem Reset des Grafiktreibers zurück.** Bisher blieben sie schwarz, bis die App neu gestartet wurde.
 - **Lizenzfenster:** „Pro kaufen“ erscheint erst, wenn der Shop geöffnet ist. Bis dahin bleiben alle Funktionen frei.
+- **A/V-Versatz:** Fehlen auf einem ausgelasteten Rechner Bilder, verschiebt das den gemessenen Blitz nicht mehr um Dutzende Millisekunden.

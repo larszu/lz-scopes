@@ -43,6 +43,7 @@ export default {
   'shplay.who.presenter': 'Presenter:',
   'shplay.who.operator': 'Camera:',
   'shplay.who.you': 'You:',
+  'shplay.fingers': 'Push on the left of the picture to walk, swipe on the right to look around. At the desk tap keys and drag controls.',
   'shplay.k.walk': 'Walk, mouse to look around',
   'shplay.k.run': 'Run',
   'shplay.k.use': 'Use, sit down, take',

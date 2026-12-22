@@ -44,6 +44,7 @@ export default {
   'shplay.who.presenter': 'Moderation:',
   'shplay.who.operator': 'Kamera:',
   'shplay.who.you': 'Du:',
+  'shplay.fingers': 'Links im Bild schieben: laufen. Rechts wischen: umsehen. Am Pult Tasten antippen und Regler ziehen.',
   'shplay.k.walk': 'Laufen, Maus zum Umsehen',
   'shplay.k.run': 'Rennen',
   'shplay.k.use': 'Benutzen, hinsetzen, nehmen',

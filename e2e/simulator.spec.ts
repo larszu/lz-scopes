@@ -288,7 +288,13 @@ test('Spiel: auf dem Laptop läuft das echte LZ Scopes mit dem geschalteten Sign
   await app.waitForFunction(() => document.querySelectorAll('canvas').length > 1, null, { timeout: 120_000 });
   // the frame answers to its own name on the bridge, not to that of the main window
   expect(new URL(app.url()).searchParams.get('window')).toBe('simulator');
-  await expect(app.locator('body')).toContainText(/CAM|SHADING/, { timeout: 60_000 });
+  await expect(app.locator('body')).toContainText(/960×540\s*SDI/, { timeout: 60_000 });
+  // a press on the iris lever of another camera, and LZ Scopes gets the picture of that one
+  await app.evaluate(() => { const w = window as unknown as { got: string }; addEventListener('message', (e) => { if (e.data?.lz === 'frame') w.got = e.data.name; }); });
+  const measured = () => app.evaluate(() => (window as unknown as { got?: string }).got);
+  await sit(page, 'shading'); await press(page, 'rcp/iris:cam4');
+  await expect.poll(measured).toContain('4');
+  await sit(page, 'laptop');
   await page.screenshot({ path: join(SHOTS, 'game-laptop.png') });
   expect(errors).toEqual([]);
   await ctx.close();

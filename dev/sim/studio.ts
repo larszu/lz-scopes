@@ -8,6 +8,8 @@ import { newMixer } from '../../src/simulator/devices/mixer';
 import { newRouter } from '../../src/simulator/devices/router';
 import { createFeeds, screenMaterial, type Concert } from '../../src/simulator/feeds';
 import { createPeople } from '../../src/simulator/people';
+import { clipped, level } from '../../src/simulator/judge';
+import { CHART_LIN, GREY_CARD } from '../../src/simulator/scene';
 import { createStudio } from '../../src/simulator/studio';
 
 const q = new URLSearchParams(location.search), renderer = new WebGLRenderer({ antialias: true }); renderer.toneMapping = NeutralToneMapping; renderer.shadowMap.enabled = true; document.body.append(renderer.domElement);
@@ -43,4 +45,7 @@ async function parity(set: Partial<GameState['ccu']['cam1']>) {
   for (let i = 0; i < want.length; i += 4) for (let c = 0; c < 3; c++) { const d = got[i + c] - want[i + c]; hist[d] = (hist[d] ?? 0) + 1; sum += d; n++; if (Math.abs(d) > Math.abs(worst[0])) worst = [d, got[i + c], want[i + c], c]; }
   run = true; return { hist, mean: sum / n, worst };
 }
-Object.assign(window, { bench: { s, studio, feeds, show, parity, light, ms: () => [...ms].sort((a, b) => a - b)[ms.length >> 1], calls: () => renderer.info.render.calls, area: (c: CamId, a: 'skin') => studio.area(c, a) } });
+/** Levels of all areas in all cameras with the panels as they are. */
+async function levels() { const out: Record<string, Record<string, string>> = {}; for (const c of CAMS) { const data = await feeds.read(c), pic = { data, w: FEED_W, h: FEED_H }; out[c] = { clip: (100 * clipped(pic)).toFixed(2) }; for (const a of ['white', 'grey', 'black', 'card', 'skin', 'window'] as const) { const r = studio.area(c, a), l = r && level(pic, r); if (l) out[c][a] = `${[l.r, l.g, l.b].map((x) => x.toFixed(1)).join('/')} Y${l.y.toFixed(1)} @${r!.map((x) => x.toFixed(2)).join(',')}`; } } return out; }
+const ref = (lin: readonly number[]) => { const o = renderCamera({ id: 'studio', w: 1, h: 1, data: Float32Array.from(lin) }, { controls: { ...NEUTRAL }, bias: {}, matrix: MATRIX.A, light: DAY }); return [o[0], o[1], o[2]].map((x) => ((x / 255) * 100).toFixed(1)).join('/'); };
+Object.assign(window, { bench: { levels, refs: () => ({ white: ref(CHART_LIN[18]), grey: ref(CHART_LIN[21]), black: ref(CHART_LIN[23]), card: ref([GREY_CARD, GREY_CARD, GREY_CARD]) }), s, studio, feeds, show, parity, light, ms: () => [...ms].sort((a, b) => a - b)[ms.length >> 1], calls: () => renderer.info.render.calls, area: (c: CamId, a: 'skin') => studio.area(c, a) } });

@@ -19,8 +19,6 @@ export interface MenuState {
   frozen: boolean;
   layout: string;
   layouts: [key: string, label: string][];
-  theme: string;
-  themes: [id: string, label: string][];
   stage: string;
   stages: [id: string, label: string][];
   scopes: [id: string, label: string][];
@@ -47,7 +45,6 @@ export interface MenuActions {
   freeze: () => void;
   stageNext: () => void;
   stage: (id: string) => void;
-  theme: (id: string) => void;
   fullscreen: () => void;
   addSource: (kind: string) => void;
   output: () => void;
@@ -129,7 +126,6 @@ export function buildMenu(s: MenuState): TopMenu[] {
           ...s.stages.map(([id, l]): MenuItem => ({ id: `stage:${id}`, label: l, type: 'radio', checked: s.stage === id })),
           sep(), { id: 'stage:next', label: t('menu.stageNext'), accel: 'C' },
         ] },
-        { label: t('menu.theme'), type: 'submenu', submenu: s.themes.map(([id, l]): MenuItem => ({ id: `theme:${id}`, label: l, type: 'radio', checked: s.theme === id })) },
         sep(),
         { id: 'fullscreen', label: t('menu.fullscreen'), accel: 'F' },
         ...extras('view'),
@@ -217,7 +213,6 @@ export function dispatch(id: string, a: MenuActions) {
     case 'solo': return a.exitSolo();
     case 'freeze': return a.freeze();
     case 'stage': return arg === 'next' ? a.stageNext() : a.stage(arg);
-    case 'theme': return a.theme(arg);
     case 'fullscreen': return a.fullscreen();
     case 'source': return a.addSource(arg);
     case 'output': return has ? a.outputPattern() : a.output();

@@ -3,9 +3,11 @@
 // on, with a target chosen, do pointer drags on these scopes send anything. A stop button puts
 // back every value the session changed.
 
+import { movable } from '../ui/movable';
 import { channelLayout, isWaveform, plotRect, waveLevel, type ScopeType } from '../graticule';
 import { contentRect, waveRangeOf, type PanelState } from '../panel';
 import type { Source } from '../sources';
+import { AiShading } from './mcp';
 import { AutoLink } from './link';
 import { COMPANION, DEFAULT_CHOICE, LOCAL, MANUAL, choiceFromUrl, fetchFound, keyOf, nmosAvailable, urlFor, type Choice, type FoundBridge } from './connect';
 import {
@@ -13,6 +15,7 @@ import {
   type Channel, type Paint, type PaintField,
 } from './model';
 import { ShadingSim, SIM_URL } from './sim';
+import { t } from '../i18n';
 import { T } from './text';
 import { cameraDataRows } from './guide';
 import { cameraDataLabels, setLiveCamera, setLiveTrigger } from './live';
@@ -20,6 +23,7 @@ import { LUMA } from '../color';
 import { traceLevels } from '../ghost';
 import { LOOP_DEFAULTS, converged, loopErrors, loopStep, worstError } from '../match/loop';
 import { button, checkbox, disclosure, h, hint, iconButton, link, restoreFocus, select, textInput } from '../ui';
+import { gesperrtFunktion, gesperrtText } from '../lizenz';
 
 const BRIDGE_DOWNLOAD = 'https://github.com/larszu/lz-camera-bridge/releases';
 
@@ -48,6 +52,7 @@ interface Gesture {
 }
 
 export interface ShadingHost {
+  sources?(): Source[];
   /** create (or find) the simulator source and show it in the panels */
   simSource(): Source;
   panelSource(p: PanelState): Source | null;
@@ -87,10 +92,13 @@ export class ShadingControl {
   atTop = false;
   open = false;
   readonly link: AutoLink;
+  private ai: AiShading;
   private sim: ShadingSim | null = null;
   private dirty = new Set<PaintField>();
+  get pendingPaint() { return this.dirty.size > 0; }
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private bar: HTMLElement;
+  private resetPlacement: () => void;
   private version = 0;
   /** closed loop running (#150); set false to stop it after the current step */
   looping = false;
@@ -104,6 +112,8 @@ export class ShadingControl {
       if (typeof s.localNmos === 'number') this.localNmos = s.localNmos;
       this.atTop = s.atTop === true;
     } catch { /* defaults */ }
+    this.ai = new AiShading(this, host.sources ?? (() => []));
+    window.setInterval(() => this.ai.refresh(), 1000);
     this.link = new AutoLink(() => this.bridgeUrl, () => { this.noteBridgeInfo(); this.syncFromBridge(); this.render(); }, () => this.scopesHttp());
     setLiveCamera(() => {
       if (typeof this.target !== 'number') return null;
@@ -119,6 +129,7 @@ export class ShadingControl {
     });
     this.bar = h('div', { class: 'shading-bar hidden', role: 'region', 'aria-label': 'Touch Shading' });
     mount.append(this.bar);
+    this.resetPlacement = movable(this.bar, '.sh-heading', 'shading');
     // Esc in the bar closes it like ✕ (while a finger is down Esc stays the emergency stop below)
     this.bar.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || (this.active && this.touched.size)) return;
@@ -157,16 +168,19 @@ export class ShadingControl {
   }
 
   /** Scopes → Cameras …, and the button in the bar */
-  async openCameras() {
+  async openCameras(add = false) {
     await this.ensureBridge();
     const cm = this.link.companion;
+    // Free/Pro: cameras through Companion are Pro (companion), through the LZ Camera Bridge too (camera-bridge)
+    const pf = cm ? 'companion' : 'camera-bridge';
+    if (gesperrtFunktion(pf)) { this.host.hud(gesperrtText(pf)); return; }
     if (cm) {
       const { openCompanionDialog } = await import('./companionDialog');
       openCompanionDialog(cm, this.scopesHttp(), (n) => { if (!this.open) this.toggleBar(true); void this.setTarget(n); });
       return;
     }
     const { openCameraDialog } = await import('./cameras');
-    openCameraDialog(this.link, (n) => { if (!this.open) this.toggleBar(true); void this.setTarget(n); });
+    openCameraDialog(this.link, (n) => { if (!this.open) this.toggleBar(true); void this.setTarget(n); }, add);
   }
 
   private builtInText() {
@@ -179,6 +193,7 @@ export class ShadingControl {
   toggleBar(force?: boolean) {
     const was = this.open;
     this.open = force ?? !this.open;
+    if (!this.open) { if (this.active) this.deactivate(); this.ai.reset(); }
     this.watchFound(this.open);
     if (this.open && (this.choice.bridge === LOCAL || this.link.status === 'off')) void this.ensureBridge();
     this.render();
@@ -212,6 +227,7 @@ export class ShadingControl {
   }
 
   private reconnect() {
+    this.ai.reset();
     this.persist();
     this.link.disconnect();
     if (this.bridgeUrl) this.link.connect();
@@ -221,7 +237,7 @@ export class ShadingControl {
   /** open state of the "Bridge" section survives re-rendering (every status change redraws the bar) */
   private moreOpen = false;
   private moreSection(connect: HTMLElement): HTMLElement {
-    const d = disclosure('Bridge', [connect, hint(T.help(LIMITS.step, LIMITS.span))], { cls: 'shading-more', open: this.moreOpen });
+    const d = disclosure(t('shading.connectionOptions'), [connect, hint(T.help(LIMITS.step, LIMITS.span))], { cls: 'shading-more', open: this.moreOpen });
     d.addEventListener('toggle', () => { this.moreOpen = (d as HTMLDetailsElement).open; });
     return d;
   }
@@ -279,10 +295,12 @@ export class ShadingControl {
 
   async setTarget(t: Target | null) {
     if (this.active) this.deactivate();
+    this.ai.reset();
     this.target = t;
+    this.message = '';
     if (t === 'sim') {
       const src = this.host.simSource();
-      this.sim ??= new ShadingSim(src);
+      if (this.sim?.source !== src) this.sim = new ShadingSim(src);
       if (!this.sim.paint.saturation) await this.sim.start(NEUTRAL_PAINT);
     }
     this.render();
@@ -301,6 +319,7 @@ export class ShadingControl {
   }
 
   deactivate() {
+    this.ai.reset();
     this.looping = false;
     this.flush();
     this.active = false;
@@ -328,6 +347,15 @@ export class ShadingControl {
     for (const f of Object.keys(prev) as PaintField[]) { this.cur[f] = prev[f]; this.dirty.add(f); }
     this.why = 'undo';
     this.flush();
+    this.bump();
+  }
+
+  /** The bridge accepted the outgoing message. Share session limits, undo and stop with gestures. */
+  acceptAiStep(field: PaintField, value: number) {
+    this.cur[field] = value;
+    this.touched.add(field);
+    if (this.target === 'sim') this.sim?.set(this.cur);
+    this.host.recordEvent?.('paint', { target: this.target, by: 'mcp', values: { [field]: value } });
     this.bump();
   }
 
@@ -642,34 +670,45 @@ export class ShadingControl {
     // no camera reachable yet: the way there, step by step, instead of an empty target list
     const ready = this.link.status === 'open' && cams.length > 0;
     const viaCompanion = this.choice.bridge === COMPANION;
-    const setup = !ready && this.target !== 'sim' ? h('div', { class: 'shading-setup', 'data-shading-setup': '' },
-      h('strong', {}, T.setupTitle),
-      viaCompanion ? h('ol', {},
-        h('li', {}, T.setupCompanion, ' ', button(T.companionModules, () => { void this.openCameras(); }, { small: true, attrs: { 'data-shading-cameras': '' } })),
-        h('li', {}, T.setupStep3, connect),
-        h('li', {}, T.setupStep4)) : h('ol', {},
-        this.builtIn
-          ? h('li', {}, T.setupStep1Desktop, h('div', { class: `shading-link ${this.builtIn.state === 'running' || this.builtIn.state === 'external' ? 'open' : ''}`, role: 'status' }, this.builtInText()))
-          : h('li', {}, T.setupStep1, ' ', link(BRIDGE_DOWNLOAD, T.setupDownload)),
-        h('li', {}, T.setupStep2App, ' ', button(T.camMenu, () => { void this.openCameras(); }, { small: true, disabled: this.link.status !== 'open', attrs: { 'data-shading-cameras': '' } })),
-        h('li', {}, T.setupStep3, connect),
-        h('li', {}, T.setupStep4)),
-      button(T.setupSim, () => { void this.setTarget('sim'); }, { attrs: { class: 'btn', 'data-shading-sim': '' } })) : null;
+    const chosen = this.target !== null;
+    const setup = !chosen ? h('div', { class: 'sh-start', 'data-shading-setup': '' },
+      h('div', { class: 'sh-buttons' },
+        !ready ? button(viaCompanion ? T.companionModules : t('shading.cam.add'), () => { void this.openCameras(true); },
+          { variant: 'primary', disabled: !viaCompanion && this.link.status !== 'open', attrs: { 'data-shading-cameras': '' } }) : null,
+        button(t('shading.trySim'), async () => {
+          await this.setTarget('sim');
+          if (this.open && this.target === 'sim' && !this.active) this.activate();
+        }, { attrs: { 'data-shading-sim': '' } })),
+      viaCompanion ? hint(T.setupCompanion) : this.builtIn && this.choice.bridge === LOCAL
+        ? h('div', { class: 'shading-link', role: 'status' }, this.builtInText())
+        : !ready && !desktopBridge() ? h('span', { class: 'hint' }, T.setupStep1, ' ', link(BRIDGE_DOWNLOAD, T.setupDownload)) : null) : null;
     const arm = checkbox(this.active, h('span', {}, T.active), (on) => (on ? this.activate() : this.deactivate()), '', { 'data-shading-active': '' });
     arm.classList.add('shading-arm');
-    b.replaceChildren(
-      arm,
-      targetSel,
-      ...(ready ? [button(T.camMenu, () => { void this.openCameras(); }, { title: T.camMenuTitle, attrs: { class: 'btn', 'data-shading-cameras': '' } })] : []),
-      button(T.undo, () => this.undo(), { title: T.undoTitle, disabled: !this.undoStack.length || !this.active, attrs: { class: 'btn shading-undo' } }),
-      button(this.looping ? T.loopStop : T.loop, () => { void this.matchToReference(); }, { title: T.loopTitle, disabled: this.target === null, attrs: { class: 'btn shading-loop', 'data-shading-loop': '' } }),
-      button(T.stop, () => this.emergencyStop(), { title: T.stopTitle, attrs: { class: 'btn shading-stop', 'data-shading-stop': '' } }),
-      this.valuesEl,
-      ...(setup ? [setup] : [this.moreSection(connect)]),
-      h('span', { class: 'shading-msg', 'data-shading-msg': '', role: 'status' }, this.message),
-      iconButton('⇅', T.moveBar, () => { this.atTop = !this.atTop; this.persist(); this.render(); }),
-      iconButton('✕', T.close, () => { if (this.active) this.deactivate(); this.toggleBar(false); }),
-    );
+    const quick = button(t('cm.quick'), async () => {
+      if (this.active) this.deactivate();
+      const { quickMatch } = await import('../colormatch/quick');
+      quickMatch({ sources: this.host.sources ?? (() => []), link: this.link }, typeof this.target === 'number' ? this.target : undefined, this.host.loopPair?.());
+    }, { variant: 'primary', disabled: this.looping, attrs: { 'data-shading-chart': '' } });
+    b.replaceChildren(...[
+      h('div', { class: 'sh-heading', title: t('shading.drag') },
+        h('strong', {}, 'Touch Shading'),
+        iconButton('⇅', T.moveBar, () => { this.resetPlacement(); this.atTop = !this.atTop; this.persist(); this.render(); }),
+        iconButton('✕', T.close, () => this.toggleBar(false))),
+      h('div', { class: 'sh-step', 'data-shading-step': '' },
+        h('strong', {}, t(this.active ? 'shading.stepLive' : chosen ? 'shading.stepArm' : 'shading.stepTarget')),
+        hint(t(this.active ? 'shading.gestureHint' : chosen ? 'shading.armHint' : 'shading.targetHint'))),
+      h('div', { class: 'sh-target' }, targetSel,
+        ready ? button(T.camMenu, () => { void this.openCameras(); }, { title: T.camMenuTitle, attrs: { 'data-shading-cameras': '' } }) : null),
+      setup,
+      chosen ? h('div', { class: 'sh-buttons' }, arm,
+        this.active ? button(T.undo, () => this.undo(), { title: T.undoTitle, disabled: !this.undoStack.length, attrs: { class: 'btn shading-undo' } }) : null,
+        this.active ? button(T.stop, () => this.emergencyStop(), { title: T.stopTitle, attrs: { class: 'btn shading-stop', 'data-shading-stop': '' } }) : null) : null,
+      h('span', { class: ['shading-msg', this.message === T.simNote ? 'simulation' : ''], 'data-shading-msg': '', role: 'status' }, this.message),
+      chosen ? this.ai.controls() : null, chosen ? this.valuesEl : null,
+      h('div', { class: 'sh-buttons' }, quick,
+        chosen ? button(this.looping ? T.loopStop : t('cm.level'), () => { void this.matchToReference(); }, { title: T.loopTitle, attrs: { class: 'btn shading-loop', 'data-shading-loop': '' } }) : null),
+      this.moreSection(connect),
+    ].filter(child => child !== null));
     this.renderValues();
   }
 }

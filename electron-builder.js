@@ -33,7 +33,7 @@ const basis = {
   productName: 'LZ Scopes',
   copyright: `Copyright © ${year} Lars Zumpe`,
   publish: [{ provider: 'github', owner: 'larszu', repo: 'lz-scopes', releaseType: 'release' }],
-  files: ['dist/**/*', 'server/**/*', 'electron/**/*', 'licenses/**/*', 'helpers/bin/**/*', 'package.json', ...ARGYLL_EXCLUDE],
+  files: ['dist/**/*', 'server/**/*', 'mcp/server.mjs', 'electron/**/*', 'licenses/**/*', 'helpers/bin/**/*', 'package.json', ...ARGYLL_EXCLUDE],
   // The packaged package.json must NOT say `type: module` (cable-planner v0.1.1
   // crashed on exactly that: the @electron/universal entry shim is CommonJS).
   // `.mjs` files (server/) stay ESM by extension, electron/main.cjs is CommonJS.

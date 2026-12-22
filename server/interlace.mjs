@@ -4,7 +4,7 @@
 // de-interlacing (the default) the bridge keeps them woven and scales each field on its own
 // (swscale `interl=1`), so no line of one field is mixed into the other and every scope value
 // still belongs to one field (docs/research/frame-integrity.md). With de-interlacing on, ffmpeg's
-// bwdif makes one progressive picture per frame: the lines of the second field are interpolated
+// bwdif makes one progressive picture per frame or per field. Missing lines are interpolated
 // from the first field and its neighbours in time (w3fdif/yadif family), so values in moving areas
 // are no longer signal values. Static areas keep their lines.
 //
@@ -29,7 +29,7 @@ export const FIELD_CHOICES = ['auto', 'progressive', 'tff', 'bff'];
 export function interlaceOptions(params) {
   const get = (k) => (typeof params?.get === 'function' ? params.get(k) : params?.[k]) ?? '';
   const field = get('field');
-  return { field: FIELD_CHOICES.includes(field) ? field : 'auto', deint: get('deint') === '1' };
+  return { field: FIELD_CHOICES.includes(field) ? field : 'auto', deint: get('deint') === '2' ? 'fields' : get('deint') === '1' };
 }
 
 /** ffprobe field_order → 'tff' | 'bff', null for progressive or unknown. */
@@ -57,19 +57,27 @@ export function interlacePlan(detected, opts = { field: 'auto', deint: false }) 
   const forced = field !== 'auto' && fields !== (detected ?? null);
   const interlaced = !!fields;
   const deinterlace = interlaced && !!opts.deint;
-  // mode=send_frame: one picture per frame, the frame rate stays; deint=all: also frames the
+  const perField = deinterlace && opts.deint === 'fields';
+  // Use explicit parity and deint=all for frames the
   // decoder does not flag (raw helper input carries no flags), parity explicit for the same reason
-  const filter = deinterlace ? `bwdif=mode=send_frame:parity=${fields}:deint=all` : '';
-  return { interlaced, fields, detected: detected ?? null, forced, deinterlace, filter, interl: interlaced && !deinterlace };
+  const filter = deinterlace ? `bwdif=mode=${perField ? 'send_field' : 'send_frame'}:parity=${fields}:deint=all` : '';
+  return { interlaced, fields, detected: detected ?? null, forced, deinterlace, perField, filter, interl: interlaced && !deinterlace };
 }
 
 /** Fields for the info message: what the client shows on the card and in the readouts. */
 export function interlaceInfo(plan) {
   return {
     ...(plan.interlaced ? { interlaced: true, fields: plan.fields } : {}),
+    ...(plan.perField ? { perField: true } : {}),
     ...(plan.deinterlace ? { deinterlaced: true } : {}),
     // what the source itself reports, so the card can show it next to "auto"
     ...(plan.detected ? { sourceFields: plan.detected } : {}),
     ...(plan.forced ? { fieldsForced: true } : {}),
   };
+}
+
+/** The preview cap never changes the acquisition clock or the recording cadence. */
+export function scanRates(plan, sourceFps = 0, cap = 0) {
+  const full = (sourceFps || 0) * (plan.perField ? 2 : 1);
+  return { sourceFps, full, preview: cap > 0 && (!full || cap < full) ? cap : full };
 }

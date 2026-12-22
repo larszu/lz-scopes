@@ -1,3 +1,4 @@
+import { ycbcr as probeYcbcr } from './color';
 import './vendor/dockview.css';
 import {
   $, button, checkbox, chip, field, filePicker, groupedSelect, h, hint, iconButton, download, modal, numberInput, openModal, popover, dropMenu, row,
@@ -5,7 +6,8 @@ import {
 } from './ui';
 import { groupSources, shortFormat, sourceGroup, type SourceGroup } from './sourceList';
 import './style.css';
-import { DEFAULT_SCHEME, DEFAULT_THEME, SCHEMES, THEMES, applyScheme, applyTheme, currentSignet, isScheme, isTheme, type SchemePref, type UiTheme } from './theme';
+import { symbolIcon } from './ui/icons';
+import { SIGNET, neutralInterface } from './theme';
 import { DISPLAY_LABELS, FALSE_COLOR_PRESETS, falseColorName, GAMUTS, HDR_PREVIEW_LABELS, HLG_PEAKS, HLG_SURROUND_REF, LUMA, detectDisplay, setHlgSurround, transferLabel, type DisplaySpace, type GamutId, type HdrPreview } from './color';
 import { CAMERA_GAMUTS, LOG_CURVES } from './camera';
 import {
@@ -16,15 +18,18 @@ import { LUT_EXTENSIONS, LUTS, addLutFile, ensureLut, lutListeners, recentLuts }
 import { BBC_LUTS, BBC_LUT_REPO, LUT_SOURCES, bbcLutMismatch, bbcLutName, loadBbcLut, type BbcLut } from './lutLibrary';
 import { CHANNEL_PAIRS, DIAMOND_SPLIT, DIAMOND_ZOOMS, SCOPE_LABELS, diamondZoomView, parseScopeMenu, type DiamondZoom, scopeMenu, scopeMenuValue, isAudio, isWaveform, plotRect, vectorBands, type ScopeType, type Unit, type VectorTarget, WAVE_ZOOM_LABELS, channelsOf, waveLevel, type WaveZoom } from './graticule';
 import { inBox, legendPosAt, nearSplit, splitAt, splitPos } from './overlayDrag';
-import { DEFAULT_SKIN, ROI_CLOSE, contentRect, legendBoxes, defaultPanel as panel, drawPanel, frameSamples, panelSignature, resetFocusPeak, skinSources, chartSources, driftSources, tilePlan, panelView, is3d, rotate3d, roiCloseBox, setPanelView, viewLimits, waveRangeOf, type DrawOptions, type PanelState, type Tint } from './panel';
+import { DEFAULT_SKIN, ROI_CLOSE, contentRect, panelFrame, legendBoxes, defaultPanel as panel, drawPanel, frameSamples, panelSignature, resetFocusPeak, skinSources, chartSources, driftSources, tilePlan, panelView, is3d, rotate3d, roiCloseBox, setPanelView, viewLimits, waveRangeOf, type DrawOptions, type PanelState, type Tint } from './panel';
 import { attachGestures, onChip } from './gestures';
 import { IDENTITY, classifyWheel, isIdentity, zoomLabel } from './view';
 import type { OutputHost, OutputWindowApi } from './outputView';
 import { defaultScene, findScene, newId, sanitizeScenes, type OverlayScene } from './scene';
+import { parseNdiMeta } from './ndiMeta';
+import { measureEdges, type Blanking, type Edges } from './blanking';
 import { connectRemote } from './remote';
 import { qcReportHtml, qcSqlitePayload } from './qcreport';
-import { DEFAULT_ALARM, DEFAULT_QC, QC_LABELS, QC_TYPES, evaluate as evaluateQc, frameFingerprint, qcLog, toCsv, type AlarmSettings, type QcSettings } from './qclog';
+import { DEFAULT_ALARM, DEFAULT_QC, QC_LABELS, QC_TYPES, evaluate as evaluateQc, frameFingerprint, qcLog, toCsv, type AlarmSettings, type QcSettings, type QcType } from './qclog';
 import { GRIDS } from './history';
+import { pixelProbes, nearestProbe, type SavedProbe } from './probes';
 import { STRIP_COUNTS, STRIP_STEPS, stripOpts } from './strip';
 import { CUBE_SPACE_LABELS, DEFAULT_CUBE, type CubeSettings, type CubeSpace } from './cube';
 import { DEFAULT_SURFACE, SURFACE_RES, TOP_VIEW, type SurfaceAxis, type SurfaceSettings } from './hecto';
@@ -68,6 +73,7 @@ import { gsSettingsRows, zoneSettingsRows } from './greenscreen/ui';
 import { isZoneMode } from './greenscreen/zones';
 import { GREEN_DEFAULT } from './match/core';
 import { greenSettings, matchPanelSettings, targetEditor, type MatchUi } from './match/ui';
+import { beobachte, funktionFuerScope, gesperrtFunktion, gesperrtKurz, gesperrtText, initLizenz, openLizenzDialog, proAttr, proLabel, proMarke } from './lizenz';
 import { openChartCorners } from './match/chartUi';
 import { bindBridgeField, normaliseBridge } from './bridgeField';
 import { streamRoute } from './streamRoute';
@@ -111,7 +117,10 @@ declare const __APP_VERSION__: string | undefined;
 // ---------------------------------------------------------------- state
 
 type PatternState = Source['pattern'];
+interface NdiPreset { name:string; width:number; source?:string; solo?:number }
+type NdiSlot = 'clean' | 'scopes';
 interface Persisted {
+  ndi?: Partial<Record<NdiSlot,NdiPreset>>;
   layout: string; panels: PanelState[]; unit: Unit; tint: Tint; falsePreset: string;
   zebra: number; zebraLow: number; maxSamples: number; bridge: string; sidebar: boolean;
   skin: SkinRange; display: 'auto' | DisplaySpace;
@@ -121,10 +130,6 @@ interface Persisted {
   hdrPreview?: HdrPreview;
   /** surround luminance of the room in cd/m² for the HLG system gamma (#201, BT.2390 §6.2) */
   surround?: number;
-  /** UI skin (Oberfläche); chrome only, never the measurement colours */
-  theme: UiTheme;
-  /** light or dark chrome (src/theme.ts); the scopes stay dark */
-  scheme?: SchemePref;
   targets: VectorTarget[];
   /** default measuring stage in the CST/LUT chain (panels can override) */
   stage?: Stage;
@@ -160,7 +165,7 @@ const STORE_KEY = 'lz-scopes.v1';
 function load(): Persisted {
   const base: Persisted = {
     layout: 'lc', panels: DEFAULT_SCOPES.map(panel), unit: 'percent', tint: 'picture', falsePreset: 'ARRI', zebra: 0.95, zebraLow: 0,
-    maxSamples: 1_000_000, bridge: '', sidebar: true, skin: { ...DEFAULT_SKIN }, display: 'auto', theme: DEFAULT_THEME, targets: [], scenes: [defaultScene()], activeScene: '', layoutName: '',
+    maxSamples: 1_000_000, bridge: '', sidebar: true, skin: { ...DEFAULT_SKIN }, display: 'auto', targets: [], scenes: [defaultScene()], activeScene: '', layoutName: '',
     sources: [{ kind: 'pattern', name: t('main.pattern.title'), url: '', settings: { transfer: 'auto', colorspace: 'auto', width: 960, fps: 0, depth: 8, transport: 'tcp' }, pattern: { id: 'smpte75-lz', width: 1920, height: 1080, label: '' } }],
   };
   try {
@@ -178,10 +183,7 @@ Source.globalLowLatency = !!state.lowLatency;
 Source.globalLowLatencyConfig = state.ll ?? {};
 // the render loop reports its draws to the latency meters (stamp → drawn, src/latency.ts)
 LatencyMeter.drawHook = true;
-if (!isTheme(state.theme)) state.theme = DEFAULT_THEME;
-if (!isScheme(state.scheme)) state.scheme = DEFAULT_SCHEME;
-applyTheme(state.theme);
-applyScheme(state.scheme);
+neutralInterface(state);
 const detected = detectDisplay();
 const sources: Source[] = [];
 /** Sidebar: cards unfolded, groups folded in, search text. A card starts folded (one row); a new source starts unfolded. */
@@ -229,30 +231,16 @@ checkGpu((title, body) => {
 const freezeBtn = button(t('main.freeze'), () => toggleFreeze(), { title: t('main.freezeTitle'), pressed: false, attrs: { id: 'freeze' } });
 /** "❚❚ Einfrieren": the symbol stays, the word goes on phones (style.css, header ≤ 440 px) */
 function setFreezeLabel(text: string) {
-  const [icon, ...rest] = text.split(' ');
-  freezeBtn.replaceChildren(h('span', { 'aria-hidden': 'true' }, icon), h('span', { class: 'flabel' }, ` ${rest.join(' ')}`));
+  const [, ...rest] = text.split(' ');
+  freezeBtn.replaceChildren(symbolIcon(frozen ? 'play' : 'pause'), h('span', { class: 'flabel' }, ` ${rest.join(' ')}`));
   freezeBtn.setAttribute('aria-label', rest.join(' ') || text);
 }
 setFreezeLabel(t('main.freeze'));
-/** Light/dark in the header (#256): Auto · Light · Dark as a compact segment; the scopes stay dark. */
-function schemeSeg(): HTMLElement {
-  const cur = state.scheme ?? DEFAULT_SCHEME;
-  const glyph: Record<SchemePref, string> = { system: '◐', light: '☀', dark: '☾' };
-  return h('div', { class: 'seg scheme-seg', role: 'group', 'aria-label': t('ui.scheme') },
-    (['system', 'light', 'dark'] as SchemePref[]).map((v) => {
-      const label = SCHEMES().find(([k]) => k === v)?.[1] ?? v;
-      return iconButton(glyph[v], label, () => setScheme(v), { pressed: v === cur, title: `${label} – ${t('ui.scheme.title')}` });
-    }));
-}
-function setScheme(v: SchemePref) {
-  state.scheme = v; applyScheme(v); save();
-  document.querySelectorAll('.scheme-seg').forEach((el) => el.replaceWith(schemeSeg()));
-  refreshSettings();
-}
 const sideToggle = iconButton('◧', t('main.side.aria'), () => toggleSidebar(), { title: t('main.side.toggle'), attrs: { id: 'toggle-side' } });
+sideToggle.replaceChildren(symbolIcon('sidebar'));
 /** Header overflow (narrow windows): the same layout presets and scale as the header groups. */
-const moreMenu = popover({ label: '⋯', title: t('ui.more'), heading: t('ui.moreTitle'), cls: 'more-body', content: () => [field(t('ui.layouts'), layoutControl()), field(t('settings.scopes.scale'), unitSeg()), ...levelField(), field(t('ui.scheme'), schemeSeg()),
-  row(button(t('record.all'), () => recordAll(), { title: t('record.allTitle') }), button(t('ring.save'), () => saveRings(), { title: t('ring.saveTitle') }))] });
+const moreMenu = popover({ label: '⋯', title: t('ui.more'), heading: t('ui.moreTitle'), cls: 'more-body', content: () => [field(t('ui.layouts'), layoutControl()), field(t('settings.scopes.scale'), unitSeg()), ...levelField(),
+  row(button(recordAllButton.textContent || t('record.all'), () => { recordAll(); moreMenu.close(); }, { title: t('record.allTitle') }), button(t('ring.save'), () => saveRings(), { title: t('ring.saveTitle'), disabled: !!saveRingButton.hidden }))] });
 moreMenu.id = 'bar-more';
 const side = h('aside', { class: 'side', id: 'side' },
   h('h2', {}, t('main.sources')),
@@ -271,7 +259,7 @@ document.body.append(genDialog.dlg, oppleDialog.dlg);
 app.replaceChildren(
   h('header', { class: 'bar' },
     h('div', { class: 'brand', title: 'LZ Scopes · Lars Zumpe Medienproduktion' },
-      h('img', { class: 'signet', src: currentSignet(), alt: 'Lars Zumpe Medienproduktion', width: 33, height: 20 }), h('span', { class: 'product' }, 'Scopes')),
+      h('img', { class: 'signet', src: SIGNET, alt: 'Lars Zumpe Medienproduktion', width: 33, height: 20 }), h('span', { class: 'product' }, 'Scopes')),
     h('div', { id: 'menubar' }),
     h('div', { class: 'tools' },
       sideToggle,
@@ -284,7 +272,6 @@ app.replaceChildren(
     recordAllButton,
     saveRingButton,
     freezeBtn,
-    schemeSeg(),
     iconButton('⚙', t('common.settings'), () => openSettings(), { title: t('main.settingsTitle'), attrs: { id: 'settings-btn' } }),
     iconButton('⛶', t('main.full'), () => toggleFullscreen(), { title: t('main.fullTitle'), attrs: { id: 'full' } })),
   h('div', { class: 'main' },
@@ -311,6 +298,7 @@ try {
   // every panel is copied into its own canvas right after drawing (drawAll): no kept buffer needed.
   // Debug switch {"preserveBuffer":true} for comparisons on Windows.
   renderer = new Renderer(glCanvas, { preserve: debugFlags().preserveBuffer === true });
+  renderer.onRestored = () => { needClear = true; };
 } catch (e) {
   grid.replaceChildren(h('div', { class: 'fatal' }, (e as Error).message));
   throw e;
@@ -327,10 +315,6 @@ const SET = {
   lang: { key: 'lang', kind: 'select', label: () => t('lang.label'), title: () => t('lang.title'), hint: () => t('lang.hint'),
     options: () => [['auto', t('lang.auto', { lang: LANG_NAMES[systemLang()] })], ...LANGS.map((l) => [l, LANG_NAMES[l]] as Option)],
     get: () => langPref(), set: (v) => { try { sessionStorage.setItem(REOPEN_SETTINGS, 'ui'); } catch { /* ignore */ } setLangPref(v as LangPref); } },
-  theme: { key: 'theme', kind: 'select', label: () => t('settings.ui.skin'), title: () => t('settings.ui.skinTitle'), hint: () => t('settings.ui.skinHint'),
-    options: () => THEMES, get: () => state.theme, set: (v) => { if (isTheme(v)) setTheme(v); } },
-  scheme: { key: 'scheme', kind: 'select', label: () => t('ui.scheme'), title: () => t('ui.scheme.title'), hint: () => t('ui.scheme.hint'),
-    options: SCHEMES, get: () => state.scheme ?? DEFAULT_SCHEME, set: (v) => { if (isScheme(v)) setScheme(v); } },
   sidebar: { key: 'sidebar', kind: 'toggle', label: () => t('settings.ui.sidebar'), text: () => t('settings.ui.sidebarShow'),
     get: () => state.sidebar, set: (v) => { state.sidebar = v; applySidebar(); save(); } },
   display: { key: 'display', kind: 'select', label: () => t('settings.display'), title: () => t('settings.display.spaceTitle'), hint: () => t('settings.display.spaceHint'),
@@ -433,7 +417,7 @@ function renderHeader() {
 // ---------------------------------------------------------------- settings window (#53)
 // Global settings live in one window (Einstellungen …, Cmd/Ctrl+,); panel options stay in ⚙.
 
-registerSettingsSection({ id: 'ui', label: t('settings.ui'), order: 10, render: () => settingsForm([SET.lang, SET.theme, SET.scheme, SET.sidebar]) });
+registerSettingsSection({ id: 'ui', label: t('settings.ui'), order: 10, render: () => settingsForm([SET.lang, SET.sidebar]) });
 
 registerSettingsSection({ id: 'display', label: t('settings.display'), order: 20, render: () => [
   ...settingsForm([SET.display, SET.hdrPreview, SET.surround]),
@@ -508,9 +492,6 @@ function openCalibrationDialog() {
   }));
 }
 
-function setTheme(t: UiTheme) {
-  state.theme = t; applyTheme(t); applyScheme(state.scheme ?? DEFAULT_SCHEME); save(); refreshMenu();
-}
 
 function setLayout(k: string) {
   // a workspace tab (#238) stays active and keeps the new arrangement when it is left
@@ -529,7 +510,7 @@ function openToolDialog(id: 'laymenu' | 'outmenu') {
 }
 
 /** Narrow windows (drawer): the sidebar starts closed and is not saved as closed. */
-const narrowQuery = matchMedia('(max-width: 800px)');
+const narrowQuery = matchMedia('(max-width: 940px)');
 let drawerOpen = false;
 function toggleSidebar(on?: boolean) {
   if (narrowQuery.matches) drawerOpen = on ?? !drawerOpen;
@@ -567,7 +548,7 @@ async function refreshFfmpegInfo() {
   const el = ffmpegInfoEl;
   el.textContent = [bridgeFfmpegText(bridgeHealth), formatsLine(bridgeHealth?.ffmpeg)].filter(Boolean).join(' · ');
   el.title = bridgeHealth?.ffmpeg?.path ?? '';
-  if (sources.some((x) => x.kind === 'stream' && /^srt:/i.test(x.url))) renderSources();
+  if (sources.some((x) => x.kind === 'stream' && /^(srt|rist):/i.test(x.url))) renderSources();
   // no answer (bridge still starting, first ffmpeg run slow): ask again, never show a stale guess
   clearTimeout(ffmpegRetry);
   if (!bridgeHealth) ffmpegRetry = setTimeout(refreshFfmpegInfo, 10_000);
@@ -643,6 +624,7 @@ function removeSource(s: Source) {
   if (refState().sourceId === s.id) setRef({ sourceId: '' });
   s.stop();
   renderer.dropSource(s.id);
+  qcFreeze.delete(s.id); qcBars.delete(s);
   sources.splice(sources.indexOf(s), 1);
   renderSources(); renderPanels(); save(); refreshMenu();
   if (s instanceof CameraSource) camerasChanged();
@@ -974,24 +956,36 @@ function renderSources() {
           button(t('main.src.remove'), () => removeSource(s), { variant: 'danger' })]),
     );
     if (s.kind === 'stream') {
-      const urlIn = textInput(s.url, () => {}, { placeholder: 'rtsp://user:pass@host:554/stream', mono: true, onEnter: () => connect(), attrs: { class: 'url' } });
-      const connect = () => { s.url = streamRoute.normalise(urlIn.value.trim()); urlIn.value = s.url; save(); s.connectStream(s.url, bridgeUrl()); };
+      const urlIn = textInput(s.url, () => {}, { placeholder: 'rtsp://host/stream · rist://@host:8194', mono: true, onEnter: () => connect(), attrs: { class: 'url', 'aria-label': t('ui.address') } });
+      const deck = s.url.startsWith('decklink:');
+      const connectButton = running ? button(t('main.src.disconnect'), () => s.stop()) : button(t('main.src.connect'), () => connect(), { variant: 'primary' });
+      const connect = () => {
+        const wasRist = /^rist:/i.test(s.url);
+        s.url = streamRoute.normalise(urlIn.value.trim()); urlIn.value = s.url;
+        save(); s.connectStream(s.url,bridgeUrl());
+        if (wasRist !== /^rist:/i.test(s.url) || deck !== s.url.startsWith('decklink:')) renderSources();
+      };
       const bridgeUi: BridgeUi = {
         http: () => bridgeUrl().replace(/^ws/, 'http'), hud: alertHud, upd,
         connect: (url, name) => { urlIn.value = url; if (name) s.name = name; if (url !== s.url) { s.settings.device = {}; if (/^(decklink|aja|ndi|wincap|folder|file):/.test(url)) s.settings.depth = 16; if (url.startsWith('decklink:')) s.settings.deckLinkBits ??= 10; if (url.startsWith('aja:')) s.settings.ajaBits ??= 10; } connect(); renderSources(); },
       };
       card.append(
-        row(urlIn),
+        row(urlIn, connectButton),
+        ...(deck ? [h('strong', { class: 'src-section' }, t('ui.input')), deckLinkRow(s, bridgeUi), decodeRow(s, bridgeUi), interlaceRow(s, bridgeUi)].filter((el): el is Node => !!el) : []),
+        ...(/^rist:/i.test(s.url) ? [row(chip('',{ attrs:{'data-rist':s.id} }))] : []),
         // a released file typed in here as `file:<name>` brings its transport along (#191)
         ...(s.clip ? transportControls(s) : []),
-        classRow('opts',
-          ...bridgeQualitySelects(s, upd),
-          select(set.transport, [['tcp', 'TCP'], ['udp', 'UDP']], (v) => upd({ transport: v as 'tcp' | 'udp' }, true), t('main.src.transportTitle')),
-          select(set.audio === false ? '0' : '1', [['1', t('main.src.audio')], ['0', t('main.src.noAudio')]], (v) => upd({ audio: v === '1' }, true), t('main.src.audioTitle')),
-          select(set.codec ?? 'raw', [['raw', t('main.src.raw')], ['h264', 'H.264 · 8 bit']], (v) => upd({ codec: v as 'raw' | 'h264' }, true), t('main.src.codecTitle')),
-          // QC metrics from the bridge (#202): costs CPU there, so it is a switch per source
-          select(set.signalStats ? '1' : '0', [['0', t('tools.qc.signalOff')], ['1', t('tools.qc.signalOn')]],
-            (v) => upd({ signalStats: v === '1' }, true), t('tools.qc.signalTitle'))),
+        h('div', { class: 'preview-controls' },
+          h('strong', { class: 'src-section' }, t('ui.preview')),
+          h('div', { class: 'source-grid' },
+            ...bridgeQualitySelects(s, upd),
+            sourceField(t('ui.sound'), select(set.audio === false ? '0' : '1', [['1', t('main.src.audio')], ['0', t('main.src.noAudio')]], (v) => upd({ audio: v === '1' }, true), t('main.src.audioTitle'))),
+            ...(!deck ? [
+              sourceField(t('ui.transport'), select(set.transport, [['tcp', 'TCP'], ['udp', 'UDP']], (v) => upd({ transport: v as 'tcp' | 'udp' }, true), t('main.src.transportTitle'))),
+              sourceField(t('ui.codec'), select(set.codec ?? 'raw', [['raw', t('main.src.raw')], ['h264', 'H.264 · 8 bit']], (v) => upd({ codec: v as 'raw' | 'h264' }, true), t('main.src.codecTitle'))),
+              sourceField(t('ui.qc'), select(set.signalStats ? '1' : '0', [['0', t('tools.qc.signalOff')], ['1', t('tools.qc.signalOn')]],
+                (v) => upd({ signalStats: v === '1' }, true), t('tools.qc.signalTitle'))),
+            ] : []))),
         row(
           select(set.lowLatency === undefined ? '' : set.lowLatency ? '1' : '0', [['', t('main.src.llGlobal', { mode: state.lowLatency ? 'Low Latency' : t('main.normal') })], ['1', 'Low Latency'], ['0', t('main.src.llNormal')]],
             (v) => { upd({ lowLatency: v === '' ? undefined : v === '1' }, true); refreshHeads(); }, LOW_LATENCY_HINT),
@@ -1003,13 +997,12 @@ function renderSources() {
             for (const k of Object.keys(ll) as (keyof LowLatencyConfig)[]) if (ll[k] === undefined) delete ll[k];
             upd({ ll }, true); refreshHeads();
           }).map(([label, el]) => field(label, el)))] : []),
-        row(
-          running ? button(t('main.src.disconnect'), () => s.stop()) : button(t('main.src.connect'), connect, { variant: 'primary' }),
+        ...(!deck ? [row(
           h('div', { class: 'presets' }, ...['bars', 'ramp', 'testsrc', 'colors'].map((p) =>
             button(p, () => { urlIn.value = `test:${p}`; connect(); }, { small: true, title: t('main.src.testN', { name: p }) })),
             // devices (DeckLink, AJA, NDI®, ST 2110, capture devices) are added from "+ Quelle" and "Gefunden" (#221)
-            folderButton(bridgeUi, (window as unknown as { lzsDesktop?: DesktopApi }).lzsDesktop?.watchFolder))),
-        ...[bridgeDeviceRow(s, bridgeUi, renderSources), blackmagicCameraHint(s.url.startsWith('device:') ? s.url.replace(/#.*$/, '') : '', s), deckLinkRow(s, bridgeUi), ajaRow(s, bridgeUi), ndiRow(s), wincapRow(s), st2110Row(s, bridgeUi), decodeRow(s, bridgeUi), interlaceRow(s, bridgeUi)].filter((x): x is Node => !!x),
+            folderButton(bridgeUi, (window as unknown as { lzsDesktop?: DesktopApi }).lzsDesktop?.watchFolder)))] : []),
+        ...[bridgeDeviceRow(s, bridgeUi, renderSources), blackmagicCameraHint(s.url.startsWith('device:') ? s.url.replace(/#.*$/, '') : '', s), ajaRow(s, bridgeUi), ndiRow(s), wincapRow(s), st2110Row(s, bridgeUi), ...(!deck ? [decodeRow(s, bridgeUi), interlaceRow(s, bridgeUi)] : [])].filter((x): x is Node => !!x),
         ...(sourceFfmpegText(s.url, bridgeHealth) ? [h('p', { class: 'hint', 'data-ffmpeg-source': '' }, sourceFfmpegText(s.url, bridgeHealth))] : []),
       );
     } else if (s.url === SIM_URL) {
@@ -1037,7 +1030,7 @@ function renderSources() {
     // conversion, matrix, gamut and CST/LUT fold into "Colour" (#256): the cards stay short
     if (s.kind !== 'audio') card.append(colourDetails(s, classRow('stack',
       groupedSelect(set.transfer, transferGroups(`auto: ${transferLabel(s.transfer)} (${s.transferOrigin})`),
-        (v) => upd({ transfer: v as SourceSettings['transfer'] }), t('main.src.transferTitle')),
+        (v) => { const f = transferFunktion(v); if (f && gesperrtFunktion(f)) { alertHud(gesperrtText(f)); renderSources(); return; } upd({ transfer: v as SourceSettings['transfer'] }); }, t('main.src.transferTitle')),
       select(set.colorspace, [['auto', `Matrix auto: ${s.colorspace} (${s.colorspaceOrigin})`], ['709', 'Rec.709'], ['2020', 'Rec.2020'], ['601', 'Rec.601 525 (SMPTE-C)'], ['601-625', 'Rec.601 625 (EBU)']], (v) => upd({ colorspace: v as SourceSettings['colorspace'] }), t('main.src.matrixTitle'))),
       row(
         groupedSelect(set.gamut ?? 'auto', [
@@ -1049,7 +1042,14 @@ function renderSources() {
       chainControls(s, upd)));
     if (s.url === 'resolve:' && s.status === 'live') card.append(resolveRouteRow(s));
     const rr = recordRow(s);
-    if (rr) card.append(rr);
+    if (rr) {
+      rr.classList.add('source-record');
+      if (s.url.startsWith('decklink:')) {
+        const take = h('div', { class: 'source-take' },
+          h('strong', { class: 'src-section' }, t('ui.videoOnly')), rr);
+        card.insertBefore(take, card.querySelector('.preview-controls'));
+      } else card.append(rr);
+    }
     // always there, empty when there is nothing to say (CSS hides it): the status text changes
     // with every statistics message and is updated in place instead of rebuilding the card
     card.append(h('div', { class: 'msg', 'data-msg': s.id, role: s.status === 'error' ? 'alert' : null }, s.message));
@@ -1105,12 +1105,15 @@ async function loadLutInto(s: Source, f: File, slot: 'lut1' | 'lut2') {
 let recentLutNames: string[] = [];
 async function refreshRecent() { recentLutNames = await recentLuts(); }
 
+/** Free/Pro: PQ and HLG are HDR, the camera log curves belong to log/LUT. */
+const transferFunktion = (v: string) => (v === 'pq' || v === 'hlg' ? 'hdr' : v in LOG_CURVES ? 'log-lut' : null);
+
 function transferGroups(autoLabel: string, withAuto = true): [string, [string, string][]][] {
   return [
     ['', withAuto ? [['auto', autoLabel]] : []],
     ['Display (SDR)', [['sdr', `SDR BT.1886 (γ ${num(2.4, 1)})`], ['g22', `Gamma ${num(2.2, 1)}`], ['g26', `Gamma ${num(2.6, 1)}`], ['g28', `Gamma ${num(2.8, 1)}`], ['srgb', 'sRGB'], ['linear', 'Linear']]],
-    ['HDR', [['pq', 'PQ ST 2084'], ['hlg', 'HLG']]],
-    [t('main.tr.camLog'), Object.entries(LOG_CURVES).map(([k, c]) => [k, c.name] as [string, string])],
+    ['HDR', [['pq', proLabel('PQ ST 2084', 'hdr')], ['hlg', proLabel('HLG', 'hdr')]]],
+    [t('main.tr.camLog'), Object.entries(LOG_CURVES).map(([k, c]) => [k, proLabel(c.name, 'log-lut')] as [string, string])],
   ];
 }
 const gamutGroups = (): [string, [string, string][]][] => [
@@ -1120,6 +1123,8 @@ const gamutGroups = (): [string, [string, string][]][] => [
 
 /** CST / LUT block of a source card (chain.ts). */
 function chainControls(s: Source, upd: (p: Partial<SourceSettings>) => void): Node {
+  // Free/Pro: CST, camera presets and LUTs are log/LUT; locked, the block stays visible with its mark
+  if (gesperrtFunktion('log-lut')) return h('details', { class: 'chain' }, h('summary', {}, 'CST / LUT ', proMarke('log-lut')), hint(gesperrtText('log-lut')));
   const ch: ChainSettings = s.settings.chain ?? {};
   const cst: CstSettings = { ...DEFAULT_CST, ...ch.cst };
   const setChain = (patch: Partial<ChainSettings>) => { upd({ chain: { ...ch, ...patch } }); refreshHeads(); needClear = true; };
@@ -1285,8 +1290,8 @@ onUserPatternsChange(() => {
   sources.filter((x) => x.kind === 'pattern' && (x.pattern.id === 'logo' || x.pattern.id === 'testcard-logo' || x.pattern.id.startsWith('img:'))).forEach((x) => x.startPattern());
   renderSources();
 });
-registerMenuCommand('sources', { id: 'testimages', label: t('menu.testImages') }, () => openTestImages(testMediaHost));
-registerMenuCommand('sources', { id: 'testvideos', label: t('menu.testVideos'), title: t('menu.testVideosTitle') }, () => openTestVideos(testMediaHost));
+registerMenuCommand('sources', { id: 'testimages', label: t('menu.testImages') }, () => { if (gesperrtFunktion('testbild')) return alertHud(gesperrtText('testbild')); openTestImages(testMediaHost); });
+registerMenuCommand('sources', { id: 'testvideos', label: t('menu.testVideos'), title: t('menu.testVideosTitle') }, () => { if (gesperrtFunktion('testbild')) return alertHud(gesperrtText('testbild')); openTestVideos(testMediaHost); });
 
 async function startLocal(s: Source) {
   if (s.kind === 'pattern') return s.startPattern();
@@ -1321,23 +1326,27 @@ function fileControls(s: Source, upd: (patch: Partial<SourceSettings>, reconnect
       (v) => { s.stop(); upd({ fileRoute: v as 'bridge' | 'video' }); }, t('main.src.fileRouteTitle'))));
   }
   if (isBridgeFile(s)) {
-    out.push(classRow('opts', ...bridgeQualitySelects(s, upd)));
+    out.push(h('div', { class: 'source-grid' }, ...bridgeQualitySelects(s, upd)));
     out.push(h('p', { class: 'hint' }, t('main.src.fileBridgeHint')));
   }
   return out;
+}
+
+function sourceField(label: string, control: HTMLSelectElement) {
+  return h('label', { class: 'source-field' }, h('span', {}, label), control);
 }
 
 /** Analysis width, frame rate and bit depth of a bridge source (stream card and file card). */
 function bridgeQualitySelects(s: Source, upd: (patch: Partial<SourceSettings>, reconnect?: boolean) => void): Node[] {
   const set = s.settings;
   return [
-    select(String(set.width), [['640', '640 px'], ['960', '960 px'], ['1280', '1280 px'], ['1920', '1920 px'], ['0', t('main.native')]], (v) => upd({ width: Number(v) }, true), s.lowLatency && effectiveWidth(set.width, true, s.llConfig.width) !== set.width ? t('main.src.widthLimited', { px: s.llConfig.width }) : t('main.src.widthTitle')),
-    select(String(set.fps), [['0', t('main.src.fpsAll')], ['10', '10 fps'], ['25', '25 fps'], ['30', '30 fps']], (v) => upd({ fps: Number(v) }, true), t('main.src.fpsTitle')),
-    select(set.yuv ? 'yuv' : String(set.depth), [['8', '8 bit'], ['16', '16 bit'], ['yuv', '16 bit Y′CbCr']], (v) => upd(v === 'yuv' ? { depth: 16, yuv: true } : { depth: Number(v) as 8 | 16, yuv: false }, true), t('main.src.depthTitle')),
+    sourceField(t('ui.width'), select(String(set.width), [['640', '640 px'], ['960', '960 px'], ['1280', '1280 px'], ['1920', '1920 px'], ['0', t('main.native')]], (v) => upd({ width: Number(v) }, true), s.lowLatency && effectiveWidth(set.width, true, s.llConfig.width) !== set.width ? t('main.src.widthLimited', { px: s.llConfig.width }) : t('main.src.widthTitle'))),
+    sourceField(t('ui.rate'), select(String(set.fps), [['0', t('main.src.fpsAll')], ['10', '10 fps'], ['25', '25 fps'], ['30', '30 fps']], (v) => upd({ fps: Number(v) }, true), t('main.src.fpsTitle'))),
+    sourceField(t('ui.depth'), select(set.yuv ? 'yuv' : String(set.depth), [['8', '8 bit'], ['16', '16 bit'], ['yuv', '16 bit Y′CbCr']], (v) => upd(v === 'yuv' ? { depth: 16, yuv: true } : { depth: Number(v) as 8 | 16, yuv: false }, true), t('main.src.depthTitle'))),
     // delay (#244): fastest (varies) or fixed after capture (constant, nothing dropped for speed)
-    select(set.latency === 'fixed' ? String(set.latencyMs ?? 200) : 'fast',
+    sourceField(t('ui.delay'), select(set.latency === 'fixed' ? String(set.latencyMs ?? 200) : 'fast',
       [['fast', t('main.src.latFast')], ...[100, 200, 300, 500].map((ms) => [String(ms), t('main.src.latFixed', { ms })] as [string, string])],
-      (v) => upd(v === 'fast' ? { latency: 'fast' } : { latency: 'fixed', latencyMs: Number(v) }, true), t('main.src.latTitle')),
+      (v) => upd(v === 'fast' ? { latency: 'fast' } : { latency: 'fixed', latencyMs: Number(v) }, true), t('main.src.latTitle'))),
   ];
 }
 
@@ -1423,8 +1432,21 @@ function addBridgeSource(pick: typeof addNdi, settings: Partial<SourceSettings>)
   });
 }
 
+/**
+ * Free/Pro function of an add-source kind (src/lizenz.ts). 'stream' asks for a URL first: RTSP and
+ * RTMP are Free, the URL decides when the source connects.
+ */
+const KIND_FUNKTION: Record<string, string | null> = {
+  pattern: 'testbild', stream: null, resolve: 'bildschirm', decklink: 'decklink', aja: 'aja', device: 'kamera', ndi: 'ndi', wincap: 'bildschirm',
+  st2110: 'st2110', st2110gen: 'st2110', webcam: 'kamera', screen: 'bildschirm', file: 'datei-8bit', 'file-video': 'datei-8bit', folder: 'datei-8bit',
+  audio: 'kamera', generator: 'testbild', playback: 'aufnahme', testimages: 'testbild', testvideos: 'testbild',
+};
+const kindFunktion = (kind: string) => (kind === 'file' && mediaFilePicker() ? 'datei-16bit' : KIND_FUNKTION[kind] ?? null);
+
 /** Add a source of a kind (sidebar buttons and Quellen menu). */
 function addSourceOfKind(kind: string) {
+  const f = kindFunktion(kind);
+  if (f && gesperrtFunktion(f)) { alertHud(gesperrtText(f)); return; }
   switch (kind) {
     case 'pattern': return void startLocal(addSource('pattern', t('main.src.patternN', { n: sources.length + 1 })));
     case 'stream': { state.sidebar = true; applySidebar(); save(); return void addSource('stream', `Stream ${sources.length + 1}`); }
@@ -1456,10 +1478,11 @@ const ADD_KEY = 'lzs.addClosed';
 const addClosed = () => { try { return !!localStorage.getItem(ADD_KEY); } catch { return false; } };
 function renderAddMenu() {
   $('#add').classList.toggle('closed', addClosed());
-  const b = (kind: string, label: string, title = '') => button(label, () => addSourceOfKind(kind), { title, small: true });
+  // every kind stays listed; a Pro kind carries a quiet mark ("Pro", locked: "🔒 In Pro")
+  const b = (kind: string, label: string, title = '') => button(label, () => addSourceOfKind(kind), { title, small: true, attrs: { 'data-add-kind': kind, ...proAttr(kindFunktion(kind)) } });
   // each group is a dropdown (Lars 12/2026): one row per group, the kinds in its menu
-  const group = (id: string, label: string, ...items: HTMLElement[]) =>
-    h('div', { class: 'add-group' }, dropMenu({ id: `add-${id}`, label, items, cls: 'add-menu', data: { 'data-add-group': id } }));
+  const group = (id: 'devices' | 'network' | 'files' | 'test', label: string, ...items: HTMLElement[]) =>
+    h('div', { class: 'add-group' }, dropMenu({ id: `add-${id}`, label, items, icon: symbolIcon(id), cls: 'add-menu', data: { 'data-add-group': id } }));
   $('#add').replaceChildren(
     // the buttons fold away once the sources are set up (kept per user)
     h('button', { type: 'button', class: 'add-title', 'aria-expanded': String(!addClosed()), title: t('main.add.fold'), onclick: () => { try { localStorage.setItem(ADD_KEY, addClosed() ? '' : '1'); } catch { /* ignore */ } renderAddMenu(); } }, `${addClosed() ? '▸' : '▾'} ${t('main.add.source')}`),
@@ -1475,7 +1498,7 @@ function renderAddMenu() {
       // stays one click away – it is 8 bit, but it crops and brings the clip's own sound.
       ...(mediaFilePicker() ? [b('file-video', t('main.add.fileVideo'), t('main.add.fileVideoTitle'))] : []),
       b('folder', t('main.add.folder'), t('main.add.folderTitle')), b('screen', t('main.add.screen'), t('main.add.screenTitle')),
-      button(t('playback.add'), () => openRecordingsDialog(), { title: t('playback.addTitle'), small: true })),
+      button(t('playback.add'), () => { if (gesperrtFunktion('aufnahme')) { alertHud(gesperrtText('aufnahme')); return; } openRecordingsDialog(); }, { title: t('playback.addTitle'), small: true, attrs: proAttr('aufnahme') })),
     group('test', t('main.add.gTest'), b('pattern', t('main.pattern.title')), b('audio', 'Audio', t('main.add.audioTitle'))),
   );
 }
@@ -1497,6 +1520,8 @@ function renderFound(list: Found[]) {
   ] : []));
 }
 function addFound(f: Found) {
+  const fn = KIND_FUNKTION[f.kind] ?? null;
+  if (fn && gesperrtFunktion(fn)) { alertHud(gesperrtText(fn)); return; }
   state.sidebar = true; applySidebar();
   const s = addSource('stream', f.name, f.url, f.kind === 'decklink' ? { depth: 16, deckLinkBits: 10 } : f.kind === 'aja' ? { depth: 16, ajaBits: 10 } : f.kind === 'ndi' ? { depth: 16 } : {});
   s.connectStream(f.url, bridgeUrl());
@@ -1577,7 +1602,18 @@ function panelElement(idx: number): HTMLElement {
     attachSkinDrag(p(), body);
     // long press (touch, pen) = the panel's ⚙ settings (#185)
     attachLongPress(el, body, () => views.get(idx)?.pop?.open(), () => shading.owns(p().scope));
-    body.addEventListener('contextmenu', (e) => { e.preventDefault(); const s = panelSource(p()); if (s) { s.probe = null; s.roi = null; s.faceMode = 'off'; refreshHeads(); } });
+    body.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const panel = p(), s = panelSource(panel);
+      if (!s) return;
+      const b = body.getBoundingClientRect(), r = contentRect(panel, b.width, b.height, s.width / s.height);
+      const points = panel.probes ?? [];
+      const hit = panel.scope === 'picture' ? nearestProbe(points.map(q => ({ x: q.x*r.w, y: q.y*r.h })),
+        e.clientX-b.left-r.x, e.clientY-b.top-r.y, 14) : -1;
+      if (hit >= 0) setProbes(panel, s, points.filter((_,i) => i !== hit));
+      else { clearMeasurements(s, panel.scope === 'picture' ? panel : undefined); save(); }
+      refreshHeads();
+    });
     v = { idx, el, head, body, blit, overlay, zoom };
     views.set(idx, v);
     fillHead(v);
@@ -1601,7 +1637,7 @@ function tintTab(idx: number, on: boolean) {
 function fillHead(v: PanelView) {
   const idx = v.idx, p = state.panels[idx];
   if (!v.head.firstChild) {
-    v.head.append(h('span', { class: 'plead' }), h('div', { class: 'opts' }, h('span', { class: 'pchips' })),
+    v.head.append(h('span', { class: 'plead' }), h('div', { class: 'opts', title: t('panel.moveDrag') }, h('span', { class: 'pchips' })),
       iconButton('⤢', t('panel.solo'), () => toggleSolo(idx)));
   }
   const [lead, opts] = [v.head.children[0] as HTMLElement, v.head.children[1] as HTMLElement];
@@ -1614,18 +1650,21 @@ function fillHead(v: PanelView) {
   // the source's identity colour also at the tab edge (#256), with more than one source
   tintTab(idx, multi);
   lead.replaceChildren(...[
-    groupedSelect(scopeMenuValue(p.scope, p.picture), scopeMenu(), (val) => {
+    groupedSelect(scopeMenuValue(p.scope, p.picture), scopeMenu().map(([g, o]) => [g, o.map(([v, l]) => [v, proLabel(l, funktionFuerScope(v))])] as [string, [string, string][]]), (val) => {
       const m = parseScopeMenu(val);
+      // Free/Pro: a locked panel type stays listed, choosing it says why
+      const pf = funktionFuerScope(m.scope);
+      if (pf && gesperrtFunktion(pf)) { alertHud(gesperrtText(pf)); fillHead(v); return; }
       p.scope = m.scope; if (m.picture) p.picture = m.picture; p.view = undefined; if (m.scope === 'vector' || m.scope === 'hls' || m.scope === 'cie') p.colorize = true; save(); fillHead(v); dock.setTitle(idx);
-    }, '', { 'aria-label': t('ui.scope') }),
+    }, SCOPE_LABELS[p.scope], { 'aria-label': t('ui.scope') }),
     multi && picker({
       value: p.follow !== undefined && followable.includes(p.follow) ? `follow:${p.follow}` : panelSource(p)?.id ?? '',
       title: t('panel.sourceTitle'), cls: 'srcsel', style: `--src-col:${sourceColour(panelSource(p))}`, recentKey: 'lzs.recentSources',
       searchLabel: t('panel.srcSearch'), recentLabel: t('panel.srcRecent'), emptyLabel: t('panel.srcNone'),
       items: [
         // the level in the header (#262): cameras or inputs; the panel's own source always stays listed
-        ...groupSources(sources, (s) => ({ kind: s.kind, url: s.url, derived: isDerived(s) })).flatMap((g) => g.items).filter(({ item: s }) => listed(s) || s === panelSource(p)).map(({ item: s, index: i }): PickItem => ({ value: s.id, label: `${i + 1} ${s.name}`, group: t(`main.srcg.${sourceGroup({ kind: s.kind, url: s.url, derived: isDerived(s) })}` as 'main.srcg.devices'), colour: sourceColour(s), status: s.status, meta: shortFormat(s) })),
-        ...followable.map((j): PickItem => ({ value: `follow:${j}`, label: t('panel.followPanel', { n: j + 1 }), group: t('panel.followGroup') })),
+        ...groupSources(sources, (s) => ({ kind: s.kind, url: s.url, derived: isDerived(s) })).flatMap((g) => g.items).filter(({ item: s }) => listed(s) || s === panelSource(p)).map(({ item: s, index: i }): PickItem => ({ value: s.id, label: `${i + 1} ${s.name}`, compactLabel: String(i + 1), group: t(`main.srcg.${sourceGroup({ kind: s.kind, url: s.url, derived: isDerived(s) })}` as 'main.srcg.devices'), colour: sourceColour(s), status: s.status, meta: shortFormat(s) })),
+        ...followable.map((j): PickItem => ({ value: `follow:${j}`, compactLabel: `↳${j + 1}`, label: t('panel.followPanel', { n: j + 1 }), group: t('panel.followGroup') })),
         ...sources.map((s, i) => [s, i] as const).filter(([s]) => listed(s)).map(([s, i]): PickItem => ({ value: `all:${s.id}`, label: t('panel.allPanelsTo', { n: i + 1, name: s.name }), group: t('panel.allPanels') })),
       ],
       onChange: (val) => (val.startsWith('all:') ? switchAll(val.slice(4)) : val.startsWith('follow:') ? followPanel(p, Number(val.slice(7))) : switchSource(p, val)),
@@ -1643,8 +1682,8 @@ function fillHead(v: PanelView) {
   (opts.firstChild as HTMLElement).replaceChildren(...[latencyChip(p), cameraChip(p), roiChip(p)].filter((x): x is HTMLElement => !!x));
   if (!v.pop || v.popScope !== p.scope) {
     v.pop?.remove();
-    // "Settings" next to the ⚙ from 360 px panel width (CSS container query)
-    v.pop = popover({ label: ['⚙', h('span', { class: 'plabel' }, t('common.settings'))], title: t('panel.settingsOf', { scope: SCOPE_LABELS[p.scope] }), heading: SCOPE_LABELS[p.scope], align: 'end', cls: 'psettings', content: () => panelSettings(state.panels[idx]),
+    // In small panels pin and group move here to keep the picker and settings reachable.
+    v.pop = popover({ label: [symbolIcon('settings'), h('span', { class: 'plabel' }, t('common.settings'))], title: t('panel.settingsOf', { scope: SCOPE_LABELS[p.scope] }), heading: SCOPE_LABELS[p.scope], align: 'end', cls: 'psettings', content: () => [...compactSourceSettings(v), ...panelSettings(state.panels[idx])],
       // tablets: a sheet over this panel (#185); the head may sit in the dock's group header (#261)
       over: () => v.el.getBoundingClientRect() });
     v.popScope = p.scope;
@@ -1653,7 +1692,7 @@ function fillHead(v: PanelView) {
   const wantHelp = helpOn() && hasHelp(p.scope);
   if (v.help && (!wantHelp || v.helpScope !== p.scope)) { v.help.remove(); v.help = undefined; }
   if (wantHelp && !v.help) {
-    v.help = popover({ label: '?', title: t('help.open', { scope: SCOPE_LABELS[p.scope] }), heading: SCOPE_LABELS[p.scope], align: 'end', cls: 'scopehelp', triggerCls: 'icon pop-trigger help-trigger', content: () => helpCard(state.panels[idx].scope, Object.keys(SCOPE_LABELS)),
+    v.help = popover({ label: symbolIcon('help'), title: t('help.open', { scope: SCOPE_LABELS[p.scope] }), heading: SCOPE_LABELS[p.scope], align: 'end', cls: 'scopehelp', triggerCls: 'icon pop-trigger help-trigger', content: () => helpCard(state.panels[idx].scope, Object.keys(SCOPE_LABELS)),
       // beside the panel, so the card does not cover the trace it explains (#256)
       beside: (tr) => tr.closest('.dv-groupview, .panel')?.getBoundingClientRect() });
     v.helpScope = p.scope;
@@ -1860,9 +1899,15 @@ function panelSettings(p: PanelState): Node[] {
     row(t('tools.qc.tout'), qcNum(q.tout * 100, 0.001, 5, (v) => setQc({ tout: v / 100 })), t('panel.qc.ofPixels'));
     row(t('tools.qc.vrep'), qcNum(q.vrep * 100, 0.1, 50, (v) => setQc({ vrep: v / 100 })), t('tools.qc.ofLinesShort'));
     row(t('tools.qc.brng'), qcNum(q.brng * 100, 0.1, 50, (v) => setQc({ brng: v / 100 })), t('panel.qc.ofPixels'));
+    // unexpected black bars (#310): expected border per side and tolerance, in % of width / height
+    const bx = q.barsExpect ?? [0, 0, 0, 0];
+    row(t('tools.qc.barsExpect'), ...(['L', 'T', 'R', 'B'] as const).map((side, k) => numberInput(bx[k], (v) => { const n = [...(q.barsExpect ?? bx)] as [number, number, number, number]; n[k] = v; setQc({ barsExpect: n }); }, { min: 0, max: 49, size: 's', title: side })), '% L T R B');
+    row(t('tools.qc.barsTol'), qcNum(q.barsTol ?? 0.5, 0, 10, (v) => setQc({ barsTol: v })), '%');
+    row(t('tools.qc.barsFrames'), qcNum(q.barsFrames ?? 3, 1, 40, (v) => setQc({ barsFrames: Math.round(v) })), t('tools.qc.barsFramesUnit'));
     rows.push(hint(t('tools.qc.signalHint')));
     row('', button(t('panel.qc.csv'), () => download(`lz-scopes-qc-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`, toCsv(qcLog.events, p.qcTypes ?? QC_TYPES), 'text/csv;charset=utf-8'), { small: true }),
       button(t('panel.qc.html'), () => qcReportPrint(qcReportHtml(qcLog.events.filter((e) => (p.qcTypes ?? QC_TYPES).includes(e.type)), qcMeta())), { small: true }),
+      button(t('panel.qc.stills'), () => qcStillsDialog(p.qcTypes ?? QC_TYPES), { small: true }),
       button(t('panel.qc.sqlite'), () => { void qcSqliteExport(p.qcTypes ?? QC_TYPES); }, { small: true }),
       button(t('panel.qc.clear'), () => qcLog.clear(), { small: true }));
   }
@@ -1950,6 +1995,10 @@ function panelSettings(p: PanelState): Node[] {
   if (p.scope === 'picture' || p.scope === 'wf-skin' || isWaveform(p.scope) || p.scope === 'vector' || p.scope === 'hist') {
     const s = panelSource(p);
     if (s) {
+      row(t('panel.mask'), button(s.qualifier ? '✓ ' + t('panel.maskEdit') : t('panel.maskEdit'), async () => {
+        const { editQualifier } = await import('./qualifierUi');
+        editQualifier(s, q => { s.qualifier = q; refreshHeads(); refreshPanelSettings(p); });
+      }, { small: true, disabled: !s.ready, attrs: { 'data-mask-edit': '' } }));
       row(t('panel.faces'), select(s.faceMode, [['off', t('panel.offCap')], ['detect', t('panel.facesDetect')], ['all', t('panel.facesAll')]], (v) => {
         s.faceMode = v as Source['faceMode'];
         if (s.faceMode === 'off') { s.faces = []; s.faceSel.clear(); } else { faceLoadError = ''; if (faceMod) faceMod.faceStatus.error = ''; }
@@ -2097,6 +2146,18 @@ function panelSettings(p: PanelState): Node[] {
       row(t('panel.zebraFrom'), slider(Math.round(state.zebra * 100), (v) => { state.zebra = v / 100; save(); }, { min: 50, max: 109, step: 1, reset: 95, number: true, unit: '%', title: t('panel.zebraTitle') }));
       row(t('panel.zebraLow'), slider(Math.round(state.zebraLow * 100), (v) => { state.zebraLow = v / 100; save(); }, { min: 0, max: 100, step: 1, reset: 0, number: true, unit: '%', title: t('panel.zebraLowTitle') }));
     }
+    row('Alpha', select(String(p.alphaBg ?? 0), [['0', t('panel.offCap')], ['1', t('panel.checker')], ['2', t('panel.colour')], ['3', t('panel.gradient')]],
+      v => { p.alphaBg = Number(v); save(); refreshPanelSettings(p); }),
+      ...(p.alphaBg === 2 ? [h('input', { type: 'color', value: p.alphaColor ?? '#00ff00', oninput: (e: Event) => { p.alphaColor = (e.target as HTMLInputElement).value; save(); } })] : []));
+    row(t('panel.info'), checkbox(p.probeInfo !== false, t('panel.probeInfo'), (v) => { p.probeInfo = v; save(); }));
+    for (const [i,q] of (p.probes ?? []).entries()) {
+      row(t('settings.stage.point')+' '+(i+1),textInput(q.name ?? '', name => {
+        const s = panelSource(p);
+        if (!s || !p.probes?.[i]) return;
+        const points = p.probes.map((pt,j) => i===j ? {...pt,name:name.trim().slice(0,24)} : pt);
+        setProbes(p,s,points);
+      },{ attrs:{ maxlength:'24' }, placeholder:(i+1)+' · '+Math.round(q.x*100)+'% / '+Math.round(q.y*100)+'%' }));
+    }
     row(t('panel.clock'), checkbox(!!p.clockOverlay, t('panel.clockText'), (v) => { p.clockOverlay = v; save(); }, t('panel.clockTitle')));
     row(t('panel.fps'), checkbox(!!p.fpsOverlay, t('panel.fpsText'), (v) => { p.fpsOverlay = v; save(); }, t('panel.fpsTitle')));
     row(t('captions.row'), select(p.captions ?? 'off', captionOptions(panelSource(p), p.captions), (v) => { p.captions = isCaptionPick(v) ? v : 'off'; save(); }, t('captions.title')));
@@ -2105,8 +2166,9 @@ function panelSettings(p: PanelState): Node[] {
     row(t('main.src.audio'), checkbox(p.audioBar !== false, t('panel.audioBar'), (v) => { p.audioBar = v; save(); refreshHeads(); }, t('panel.audioBarTitle')));
     rows.push(hint(t('panel.pictureHint')));
   }
+  if (p.scope === 'wf-luma') row('Alpha', checkbox(!!p.alpha, 'A', v => { p.alpha = v; save(); }));
   if (p.scope === 'hist') {
-    row(t('panel.display'), select(p.hist, [['rgb', 'RGB'], ['luma', 'Luma'], ['split', t('panel.histSplit')]], (v) => { p.hist = v as PanelState['hist']; save(); }));
+    row(t('panel.display'), select(p.hist, [['rgb', 'RGB'], ['luma', 'Luma'], ['split', t('panel.histSplit')], ['alpha', 'Alpha']], (v) => { p.hist = v as PanelState['hist']; save(); }));
     row(t('settings.scopes.scale'), check('log', t('panel.log')));
   }
   if (scatter) global(SET.precision);
@@ -2187,6 +2249,17 @@ function setGroup(p: PanelState, group: string) {
   }
   save(); renderPanels();
 }
+function compactSourceSettings(v: { idx: number; head: HTMLElement }): Node[] {
+  const p = state.panels[v.idx];
+  const pin = v.head.querySelector('button.pin');
+  if (!pin || pin.getClientRects().length) return [];
+  return [
+    checkbox(!!p.pin, t('panel.keepSource'), value => { p.pin = value; save(); refreshHeads(); }, t('panel.pin')),
+    field(t('panel.groupLabel'), select(p.group || '', [['', t('common.off')], ...PANEL_GROUPS.map(g => [g, g] as const)],
+      value => { setGroup(p, value); refreshPanelSettings(p); }, t('panel.group'))),
+  ];
+}
+
 /** Every panel that is not pinned (and not bound in a group) shows this source (the old behaviour, now an explicit command). */
 function switchAll(id: string) {
   for (const q of state.panels) if (!q.pin && !inGroup(q)) { q.sourceId = id; delete q.follow; }
@@ -2243,7 +2316,7 @@ function hitRoiClose(e: PointerEvent, s: Source, body: HTMLElement, p: PanelStat
 function attachPanelGestures(idx: number, p: () => PanelState, body: HTMLElement) {
   const frame = () => {
     const b = body.getBoundingClientRect(), s = panelSource(p());
-    return plotRect(p().scope, b.width, b.height, s?.width ? s.width / s.height : 16 / 9);
+    return panelFrame(p(), b.width, b.height, s?.width ? s.width / s.height : 16 / 9);
   };
   attachGestures(body, {
     limits: () => viewLimits(p().scope),
@@ -2296,6 +2369,7 @@ function syncZoomChip(idx: number) {
   v.zoom.hidden = !on;
   v.zoom.textContent = on ? `${zoomLabel(z)} ⟲` : '';
   v.zoom.dataset.zoom = String(Math.round(z * 1000) / 1000);
+  v.body.classList.toggle('show-hint', idx === 0);
   v.body.dataset.zoomable = viewLimits(p.scope) && !is3d(p.scope) ? '1' : '';
 }
 
@@ -2345,11 +2419,11 @@ function attachPointer(p: PanelState, body: HTMLElement) {
     fx = Math.min(1, Math.max(0, fx)); fy = Math.min(1, Math.max(0, fy));
     return { x: Math.min(s.width - 1, Math.floor(fx * s.width)), y: Math.min(s.height - 1, Math.floor(fy * s.height)) };
   };
-  let start: { x: number; y: number; cx: number; cy: number; roi: Source['roi'] } | null = null;
+  let start: { x: number; y: number; cx: number; cy: number; roi: Source['roi']; shift?: boolean } | null = null;
   // drag the A/B split line or the overlay legend instead of probe / ROI
   let drag: { kind: 'split' } | { kind: 'legend'; dx: number; dy: number; w: number; h: number } | null = null;
   const local = (e: PointerEvent) => { const b = body.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top, b }; };
-  const frameOf = (s: Source, b: DOMRect) => plotRect(p.scope, b.width, b.height, s.width / s.height);
+  const frameOf = (s: Source, b: DOMRect) => panelFrame(p, b.width, b.height, s.width / s.height);
   const startOverlayDrag = (e: PointerEvent, s: Source) => {
     const { x, y, b } = local(e);
     const lb = legendBoxes.get(p);
@@ -2384,7 +2458,7 @@ function attachPointer(p: PanelState, body: HTMLElement) {
       }
     }
     if (!pt) return;
-    start = { ...pt, cx: e.clientX, cy: e.clientY, roi: s.roi };
+    start = { ...pt, cx: e.clientX, cy: e.clientY, roi: s.roi, shift: e.shiftKey };
     try { body.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
   });
   body.addEventListener('pointermove', (e) => {
@@ -2397,7 +2471,12 @@ function attachPointer(p: PanelState, body: HTMLElement) {
   });
   body.addEventListener('pointerup', (e) => {
     const s = panelSource(p);
-    if (start && s && Math.hypot(e.clientX - start.cx, e.clientY - start.cy) < 5) s.probe = { x: start.x, y: start.y };
+    if (start && s && Math.hypot(e.clientX - start.cx, e.clientY - start.cy) < 5) {
+      const points = start.shift ? p.probes ?? [] : [];
+      const { x, y } = start;
+      if (points.length < 9 && !pixelProbes(points,s.width,s.height).some(q => x === q.x && y === q.y))
+        setProbes(p, s, [...points, { x:(x+.5)/s.width, y:(y+.5)/s.height }]);
+    }
     else if (start && s?.roi) { s.faceMode = 'off'; s.faces = []; s.faceSel.clear(); refreshHeads(); offerFaceTracking(s, body); }
     start = null;
   });
@@ -2434,6 +2513,18 @@ function updateSourceText() {
     if (el && el.textContent !== s.message) el.textContent = s.message;
     const fm = document.querySelector<HTMLElement>(`[data-fmt="${s.id}"]`), ft = s.status === 'error' ? t('main.src.error') : shortFormat(s);
     if (fm && fm.textContent !== ft) fm.textContent = ft;
+    // NDI metadata (#306): at most four updates a second come from the helper; show them as they are
+    const box = document.querySelector<HTMLElement>(`[data-ndimeta-box="${s.id}"]`);
+    if (box) {
+      box.style.display = s.ndiMeta ? '' : 'none';
+      const xml = s.ndiMeta?.xml ?? '', pre = box.querySelector<HTMLElement>('pre'), fields = box.querySelector<HTMLElement>('[data-ndimeta-fields]');
+      if (pre && pre.dataset.src !== xml) {
+        pre.dataset.src = xml;
+        const m = parseNdiMeta(xml,lang());
+        pre.textContent = m.pretty;
+        if (fields) fields.textContent = m.fields.map(([k, v]) => `${k}: ${v}`).join(' · ');
+      }
+    }
   }
 }
 
@@ -2457,19 +2548,30 @@ function updateTransport() {
 
 let lastStats = 0, lastQc = 0;
 /** freeze detection per source: last fingerprint and since when it is unchanged */
+const qcBars = new WeakMap<Source, { sig: string; n: number; seq: number; e: Edges }>();
 const qcFreeze = new Map<string, { fp: string; since: number }>();
 /** QC log (qclog.ts): four checks per second on every live source */
 function runQc(now: number) {
   const s0 = { ...DEFAULT_QC, ...state.qc };
   if (!s0.on) return;
   for (const s of sources) {
-    if (s.status !== 'live' || !s.ready) { qcLog.closeSource(s.id); continue; }
+    if (s.status !== 'live' || !s.ready) { qcBars.delete(s); qcFreeze.delete(s.id); qcLog.closeSource(s.id); continue; }
     const { kr, kb } = LUMA[s.colorspace]; s.updateStats(kr, kb);
     const live = s.kind === 'stream' || s.kind === 'webcam' || s.kind === 'screen' || (s.kind === 'file' && (s.clip ? s.playing : !!s.video && !s.video.paused));
     // freeze check only where pictures are expected to change
     const f = live ? s.cpuFrame() : null, fp = f ? frameFingerprint(f.px, f.w, f.h, f.decode) : '';
     const fz = qcFreeze.get(s.id);
     if (!fz || fz.fp !== fp) qcFreeze.set(s.id, { fp, since: now });
+    // black bars (#310): the edges must hold over barsFrames checks (four a second) before they count
+    let blanking: Blanking | null = null;
+    if (f) {
+      const prev = qcBars.get(s);
+      const e = prev?.seq === s.frameSeq ? prev.e : measureEdges(f);
+      const sig = [e.full, ...[e.l, e.t, e.r, e.b].map(x => Math.round(x * 200))].join(':');
+      const n = prev?.sig === sig ? prev.n + Number(prev.seq !== s.frameSeq) : 1;
+      qcBars.set(s, { sig, n, seq: s.frameSeq, e });
+      if (n >= (s0.barsFrames ?? 3)) blanking = { edges: e, srcW: s.info?.sourceWidth || s.width, srcH: s.info?.sourceHeight || s.height };
+    } else qcBars.delete(s);
     const a = s.audio && !s.audio.stale ? s.audio : null;
     let peak: number | null = null;
     if (a) { let tp = 0; for (let c = 0; c < a.channels; c++) tp = Math.max(tp, a.level.truePeakOver(c, s0.silenceMs)); peak = tp > 0 ? 20 * Math.log10(tp) : -Infinity; }
@@ -2477,8 +2579,11 @@ function runQc(now: number) {
     // QC metrics of the bridge (#202) count as fresh for two seconds; afterwards the source is
     // not delivering them any more and the conditions must not keep standing on an old value
     const sig = s.signal && performance.now() - s.signal.at < 2000 ? s.signal : null;
-    const cond = evaluateQc({ stats: s.stats, r103: s.yuv ? s.r103Stats() : null, peakDb: peak, unchangedMs: now - (qcFreeze.get(s.id)?.since ?? now), freezeApplies: live && !s.frozen, signal: sig }, s0);
-    qcLog.update(s.id, s.name, cond, s.tc?.tc ?? null);
+    const cond = evaluateQc({ stats: s.stats, r103: s.yuv ? s.r103Stats() : null, peakDb: peak, unchangedMs: now - (qcFreeze.get(s.id)?.since ?? now), freezeApplies: live && !s.frozen, signal: sig, blanking }, s0);
+    const pos = s.hasTransport ? s.position() : undefined;
+    let still: string | null | undefined;
+    qcLog.update(s.id, s.name, cond, s.tc?.tc ?? (pos !== undefined ? s.timecode(pos) : null), Date.now(),
+      () => still === undefined ? (still = f ? qcStill(f) : null) : still, pos);
   }
 }
 let needClear = true;
@@ -2501,6 +2606,11 @@ function frame(now: number) {
  * lengthen the exposure in low light and then send fewer pictures than promised.
  */
 function updateSourceFps() {
+  for (const el of document.querySelectorAll<HTMLElement>('[data-rist]')) {
+    const stats = sources.find(x=>x.id===el.dataset.rist)?.ristStats;
+    el.textContent = stats ? t('main.ristStats',stats) : 'RIST · —';
+    el.classList.toggle('warn',!!stats?.lost);
+  }
   for (const el of document.querySelectorAll<HTMLElement>('[data-srcfps]')) {
     const s = sources.find((x) => x.id === el.dataset.srcfps);
     if (!s || s.status !== 'live') continue;
@@ -2568,9 +2678,11 @@ function drawAll(now: number) {
   }
   strips.forEach(({ step, span }, s) => s.sampleStills(now, Math.ceil(span / step) + 1, step));
 
+  syncProbes();
   // CRT persistence still fading: redraw those panels although nothing else changed
   for (const k of renderer.settling) panelSigs.delete(Number(k.slice(1)));
   for (const v of openViews()) {
+    if (renderer.lost) break; // drawn again once the context is back (onRestored)
     const p = state.panels[v.idx];
     const src = panelSource(p);
     const b = v.body.getBoundingClientRect();
@@ -2589,7 +2701,13 @@ function drawAll(now: number) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, b.width, b.height);
     renderer.clearRect(bodyRect, [0.043, 0.047, 0.055]);
-    drawPanel(renderer, ctx, `p${v.idx}`, p, src, bodyRect, opts);
+    // Free/Pro: a saved panel of a locked type stays in the layout and says why instead of measuring
+    const pf = funktionFuerScope(p.scope);
+    if (pf && gesperrtFunktion(pf)) drawLocked(ctx, b.width, b.height, gesperrtKurz(pf));
+    else {
+      try { drawPanel(renderer, ctx, `p${v.idx}`, p, src, bodyRect, opts); }
+      catch (e) { if (!renderer.lost) throw e; break; } // context lost meanwhile: drawn again once it is back
+    }
     shading.drawOverlay(ctx, v.idx, p, b.width, b.height);
     // The WebGL canvas is off-screen; copy this panel's region into its own canvas.
     v.blit.getContext('2d')!.drawImage(glCanvas, Math.round(bodyRect.x * dpr), Math.round(bodyRect.y * dpr), W, H, 0, 0, W, H);
@@ -2602,6 +2720,16 @@ function drawAll(now: number) {
   }
 }
 const drawnSources = new Map<Source, number>();
+
+/** A panel whose type is locked (Free/Pro): one quiet line in the middle. */
+function drawLocked(ctx: CanvasRenderingContext2D, w: number, hh: number, text: string) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(230, 215, 170, 0.7)';
+  ctx.font = '13px system-ui, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, w / 2, hh / 2, Math.max(40, w - 24));
+  ctx.restore();
+}
 const statsAt = new WeakMap<Source, number>();
 
 /** Panel-head chip "Low Latency · 104 ms": mode plus the measured latency (stamped test pictures only). */
@@ -2740,10 +2868,12 @@ function setStage(st: Stage) {
 
 const LAYOUTS_KEY = 'lz-scopes.layouts';
 interface LayoutConfig {
+  reference?: { source: string; mode: RefSettings['mode']; opacity: number };
+  ndi?: Persisted['ndi'];
   dock: unknown; panels: PanelState[];
   /** overlay scenes (#1); older files have none */
   scenes?: OverlayScene[]; activeScene?: string;
-  settings: Pick<Persisted, 'unit' | 'tint' | 'skin' | 'green' | 'falsePreset' | 'zebra' | 'zebraLow' | 'display' | 'hdrPreview' | 'maxSamples' | 'targets' | 'stage'> & { theme?: UiTheme };
+  settings: Pick<Persisted, 'unit' | 'tint' | 'skin' | 'green' | 'falsePreset' | 'zebra' | 'zebraLow' | 'display' | 'hdrPreview' | 'maxSamples' | 'targets' | 'stage'>;
   /** CST/LUT chain per source, by source name (LUT files themselves stay in the browser's LUT store) */
   chains?: Record<string, ChainSettings>;
   /**
@@ -2792,21 +2922,22 @@ function storeLayouts(l: Record<string, LayoutConfig>) {
   try { localStorage.setItem(LAYOUTS_KEY, JSON.stringify(l)); } catch { /* ignore */ }
 }
 function currentLayout(): LayoutConfig {
-  const { unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage, theme } = state;
+  const { unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage } = state;
   const chains = Object.fromEntries(sources.filter((s) => s.settings.chain).map((s) => [s.name, structuredClone(s.settings.chain!)]));
   const cams = allCameras();
   const cameras = cams.map((c) => { const { parent: _p, ...rest } = savedCamera(c, 0); return { ...rest, input: c.parent.name, name: c.name }; });
   const panelCameras = state.panels.map((p) => { const s = sources.find((x) => x.id === p.sourceId); return s instanceof CameraSource ? s.name : null; });
-  return { dock: dock.layoutJSON(), panels: structuredClone(state.panels), scenes: structuredClone(state.scenes), activeScene: state.activeScene, settings: structuredClone({ unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage, theme }), chains,
+  const ref = refState();
+  const reference = { source: sources.find(s => s.id === ref.sourceId)?.name ?? '', mode: ref.mode, opacity: ref.opacity };
+  return { dock: dock.layoutJSON(), ndi: structuredClone(state.ndi), reference, panels: structuredClone(state.panels), scenes: structuredClone(state.scenes), activeScene: state.activeScene, settings: structuredClone({ unit, tint, skin, green, falsePreset, zebra, zebraLow, display, hdrPreview, maxSamples, targets, stage }), chains,
     ...(cams.length ? { cameras, panelCameras, cam: structuredClone(state.cam ?? {}) } : {}), saved: new Date().toISOString() };
 }
 function applyLayout(c: LayoutConfig) {
   // mutate in place: panel views hold references to their state objects
-  c.panels.forEach((p, i) => { if (state.panels[i]) { delete state.panels[i].stage; Object.assign(state.panels[i], p); } else state.panels.push(p); });
+  c.panels.forEach((p, i) => { if (state.panels[i]) { delete state.panels[i].stage; delete state.panels[i].probes; delete state.panels[i].probeInfo; Object.assign(state.panels[i], p); } else state.panels.push(p); });
   Object.assign(state, structuredClone(c.settings));
-  // older configurations have no skin: keep the current one
-  if (!isTheme(state.theme)) state.theme = DEFAULT_THEME;
-  applyTheme(state.theme);
+  state.ndi = structuredClone(c.ndi); // a layout never starts network transmission by itself
+  neutralInterface(state);
   for (const [name, chain] of Object.entries(c.chains ?? {})) {
     const s = sources.find((x) => x.name === name);
     if (!s) continue;
@@ -2815,6 +2946,12 @@ function applyLayout(c: LayoutConfig) {
   }
   renderSources();
   applyCameraSet(c);
+  if (c.reference) {
+    // Match by input name on this machine. A frozen reference is recaptured here.
+    dropRefFreeze();
+    const matching = sources.filter(s => s.name === c.reference?.source);
+    state.ref = sanitizeRef({ ...c.reference, sourceId: matching.length === 1 ? matching[0].id : '' });
+  }
   if (c.scenes) {
     // merge by id, in place: open output windows hold the scene objects
     for (const sc of sanitizeScenes(c.scenes)) {
@@ -2829,6 +2966,33 @@ function applyLayout(c: LayoutConfig) {
 }
 
 /** Header data of the QC report (#303): the source the panel looks at and the bridge's device. */
+/** Small JPEG of a CPU frame for a QC event (#303, #310). */
+function qcStill(f: { px: ArrayLike<number>; w: number; h: number; decode: (px: ArrayLike<number>, i: number) => number[] }): string | null {
+  try {
+    const w = Math.min(160, f.w), h = Math.max(1, Math.round((f.h * w) / f.w));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d'); if (!ctx) return null;
+    const img = ctx.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const v = f.decode(f.px, (Math.min(f.h - 1, Math.floor((y / h) * f.h)) * f.w + Math.min(f.w - 1, Math.floor((x / w) * f.w))) * 4), o = (y * w + x) * 4;
+      img.data[o] = Math.max(0, Math.min(255, Math.round(v[0] * 255))); img.data[o + 1] = Math.max(0, Math.min(255, Math.round(v[1] * 255))); img.data[o + 2] = Math.max(0, Math.min(255, Math.round(v[2] * 255))); img.data[o + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return c.toDataURL('image/jpeg', 0.7);
+  } catch { return null; }
+}
+/** Events with their stills: the picture and time code to look at (#310). */
+function qcStillsDialog(types: readonly string[]) {
+  const list = qcLog.events.filter((e) => types.includes(e.type)).slice(-60).reverse();
+  const m = openModal({ title: t('panel.qc.stills'), size: 'lg', body: list.length ? list.map((e) => h('div', { style: 'display:flex;gap:10px;align-items:center;margin:4px 0' },
+    e.position !== undefined && sources.some(s => s.id === e.sourceId && s.hasTransport)
+      ? button(t('tools.qc.jump'), () => {
+        const s = sources.find(x => x.id === e.sourceId);
+        if (s?.hasTransport) { s.pause(); s.seek(e.position!); m.close(); }
+      }) : null,
+    e.shot ? h('img', { src: e.shot, alt: '', style: 'width:160px;border-radius:4px' }) : h('span', { style: 'width:160px' }, '–'),
+    h('span', {}, `${new Date(e.start).toLocaleTimeString()} · TC ${e.tcStart ?? '–'} · ${QC_LABELS[e.type as QcType]} · ${e.detail}`))) : [h('p', {}, t('tools.qc.empty'))] });
+}
 function qcMeta() {
   const a = activeSource();
   return { source: a ? `${a.kind}${a.info?.codec ? ` · ${a.info.codec.split(' · ')[0]}` : ''}` : '', format: a?.width ? `${a.info?.sourceWidth ?? a.width}×${a.info?.sourceHeight ?? a.height} · ${a.depth} bit · ${Math.round((a.fps || 0) * 10) / 10} fps` : '',
@@ -2956,7 +3120,9 @@ function shareConfig(cfg: LayoutConfig): LayoutConfig {
     const s = sources.find((x) => x.id === p.sourceId);
     return s ? { name: s.name, url: s.kind === 'pattern' ? `pattern:${s.pattern.id}` : s.url } : null;
   }));
-  return { ...cfg, panels: cfg.panels.map((p) => ({ ...p, sourceId: '' })), ...(link.sources.length ? { link } : {}) };
+  // Local output and reference names can contain private input names.
+  const { ndi: _outputs, reference: _ref, ...portable } = cfg;
+  return { ...portable, panels: cfg.panels.map((p) => ({ ...p, sourceId: '' })), ...(link.sources.length ? { link } : {}) };
 }
 
 async function shareWorkspace(name: string, cfg: LayoutConfig) {
@@ -2973,12 +3139,16 @@ async function bindLinkSources(link: LinkSources | null): Promise<number> {
   if (!link?.sources.length) return 0;
   let known: Record<string, boolean> = {};
   try {
-    const q = link.sources.map((x) => `url=${encodeURIComponent(x.url)}`).join('&');
-    const r = await fetch(`${bridgeUrl().replace(/^ws/, 'http')}/api/known-sources?${q}`);
-    if (r.ok) known = ((await r.json()) as { known: Record<string, boolean> }).known;
+    const q = link.sources.filter(x => !x.url.startsWith('pattern:')).map((x) => `url=${encodeURIComponent(x.url)}`).join('&');
+    if (q) {
+      const r = await fetch(`${bridgeUrl().replace(/^ws/, 'http')}/api/known-sources?${q}`);
+      if (r.ok) known = ((await r.json()) as { known: Record<string, boolean> }).known;
+    }
   } catch { /* no bridge: nothing to name */ }
   const ids = link.sources.map((x) => {
-    if (!known[x.url]) return '';
+    // A built-in pattern is reproducible locally, even before the bridge responds.
+    const pattern = x.url.startsWith('pattern:') && PATTERNS.some(p => p.id === x.url.slice(8));
+    if (!pattern && !known[x.url]) return '';
     const have = sources.find((s) => (s.kind === 'pattern' ? `pattern:${s.pattern.id}` : s.url) === x.url);
     if (have) return have.id;
     if (x.url.startsWith('pattern:')) { const s = addSource('pattern', x.name); s.pattern.id = x.url.slice(8); void startLocal(s); return s.id; }
@@ -3050,6 +3220,7 @@ function widgetDialog(p: PanelState) {
 let sceneSave = 0;
 
 interface DesktopApi {
+  checkUpdates?: () => Promise<void>;
   displays: () => Promise<{ id: number; label: string; bounds: { width: number; height: number }; primary: boolean }[]>;
   captureSources?: () => Promise<{ id: string; name: string; thumb: string }[]>;
   watchFolder?: () => Promise<{ name: string; url: string } | null>;
@@ -3063,12 +3234,51 @@ const resolvePlayback = attachResolvePlayback({
   changed: () => renderSources(),
 });
 
-interface OutputOptions { name: string; view: string; idx: string; src: string; scene: string; bg: string; display: string; fs: boolean; stream: string; target: string; codec?: string }
+interface OutputOptions { ndi?:NdiPreset; name: string; view: string; idx: string; src: string; scene: string; bg: string; display: string; fs: boolean; stream: string; target: string; codec?: string; float?: boolean; opacity?: number }
 /** Open output windows by name (control API: output.close, scene.select, stream.*). */
 const outWins = new Map<string, { win: Window; view: string; scene: string }>();
 const liveOutputs = () => { for (const [n, o] of outWins) if (o.win.closed) outWins.delete(n); return outWins; };
 const outApi = (w: Window) => { try { return (w as unknown as { lzsOut?: OutputWindowApi }).lzsOut ?? null; } catch { return null; } };
 const activeSceneObj = () => state.scenes.find((s) => s.id === state.activeScene) ?? state.scenes[0];
+
+function ndiPreset(slot: NdiSlot): NdiPreset {
+  return state.ndi?.[slot] ?? { name:slot === 'clean' ? 'LZ Clean' : 'LZ Scopes',width:1280 };
+}
+function ndiAction(slot: NdiSlot, start: boolean) {
+  const name = 'ndi-'+slot;
+  if (!start) { liveOutputs().get(name)?.win.close(); outWins.delete(name); return name; }
+  const ndi = ndiPreset(slot);
+  if (!/^[\p{L}\p{N} _.-]{1,48}$/u.test(ndi.name.trim()) || ![640,960,1280,1920].includes(ndi.width)) throw Error(t('main.ndiInvalid'));
+  const other = slot === 'clean' ? 'scopes' : 'clean';
+  if (ndi.name.trim() === ndiPreset(other).name.trim()) throw Error(t('main.ndiInvalid'));
+  const src = ndi.source ? sources.find(s => s.name === ndi.source) : sources[0];
+  if (slot === 'clean' && !src || slot === 'scopes' && ndi.solo !== undefined && !state.panels[ndi.solo]) throw Error(t('output.noSignal'));
+  return openOutputView({ name, ndi, view:slot === 'clean' ? 'clean' : ndi.solo === undefined ? 'grid' : 'panel',
+    src:src?.id ?? '',idx:String(ndi.solo ?? 0),scene:'',bg:'black',display:'',fs:false,stream:'',target:'' });
+}
+function ndiOutputRow(slot:NdiSlot) {
+  const o = { ...ndiPreset(slot) };
+  const update = (patch: Partial<NdiPreset>) => {
+    Object.assign(o,patch);
+    (state.ndi ??= {})[slot] = o;
+    save();
+  };
+  const running = liveOutputs().has('ndi-'+slot);
+  const act = (start:boolean) => {
+    try {
+      if (start && slot === 'clean' && !o.source) update({source:sources[0]?.name});
+      ndiAction(slot,start); void renderOutputMenu();
+    } catch (e) { window.alert(String(e)); }
+  };
+  return field(slot === 'clean' ? t('main.out.clean') : t('main.out.grid'),
+    textInput(o.name, name => update({name}), {live:true}),
+    select(String(o.width),[640,960,1280,1920].map(w=>[String(w),w+'×'+(w*9/16)]),v=>update({width:Number(v)})),
+    slot === 'clean' ? select(o.source ?? sources[0]?.name ?? '',sources.map(s=>[s.name,s.name]),v=>update({source:v}))
+      : select(String(o.solo ?? ''),[['',t('main.out.grid')],...dock.openIdx().map((i):[string,string]=>[String(i),panelTitle(i)])],
+        v=>update({solo:v === '' ? undefined : Number(v)})),
+    button(running ? t('main.ndiReconnect') : t('main.ndiStart'),()=>act(true),{small:true}),
+    running ? iconButton('✕',t('common.close'),()=>act(false),{small:true}) : null);
+}
 
 async function renderOutputMenu() {
   const out: OutputOptions = { name: '', view: 'grid', idx: String(dock.openIdx()[0] ?? 0), src: sources[0]?.id ?? '', scene: activeSceneObj()?.id ?? '', bg: 'picture', display: '', fs: true, stream: '', target: '' };
@@ -3106,11 +3316,14 @@ async function renderOutputMenu() {
     row('', sceneName, button(t('main.out.sceneNew'), () => newScene(false), { small: true, title: t('main.out.sceneNewTitle') }), button(t('main.out.sceneCopy'), () => newScene(true), { small: true, title: t('main.out.sceneCopyTitle') })),
     row(t('main.out.bg'), select(out.bg, [['picture', t('main.out.bgPicture')], ['black', t('main.out.bgBlack')]], (v) => (out.bg = v))),
     row(t('main.out.target'), select('', screens, (v) => (out.display = v)), checkbox(true, t('main.full'), (v) => (out.fs = v))),
+    ...(desktop ? [row(t('main.out.float'), checkbox(false, t('main.out.floatText'), (v) => (out.float = v), t('main.out.floatTitle')),
+      numberInput(85, (v) => (out.opacity = v), { min: 20, max: 100, size: 's' }), '%')] : []),
     row(t('main.out.nameRow'), txt('name', t('main.out.name'))),
     row(t('main.out.streamName'), txt('stream', t('main.out.streamPh'))),
     row(t('main.out.push'), targetIn),
     row('', pushHint),
     row('', button(t('main.out.open'), () => openOutputView(out), { variant: 'primary' })),
+    ...(desktop && isLocalHost(bridgeUrl()) ? [kicker('NDI · 25p'),ndiOutputRow('clean'),ndiOutputRow('scopes')] : []),
     ...(open.length ? [kicker(t('main.out.openList')), ...open.map(([n, o]) => row(n,
       h('span', { class: 'hint' }, `${o.view}${o.view === 'overlay' ? ` · ${state.scenes.find((s) => s.id === o.scene)?.name ?? ''}` : ''}${outApi(o.win)?.stream() ? ` · Stream ${outApi(o.win)!.stream()}` : ''}`),
       iconButton('✕', t('common.close'), () => { o.win.close(); outWins.delete(n); renderOutputMenu(); }, { small: true })))] : []),
@@ -3127,8 +3340,9 @@ function openOutputView(o: OutputOptions): string {
   if (o.view === 'clean' || o.view === 'overlay') q.set('src', o.src);
   if (o.view === 'overlay') { q.set('scene', o.scene); q.set('bg', o.bg); }
   if (o.stream) { q.set('stream', o.stream.replace(/[^\w-]/g, '')); if (o.target) q.set('target', o.target); if (o.codec) q.set('codec', o.codec); }
+  if (o.ndi) { q.set('ndi',o.ndi.name); q.set('width',String(o.ndi.width)); }
   if (o.display) q.set('display', o.display);
-  if (o.fs) q.set('fs', '1');
+  if (o.float && desktop) { q.set('float', '1'); q.set('op', String(Math.round(o.opacity ?? 85))); } else if (o.fs) q.set('fs', '1');
   const win = window.open(`${location.pathname}?${q}`, `lzs-out-${name}`, 'popup,width=1280,height=720');
   if (!win) throw new Error(t('main.out.blocked'));
   outWins.set(name, { win, view: o.view, scene: o.view === 'overlay' ? o.scene : '' });
@@ -3168,6 +3382,36 @@ function activeSource(): Source | null {
   const count = new Map<Source, number>();
   for (const v of openViews()) { const s = panelSource(state.panels[v.idx]); if (s) count.set(s, (count.get(s) ?? 0) + 1); }
   return [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? sources[0] ?? null;
+}
+// The last edited picture drives the scopes for this source. Other pictures retain their own marks.
+const probeOwners = new WeakMap<Source, { panel: PanelState; points?: SavedProbe[]; w: number; h: number }>();
+function projectProbes(p: PanelState, s: Source) {
+  const owner = probeOwners.get(s);
+  if (owner?.panel === p && owner.w === s.width && owner.h === s.height && owner.points === p.probes) return;
+  const pts = pixelProbes(p.probes, s.width, s.height);
+  s.probe = pts[0] ?? null;
+  s.extraProbes = pts.slice(1);
+  probeOwners.set(s, { panel:p, points:p.probes, w:s.width, h:s.height });
+}
+function setProbes(p: PanelState, s: Source, points: SavedProbe[]) {
+  p.probes = points;
+  projectProbes(p,s);
+  save();
+}
+function clearMeasurements(s: Source, panel?: PanelState) {
+  for (const p of state.panels) if (panel ? panel === p : panelSource(p) === s) delete p.probes;
+  probeOwners.delete(s);
+  s.probe = null; s.extraProbes = []; s.roi = null; s.qualifier = undefined;
+  s.faceMode = 'off'; s.faces = []; s.faceSel.clear();
+}
+function syncProbes() {
+  for (const s of sources) {
+    const owner = probeOwners.get(s)?.panel;
+    const p = owner && owner.scope === 'picture' && panelSource(owner) === s && owner.probes?.length
+      ? owner : state.panels.find(q => q.scope === 'picture' && q.probes?.length && panelSource(q) === s);
+    if (p) projectProbes(p,s);
+    else if (owner) { s.probe = null; s.extraProbes = []; probeOwners.delete(s); }
+  }
 }
 const maximizedPanel = () => { const p = dock.api.panels.find((x) => x.api.isMaximized()); return p ? panelIdx(p.id) + 1 : null; };
 
@@ -3270,8 +3514,28 @@ function execute(c: Command): unknown {
     case 'qc.clear':
       qcLog.clear();
       return { qc: 0 };
+    case 'probe.list': case 'probe.set': case 'probe.delete': {
+      const p = state.panels[panelIndex(c.panel)];
+      if (p.scope !== 'picture') throw Error('Expected a picture panel');
+      const s = need(panelSource(p), 'No picture source');
+      const points = [...(p.probes ?? [])];
+      const index = Number(c.point) - 1;
+      if (c.cmd !== 'probe.list') {
+        if (index > points.length || (c.cmd === 'probe.delete' && !points[index])) throw Error('No such point. Add points in order.');
+        if (c.cmd === 'probe.delete') points.splice(index,1);
+        else points[index] = { x:Number(c.x), y:Number(c.y), name:String(c.name ?? points[index]?.name ?? '') };
+        setProbes(p,s,points);
+      }
+      const pixels = pixelProbes(points,s.width,s.height);
+      return points.map((point,i) => {
+        const q = pixels[i], rgb = s.ready && q ? s.readPixel(q.x,q.y) : null;
+        return { point:i+1, ...point, rgb, alpha:rgb ? s.alphaAt(q.x,q.y) : null,
+          yPrime:rgb ? probeYcbcr(...rgb,s.colorspace).y : null };
+      });
+    }
     case 'roi.clear':
-      for (const s of c.source !== undefined ? [need(findSource(c.source), `Source ${c.source} not found`)] : sources) { s.probe = null; s.roi = null; s.faceMode = 'off'; }
+      for (const s of c.source !== undefined ? [need(findSource(c.source), `Source ${c.source} not found`)] : sources) clearMeasurements(s);
+      save();
       refreshHeads();
       return {};
     case 'pattern.select': case 'pattern.next': case 'pattern.prev': {
@@ -3290,6 +3554,8 @@ function execute(c: Command): unknown {
       if (s.pattern.id !== PATTERNS[i].id || s.status !== 'live') { s.pattern.id = PATTERNS[i].id; save(); s.startPattern(); renderSources(); }
       return { pattern: PATTERNS[i].id, name: PATTERNS[i].name };
     }
+    case 'ndi.start': case 'ndi.stop':
+      return { output:ndiAction(c.slot as NdiSlot,c.cmd === 'ndi.start') };
     case 'output.open': {
       const src = c.source !== undefined ? need(findSource(c.source), `Source ${c.source} not found`) : activeSource();
       const sc = c.scene !== undefined ? need(findScene(state.scenes, c.scene as string | number), `Scene ${c.scene} does not exist`) : activeSceneObj();
@@ -3502,7 +3768,7 @@ function controlState() {
     /** latency of stamped test pictures (scripts/latency-source.mjs), ms, last 2 s; null = no stamps */
     latency: act?.latency.summary() ?? null,
     /** how the bridge receives the stream (own RTP reception or ffmpeg, low-latency mode) */
-    rtp: act?.rtpInfo ?? null, rtpStats: act?.rtpStats ?? null,
+    rtp: act?.rtpInfo ?? null, rtpStats: act?.rtpStats ?? null, ristStats:act?.ristStats ?? null,
     /** ST 2110 flows of the active source (counters, ST 2022-7, capture), null for other sources */
     st2110: act?.st2110 ?? null,
     /** where the statistics come from and their main-thread cost in ms */
@@ -3564,13 +3830,17 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'm' || e.key === 'M') markAll();
   else if (e.key === 'p' || e.key === 'P') saveRings();
   else if (e.key === 'c' || e.key === 'C') setStage(STAGES[(STAGES.indexOf(state.stage ?? 'signal') + 1) % STAGES.length]);
-  else if (e.key === 'Escape') { if (narrowQuery.matches && drawerOpen) { toggleSidebar(false); $('#toggle-side').focus(); } else if (dock.api.hasMaximizedGroup()) dock.exitMaximized(); else { sources.forEach((s) => { s.probe = null; s.roi = null; s.faceMode = 'off'; }); refreshHeads(); } }
+  else if (e.key === 'Escape') { if (narrowQuery.matches && drawerOpen) { toggleSidebar(false); $('#toggle-side').focus(); } else if (dock.api.hasMaximizedGroup()) dock.exitMaximized(); else { sources.forEach(s => clearMeasurements(s)); save(); refreshHeads(); } }
 });
 
 // LUTs referenced by saved chains come back from the browser's LUT store
 lutListeners.add(() => { renderSources(); refreshHeads(); needClear = true; });
 refreshRecent().then(() => renderSources());
 // restored[k] = the source of saved entry k (cameras name their input by that index, #217)
+// Free/Pro (src/lizenz.ts): the preview switch acts at once, before saved sources start; the
+// page's and the bridge's licence follow. A change redraws marks, cards and panels.
+void initLizenz(() => bridgeUrl().replace(/^ws/, 'http'), undefined, { web: !(window as unknown as { lzsDesktop?: unknown }).lzsDesktop });
+beobachte(() => { renderAddMenu(); renderSources(); renderPanels(); panelSigs.clear(); refreshMenu(); });
 const restored: (Source | null)[] = [];
 const laterCameras: { cam: SavedCamera; name: string }[] = [];
 for (const saved of state.sources) {
@@ -3622,6 +3892,7 @@ applySidebar();
 renderHeader();
 // Touch Shading (#54): gestures on the scopes → lz-camera-bridge or the simulator
 const shading = new ShadingControl({
+  sources: () => sources,
   scopesHttp: () => bridgeUrl().replace(/^ws/, 'http'),
   simSource: () => {
     let s = sources.find((x) => x.url === SIM_URL);
@@ -3669,6 +3940,8 @@ registerMenuCommand('scopes', { id: 'avclip', label: t('avclip.menu'), title: t(
 registerMenuCommand('scopes', { id: 'cameras', label: SHADING_T.camMenu, title: SHADING_T.camMenuTitle }, () => { void shading.openCameras(); });
 // event log of the bridge and explanation cards per measured value (#239, src/opsUi.ts)
 registerMenuCommand('sources', { id: 'eventlog', label: t('ops.ev.menu') }, () => openEventLog(() => bridgeUrl().replace(/^ws/, 'http')));
+if (desktop?.checkUpdates) registerMenuCommand('help', { id: 'updates', label: t('main.updates') }, () => { void desktop.checkUpdates?.(); });
+registerMenuCommand('help', { id: 'lizenz', label: t('lizenz.menu') }, () => openLizenzDialog(() => bridgeUrl().replace(/^ws/, 'http')));
 registerMenuCommand('help', { id: 'valuecards', label: t('ops.vc.menu') }, () => openValueCards(() => {
   const s = activeSource();
   if (!s) return null;
@@ -3710,7 +3983,6 @@ if (!state.scenes.some((sc) => sc.id === state.activeScene)) state.activeScene =
 const menuState = (): MenuState => ({
   sidebar: state.sidebar, frozen, layout: state.layoutName ? '' : state.layout,
   layouts: Object.entries(PRESETS).map(([k, l]) => [k, l.label]),
-  theme: state.theme, themes: THEMES,
   stage: state.stage ?? 'signal', stages: STAGES.map((st) => [st, STAGE_LABELS[st]]),
   scopes: (Object.entries(SCOPE_LABELS) as [string, string][]),
   hasPattern: sources.some((x) => x.kind === 'pattern'),
@@ -3730,14 +4002,13 @@ const menuActions: MenuActions = {
   freeze: () => toggleFreeze(),
   stageNext: () => setStage(STAGES[(STAGES.indexOf(state.stage ?? 'signal') + 1) % STAGES.length]),
   stage: (id) => { if ((STAGES as string[]).includes(id)) setStage(id as Stage); },
-  theme: (id) => { if (isTheme(id)) { setTheme(id); refreshSettings(); } },
   fullscreen: () => toggleFullscreen(),
   addSource: (kind) => { if (SOURCE_ITEMS.some(([k]) => k === kind)) addSourceOfKind(kind); },
   output: () => openToolDialog('outmenu'),
   outputPattern: () => { const p = sources.find((x) => x.kind === 'pattern'); if (p) openOutput(p.pattern); },
   led: () => openLed(),
   calibration: () => openCalibrationDialog(),
-  colorMatch: () => { void import('./colormatch/ui').then((m) => m.openColorMatch({ sources: () => sources, link: shading.link })); },
+  colorMatch: () => { if (gesperrtFunktion('abgleich')) return alertHud(gesperrtText('abgleich')); void import('./colormatch/ui').then((m) => m.openColorMatch({ sources: () => sources, link: shading.link })); },
   help: () => { setHelpOn(!helpOn()); for (const v of views.values()) fillHead(v); refreshMenu(); },
   perfTest: () => openPerfTest({
     version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '',

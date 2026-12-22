@@ -36,7 +36,11 @@ export function extendSettingsSection(id: string, render: () => Node[]) {
 export const settingsSections = () => [...sections.values()].sort((a, b) => a.order - b.order);
 
 let win: Modal | null = null;
-let nav: HTMLElement, body: HTMLElement;
+let nav: HTMLElement, body: HTMLElement, search: HTMLInputElement;
+const sectionMatches = () => {
+  const term = search.value.trim().toLocaleLowerCase();
+  return settingsSections().filter(s => s.label.toLocaleLowerCase().includes(term));
+};
 let current = '';
 
 function lastPage() {
@@ -44,7 +48,28 @@ function lastPage() {
 }
 
 function build() {
-  win = modal({ id: 'settings', title: t('common.settings'), cls: 'settings', size: 'lg' });
+  search = h('input', { type: 'search', class: 'set-find', placeholder: t('ui.findSection'), 'aria-label': t('ui.findSection'), autocomplete: 'off' });
+  search.addEventListener('input', () => {
+    const matches = sectionMatches();
+    if (!matches.length) {
+      nav.replaceChildren();
+      delete body.dataset.page;
+      body.replaceChildren(h('p', { class: 'hint', role: 'status' }, t('ui.notFound')));
+      return;
+    }
+    show(matches.find(s => s.id === current)?.id ?? matches[0].id);
+  });
+  search.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && search.value) {
+      e.preventDefault(); e.stopPropagation();
+      search.value = '';
+      show(current);
+    } else if (e.key === 'Enter' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      nav.querySelector<HTMLElement>('[aria-selected=true]')?.focus();
+    }
+  });
+  win = modal({ id: 'settings', title: t('common.settings'), cls: 'settings', size: 'lg', headExtra: [search] });
   nav = h('div', { class: 'set-nav' });
   body = h('div', { class: 'set-body', role: 'tabpanel' });
   win.setBody(h('div', { class: 'set-main' }, nav, body));
@@ -54,7 +79,7 @@ function build() {
 function renderNav() {
   // a click on a tab rebuilds the list: keep the focus on the (new) selected tab, keep it in view
   const hadFocus = nav.contains(document.activeElement);
-  nav.replaceWith(nav = tabs({ items: settingsSections(), current, onSelect: show, label: t('common.settings'), orientation: innerWidth <= 640 ? 'horizontal' : 'vertical' }));
+  nav.replaceWith(nav = tabs({ items: sectionMatches(), current, onSelect: show, label: t('common.settings'), orientation: innerWidth <= 640 ? 'horizontal' : 'vertical' }));
   const on = nav.querySelector<HTMLElement>('[role=tab][aria-selected=true]');
   if (hadFocus) on?.focus();
   // horizontal strip on phones scrolls sideways: show the selected tab (only the strip scrolls)
@@ -69,18 +94,20 @@ function show(id: string) {
   renderNav();
   body.replaceChildren(kicker(s.label), ...s.render(), ...(extras.get(s.id) ?? []).flatMap((f) => f()));
   body.dataset.page = s.id;
+  body.scrollTop = 0;
 }
 
 /** Open the settings window, optionally on a given page. */
 export function openSettings(page?: string) {
   if (!win) build();
+  search.value = '';
   show(page ?? (current || lastPage()));
   win!.open();
 }
 
 /** Re-render the visible page (state changed elsewhere, e.g. by the control API). */
 export function refreshSettings() {
-  if (win?.dlg.open) {
+  if (win?.dlg.open && sectionMatches().length) {
     const scroll = body.scrollTop;
     show(current);
     body.scrollTop = scroll;

@@ -130,10 +130,40 @@ Yes. The web edition at https://larszu.github.io/lz-scopes/ works with test patt
 **Can a software waveform monitor replace a hardware scope?**  
 LZ Scopes measures the decoded picture in software, including unclipped Y′CbCr (sub-black and super-white) up to 16 bit, HDR (PQ/HLG in cd/m²) and log curves. What it shows depends on the source and the capture path, and not every input has been verified on real hardware. Check the tested status in docs/details.md before relying on it for a given signal chain.
 
+## Controls and AI shading in version 1.20
+
+- **Since 1.20.4** DeckLink and UltraStudio scopes stay live while recording. Direct capture records video only. If the encoder or drive cannot keep up, the affected recording stops with a warning.
+- Open **Scopes → Touch Shading → Add camera**, then choose **Shade this one** and enable **Shading active**. To try it without a camera, use **Start simulator**. Drag the title bar to move the window. Double-click the title to reset its position.
+- The interface uses one neutral grey palette, including when you open older layouts. Search for a section at the top of **Settings**. Press Esc to clear the search. On a DeckLink source, the recording format appears next to **Pre-roll** and **Record**, above the preview controls. Narrow panels show the source number. Hover or open the picker to see its full name. Look under the gear for pinning and grouping when space is limited. The CIE diagram shows the percentage outside the target gamut below the axis labels.
+- Drag an empty part of a panel header. Drop in the centre of another panel to swap them or at an edge to split the area. Press Esc to cancel.
+- **1080i50** carries 50 fields per second. Select **25p** for one progressive frame per pair or **50p · Every field** to keep both phases of motion. Recording and pre-roll follow the setting at source resolution regardless of the preview fps cap. **Off · original** preserves both fields.
+
+- Toggle **Picture info → Show technical readings on the right** for each picture panel. Markers stay visible. Name up to nine probes and combine a colour qualifier with a drawn mask.
+- Open **Touch Shading**, select the simulator and share one input under **MCP off**. The [local MCP server](docs/ki-shading.md) needs **Allow AI shading** for changes. By default, inspection returns measurements only. Requesting an image also shares a JPEG with the AI client.
+- Use **Cmd/Ctrl + Alt + O** to hide or show the floating overlay and **Cmd/Ctrl + Alt + P** to toggle click-through. Send clean video and the scope layout to independent NDI® outputs.
+- The bundled FFmpeg supports RIST Simple and Main. The [test report in German](docs/pruefbericht.md) covers the preview build, alpha, black-bar QC and outstanding hardware checks.
+
 ## License
 
 Proprietary, &copy; 2026 Lars Zumpe, all rights reserved. Using the published builds is free; redistribution and derivative works are not ([LICENSE](LICENSE)). Not open source: the code is public to read. Bundled third-party components keep their own licences ([THIRD_PARTY.md](THIRD_PARTY.md)); every installer carries the full list as `THIRD_PARTY_NOTICES.md` ([generated](THIRD_PARTY_NOTICES.md) by `npm run notices`). Logo and signet are a trademark and not free to use.
 
-**Edition:** this version contains no licence check; every function works without activation. Updates, crash behaviour and the installer's licence page: [details → updates, crashes, licence](docs/details.md#updates-crashes-licence).
+**Edition (Free / Pro):** Free covers RTSP and RTMP inputs with waveform, parade, vectorscope and histogram. Every other input (camera, screen, files, SRT, test patterns, SDI, NDI®, DeckLink, AJA, ST 2110), all LZ Camera Bridge functions, HDR, CIE, log/LUT, camera matching, QC log, recording and remote control (control API, Companion) are Pro; Pro functions carry a quiet "Pro" mark. **The licence duty is still off: every function works without activation until sales start.** The licence check runs offline (signed licence file, *Help → Licence …*, no account, no telemetry); the bridge checks the same functions as the page. Preview of the later behaviour: `LZ_LIZENZPFLICHT=1` for the bridge/desktop app, `?lizenzpflicht=1` in the page. The web edition keeps the licence duty off. Updates, crash behaviour and the installer's licence page: [details → updates, crashes, licence](docs/details.md#updates-crashes-licence).
 
 NDI® is a registered trademark of Vizrt NDI AB.
+
+### Direct ColorChecker match
+
+Open Scopes → Touch Shading → ColorChecker match. Use two picture sources
+and a connected target in the camera bridge. For Classic 24, keep the greys
+at the bottom, white on the left. Check the target camera assignment before
+starting. The arrow swaps the pictures and resolves the new control by
+name or previous assignment. Only the target is adjusted. Use Set corners
+when automatic detection fails. A reported program tally blocks writes.
+A serial Sony 700 needs known paint values first. Cancel requests restoration
+of the initial values. Check the live image because a command is not proof
+of camera response. Other charts and a single switched capture are available
+in the full colour match tool.
+
+### One capture input and saved screenshots
+
+Select 1 input · Screenshot in ColorChecker match. Identify the input and reference camera and optionally add the lighting setup. The local profile stores the screenshot, 24 patch values, colour space, bit depth and time. PNG export contains the picture only. Switch the AUX manually, confirm the live feed against the Bridge target and match automatically. Next camera keeps the screenshot. Scopes cannot infer AUX routing.

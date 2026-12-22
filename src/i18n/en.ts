@@ -22,7 +22,6 @@ import shading from './en/shading';
 import shsim from './en/shsim';
 import source from './en/source';
 import testmedia from './en/testmedia';
-import theme from './en/theme';
 import native from './en/native';
 import sysprofile from './en/sysprofile';
 import perf from './en/perf';
@@ -49,6 +48,7 @@ import clock from './en/clock';
 import audio from './en/audio';
 import ui from './en/ui';
 import record from './en/record';
+import lizenz from './en/lizenz';
 
 export const en = {
   ...common,
@@ -58,6 +58,7 @@ export const en = {
   ...audio,
   ...ui,
   ...record,
+  ...lizenz,
   ...bridgeui,
   ...chain,
   ...color,
@@ -77,7 +78,6 @@ export const en = {
   ...shsim,
   ...source,
   ...testmedia,
-  ...theme,
   ...native,
   ...sysprofile,
   ...perf,

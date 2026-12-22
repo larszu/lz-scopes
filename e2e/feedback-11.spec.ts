@@ -38,7 +38,7 @@ test('Diamond: schwarzes Feld über das ganze Panel, Lupe auf den Schwarzpunkt',
   const corner = await until(async () => { const c = await readCorner(); return Math.max(...c) < 6 ? c : false; }, 20_000, 'Diamond-Fläche schwarz').catch(async () => readCorner());
   expect(Math.max(...corner)).toBeLessThan(6);
   await page.screenshot({ path: test.info().outputPath('diamond.png') });
-  await page.locator('.phead .pop-trigger', { hasText: '⚙' }).first().click();
+  await page.locator('.phead .pop-trigger:not(.help-trigger)').first().click();
   const zoom = page.locator('.psettings select').filter({ has: page.locator('option[value="black"]') });
   await zoom.selectOption('black');
   await page.waitForTimeout(500);
@@ -76,7 +76,7 @@ test('Waveform: Filter Tiefpass, Diamond: Split, Vectorscope: Mittenquadrat absc
   for (const [scope, value] of [['wf-luma', 'lowpass'], ['diamond', 'split'], ['vector', 'box']] as const) {
     await singlePanel(a, scope);
     await page.waitForTimeout(400);
-    await page.locator('.phead .pop-trigger', { hasText: '⚙' }).first().click();
+    await page.locator('.phead .pop-trigger:not(.help-trigger)').first().click();
     if (value === 'lowpass') await page.locator('.psettings select').filter({ has: page.locator('option[value="lowpass"]') }).selectOption('lowpass');
     else if (value === 'split') await page.locator('.psettings label', { hasText: 'Split Diamond' }).click();
     else await page.locator('.psettings label', { hasText: 'festes Quadrat' }).click();
@@ -89,7 +89,7 @@ test('Waveform: Filter Tiefpass, Diamond: Split, Vectorscope: Mittenquadrat absc
 test('Waveform: Flat rekonstruiert zeichnet eine Spur (#257)', async () => {
   const { page } = a;
   await singlePanel(a, 'wf-luma');
-  await page.locator('.phead .pop-trigger', { hasText: '⚙' }).first().click();
+  await page.locator('.phead .pop-trigger:not(.help-trigger)').first().click();
   await page.locator('.psettings select').filter({ has: page.locator('option[value="recon"]') }).selectOption('recon');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(800);

@@ -79,7 +79,7 @@ export function resolveTarget(roots, rootName, take, name) {
 }
 
 /** Is this an already compressed network input that is copied rather than encoded? */
-export const isNetworkUrl = (url) => /^(rtsps?|rtmps?|rtp|udp|srt|http|https|tcp):\/\//i.test(url ?? '');
+export const isNetworkUrl = (url) => /^(rtsps?|rtmps?|rtp|udp|srt|rist|http|https|tcp):\/\//i.test(url ?? '');
 
 /** copy | encode | null (not recordable: stills, audio only, Resolve). */
 export function recordMode(url) {
@@ -90,7 +90,8 @@ export function recordMode(url) {
 
 /** Credentials out of a URL before it goes into a file. */
 export function stripCredentials(url) {
-  return String(url ?? '').replace(/^([a-z][\w+.-]*:\/\/)[^@/?#]*@/i, '$1');
+  const s = String(url ?? '').replace(/^([a-z][\w+.-]*:\/\/)[^@/?#]*@/i, '$1');
+  return /^(srt|rist):/i.test(s) ? s.split(/[?#]/,1)[0] : s;
 }
 
 /** `%` is special in ffmpeg's segment pattern. */
@@ -108,7 +109,10 @@ export function hevcBitrate(width, height, fps) {
  */
 export function videoCodecArgs(codec, { encoder = '', width = 1920, height = 1080, fps = 25, container = 'mkv', gopSeconds = 0 } = {}) {
   switch (codec) {
-    case 'prores': return ['-c:v', 'prores_ks', '-profile:v', '3', '-vendor', 'apl0', '-pix_fmt', 'yuv422p10le'];
+    case 'prores':
+      // P210 keeps 10-bit 4:2:2. VideoToolbox's first supported format is 8-bit 4:2:0.
+      if (encoder === 'prores_videotoolbox') return ['-c:v', encoder, '-profile:v', '3', '-realtime', '1', '-pix_fmt', 'p210le'];
+      return ['-c:v', 'prores_ks', '-profile:v', '3', '-vendor', 'apl0', '-pix_fmt', 'yuv422p10le'];
     case 'dnxhr': return ['-c:v', 'dnxhd', '-profile:v', 'dnxhr_hqx', '-pix_fmt', 'yuv422p10le'];
     // lossless: the source's own pixel format, sub-black and super-white codes stay
     case 'ffv1': return ['-c:v', 'ffv1', '-level', '3', '-g', '1', '-slices', '16', '-slicecrc', '1'];
@@ -136,13 +140,24 @@ export function videoCodecArgs(codec, { encoder = '', width = 1920, height = 108
  *   metadata { key: value }.
  */
 export function segmentOutputArgs({ mode, codec = 'prores', encoder = '', container = 'mkv', videoMap = '0:v:0', audioMap = null, sourceCodec = '',
-  width = 1920, height = 1080, fps = 25, segmentSeconds = 300, wrap = 0, list, pattern, metadata = {}, gopSeconds = 0 }) {
+  width = 1920, height = 1080, fps = 25, filter = '', segmentSeconds = 300, wrap = 0, list, pattern, metadata = {}, gopSeconds = 0 }) {
   const a = ['-map', videoMap];
   if (audioMap) a.push('-map', audioMap);
   if (mode === 'copy') {
     a.push('-c:v', 'copy');
     if (container === 'mov' && /^(hevc|h265)$/i.test(sourceCodec)) a.push('-tag:v', 'hvc1');
-  } else a.push(...videoCodecArgs(codec, { encoder, width, height, fps, container, gopSeconds }));
+  } else {
+    const encode = videoCodecArgs(codec, { encoder, width, height, fps, container, gopSeconds });
+    if (filter) {
+      // The recording keeps the original resolution. Apply deinterlacing ahead of a
+      // hardware upload, without adding a second competing -vf option.
+      const vf = encode.indexOf('-vf');
+      if (vf >= 0) encode[vf + 1] = filter + ',' + encode[vf + 1];
+      else a.push('-vf', filter);
+      a.push('-fps_mode', 'passthrough');
+    }
+    a.push(...encode);
+  }
   if (audioMap) a.push('-c:a', mode === 'copy' && container === 'mkv' ? 'copy' : 'pcm_s24le');
   a.push('-sn', '-dn');
   for (const [k, v] of Object.entries(metadata)) a.push('-metadata', `${k}=${v}`);
@@ -296,9 +311,19 @@ export function pickHevcEncoder(ffmpeg, platform = process.platform, runner = te
   return hevcCache.get(key);
 }
 
-function testEncode(ffmpeg, enc) {
-  const a = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=25:duration=0.2',
-    ...videoCodecArgs('hevc', { encoder: enc, width: 320, height: 240, fps: 25 }), '-f', 'null', '-'];
+// Test the specific capture size before starting the first take. Older Macs and
+// FFmpeg builds without the hardware path continue using the software encoder.
+const proresCache = new Map();
+export async function proresHardware(ffmpeg, { width, height }, runner = testEncode) {
+  if (!width || !height || width % 2 || height % 2) return false;
+  const key = JSON.stringify([ffmpeg, width, height]);
+  if (!proresCache.has(key)) proresCache.set(key, runner(ffmpeg, 'prores_videotoolbox', width, height));
+  return proresCache.get(key);
+}
+
+function testEncode(ffmpeg, enc, width = 320, height = 240) {
+  const a = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', `testsrc2=size=${width}x${height}:rate=25:duration=0.2`,
+    ...videoCodecArgs(enc === 'prores_videotoolbox' ? 'prores' : 'hevc', { encoder: enc, width, height, fps: 25 }), '-f', 'null', '-'];
   return new Promise((ok) => {
     let p;
     try { p = spawn(ffmpeg, a, { stdio: 'ignore', windowsHide: true }); } catch { return ok(false); }

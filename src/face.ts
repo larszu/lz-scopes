@@ -7,7 +7,10 @@ import { FaceDetector, FilesetResolver } from '@mediapipe/tasks-vision';
 import type { Source } from './sources';
 
 type Box = [number, number, number, number];
-export interface Face { id: number; box: Box }
+export interface Face {
+  id: number; box: Box; slot?: number;
+  raw?: Box; velocity?: [number, number]; missed?: number;
+}
 let nextId = 1;
 
 /**
@@ -68,30 +71,82 @@ function imageOf(src: Source): { img: TexImageSource; scale: number } | null {
       px[o + 3] = 255;
     }
   }
-  scratch.width = w; scratch.height = h;
+  if (scratch.width !== w || scratch.height !== h) { scratch.width = w; scratch.height = h; }
   scratch.getContext('2d')!.putImageData(new ImageData(px as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0);
   return { img: scratch, scale: step };
 }
 
 const center = (b: Box) => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
 
-/** Match new detections to the previous faces (nearest centre), keep their ids, smooth the boxes. */
+// Keep missed tracks privately. A predicted face must never contribute samples to a scope.
+const missing = new WeakMap<Face[], Face[]>();
+
+/** Minimum total cost, with one extra unmatched column per track (Hungarian algorithm). */
+function assign(cost: number[][], n: number) {
+  const m = n + cost.length;
+  const u = new Float64Array(cost.length + 1), v = new Float64Array(m + 1);
+  const owner = new Int32Array(m + 1), via = new Int32Array(m + 1);
+  for (let i = 1; i <= cost.length; i++) {
+    owner[0] = i;
+    const min = new Float64Array(m + 1).fill(Infinity), used = new Uint8Array(m + 1);
+    let j = 0;
+    do {
+      used[j] = 1;
+      const r = owner[j];
+      let delta = Infinity, next = 0;
+      for (let k = 1; k <= m; k++) if (!used[k]) {
+        const d = (cost[r - 1][k - 1] ?? 1) - u[r] - v[k];
+        if (d < min[k]) { min[k] = d; via[k] = j; }
+        if (min[k] < delta) { delta = min[k]; next = k; }
+      }
+      for (let k = 0; k <= m; k++) {
+        if (used[k]) { u[owner[k]] += delta; v[k] -= delta; }
+        else min[k] -= delta;
+      }
+      j = next;
+    } while (owner[j]);
+    do { const k = via[j]; owner[j] = owner[k]; j = k; } while (j);
+  }
+  return Array.from(owner.slice(1, n + 1), (i) => i - 1);
+}
+
+function distance(f: Face, b: Box) {
+  const a = f.raw ?? f.box, dt = 1 + (f.missed ?? 0);
+  const [x, y] = center(a), [cx, cy] = center(b), [dx, dy] = f.velocity ?? [0, 0];
+  const w = a[2] - a[0], h = a[3] - a[1];
+  const size = Math.max(Math.abs(Math.log((b[2] - b[0]) / w)), Math.abs(Math.log((b[3] - b[1]) / h)));
+  if (size > 0.7 || w <= 0 || h <= 0) return 2;
+  const d = Math.hypot((cx - x - dx * dt) / w, (cy - y - dy * dt) / h);
+  return d * 1.2 + size * 0.6 + (dt - 1) * 0.07;
+}
+
 export function matchFaces(prev: Face[], next: Box[], k = 0.3): Face[] {
-  const used = new Set<number>();
-  const out = next.map((n): Face => {
-    const [cx, cy] = center(n);
-    let best = -1, bd = Infinity;
-    prev.forEach((p, i) => {
-      if (used.has(i)) return;
-      const [px, py] = center(p.box);
-      const d = Math.hypot(px - cx, py - cy);
-      if (d < bd && d < (n[2] - n[0]) * 0.8) { bd = d; best = i; }
-    });
-    if (best < 0) return { id: nextId++, box: n };
-    used.add(best);
-    return { id: prev[best].id, box: prev[best].box.map((v, j) => Math.round(v + (n[j] - v) * k)) as Box };
+  const tracks = prev.concat(missing.get(prev) ?? []);
+  const boxes = next.filter(b => b.every(Number.isFinite) && b[2] > b[0] && b[3] > b[1])
+    .sort((a, b) => center(a)[0] - center(b)[0]);
+  const matches = assign(tracks.map(f => boxes.map(b => distance(f, b))), boxes.length);
+  const held = tracks.filter((f, i) => !matches.includes(i) && (f.missed ?? 0) < 2)
+    .map(f => ({ ...f, missed: (f.missed ?? 0) + 1 }));
+  const slots = new Set(tracks.map(f => f.slot));
+  const out = boxes.map((b, i): Face => {
+    const f = tracks[matches[i]];
+    if (!f) {
+      let slot = 1;
+      while (slots.has(slot)) slot++;
+      slots.add(slot);
+      return { id: nextId++, box: b, slot };
+    }
+    const a = f.raw ?? f.box, dt = (f.missed ?? 0) + 1;
+    const [x, y] = center(a), [cx, cy] = center(b);
+    const dx = (cx - x) / dt, dy = (cy - y) / dt;
+    const speed = Math.hypot(dx, dy) / (b[2] - b[0]);
+    const gain = f.missed ? 1 : Math.min(1, k + Math.max(0, speed - 0.06) * 1.6);
+    return { id: f.id, raw: b, slot: f.slot ?? i + 1,
+      velocity: [0.7 * dx + 0.3 * (f.velocity?.[0] ?? 0), 0.7 * dy + 0.3 * (f.velocity?.[1] ?? 0)],
+      box: f.box.map((v, j) => Math.round(v + (b[j] - v) * gain)) as Box };
   });
-  return out.sort((a, b) => center(a.box)[0] - center(b.box)[0]); // numbering left to right
+  missing.set(out, held);
+  return out;
 }
 
 /** Overlap of two boxes relative to the smaller one. */
@@ -102,10 +157,13 @@ export function overlap(a: Box, b: Box) {
 }
 
 async function detect(s: Source): Promise<Box[]> {
-  let det = await getDetector();
+  const det = await getDetector();
   const im = imageOf(s);
-  if (!im) return [];
-  const { img, scale } = im;
+  return im ? detectImage(im.img, s.width, s.height, im.scale, det) : [];
+}
+
+export async function detectImage(img: TexImageSource, width: number, height: number, scale = 1, ready?: FaceDetector): Promise<Box[]> {
+  let det = ready ?? await getDetector();
   lastTs = Math.max(lastTs + 1, performance.now());
   let res;
   try { res = det.detectForVideo(img as HTMLVideoElement, lastTs); } catch (e) {
@@ -119,7 +177,7 @@ async function detect(s: Source): Promise<Box[]> {
   const side = 0.08, top = 0.3, bottom = 0.02;
   return res.detections.map((d) => d.boundingBox).filter((b): b is NonNullable<typeof b> => !!b).map((b) =>
     [b.originX - b.width * side, b.originY - b.height * top, b.originX + b.width * (1 + side), b.originY + b.height * (1 + bottom)]
-      .map((v, i) => Math.round(Math.max(0, Math.min(i % 2 ? s.height : s.width, v * scale)))) as Box);
+      .map((v, i) => Math.round(Math.max(0, Math.min(i % 2 ? height : width, v * scale)))) as Box);
 }
 
 /** One-off check: the face that lies inside a hand-drawn rectangle, if any. */
@@ -139,19 +197,25 @@ export async function trackFaces(sources: Source[], onChange: () => void) {
   if (!tracked.length || busy) return;
   busy = true;
   try {
+    let error = '', changed = false;
     for (const s of tracked) {
-      const boxes = await detect(s);
-      const before = s.faces.map((f) => f.id).join();
-      s.faces = matchFaces(s.faces, boxes);
-      if (s.faces.map((f) => f.id).join() !== before) onChange(); // face list shows up in the UI
+      const prev = s.faces, width = s.width, height = s.height;
+      try {
+        const boxes = await detect(s);
+        if (!s.faceTrack || !s.ready || prev !== s.faces || width !== s.width || height !== s.height) continue;
+        s.faces = matchFaces(prev, boxes);
+        const ids = new Set(s.faces.concat(missing.get(s.faces) ?? []).map(f => f.id));
+        for (const id of s.faceSel ?? []) if (!ids.has(id)) s.faceSel.delete(id);
+        if (s.faces.map(f => f.id).join() !== prev.map(f => f.id).join()) changed = true;
+      } catch (e) {
+        if (!s.faceTrack || !s.ready || prev !== s.faces || width !== s.width || height !== s.height) continue;
+        console.warn('face tracking', e);
+        error = e instanceof Error ? e.message : String(e);
+        s.faces = []; s.faceSel?.clear(); s.faceMode = 'off';
+        changed = true;
+      }
     }
-    faceStatus.error = '';
-  } catch (e) {
-    console.warn('face tracking', e);
-    faceStatus.error = e instanceof Error ? e.message : String(e);
-    tracked.forEach((s) => (s.faceMode = 'off'));
-    onChange();
-  } finally {
-    busy = false;
-  }
+    faceStatus.error = error;
+    if (changed) onChange();
+  } finally { busy = false; }
 }

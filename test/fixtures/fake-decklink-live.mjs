@@ -29,6 +29,7 @@ const rec = (tag, body) => {
   process.stdout.write(Buffer.concat([h, b]));
 };
 const sd = ancMode === 'sd';
+const motion = process.env.LZS_FAKE_V210 === '1080i50';
 // captions mode: a small picture (the ancillary data is the point; keeps slow CI machines responsive)
 const cap = ancMode === 'captions';
 const w = sd ? 720 : cap ? 384 : 1920, h = sd ? 576 : cap ? 216 : 1080, row = Math.ceil(w / 48) * 128, frame = Buffer.alloc(row * h);
@@ -50,7 +51,7 @@ if (process.env.LZS_FAKE_V210 === 'ramp') {
 // the flash of the A/V-sync test signal: the same picture in white (Y′ 940)
 const white = Buffer.alloc(ancMode === 'captions' ? frame.length : 0);
 if (white.length) { const wd = [512 | (940 << 10) | (512 << 20), 940 | (512 << 10) | (940 << 20)]; for (let i = 0; i < white.length; i += 4) white.writeUInt32LE(wd[(i / 4) % 2] >>> 0, i); }
-rec('INFO', { width: w, height: h, fpsNum: 25000, fpsDen: 1000, pixel: 'v210', matrix: sd ? 'smpte170m' : 'bt709', range: 'tv', transfer: 'unknown', primaries: 'bt709', interlaced: sd, ...(sd ? { fieldOrder: 'tff' } : {}), name: sd ? '625i50' : cap ? '1080p25 (small)' : '1080p25', ...(ch ? { audio: { sampleRate: 48000, channels: ch, format: 's32le' } } : {}) });
+rec('INFO', { width: w, height: h, fpsNum: 25000, fpsDen: 1000, pixel: 'v210', matrix: sd ? 'smpte170m' : 'bt709', range: 'tv', transfer: 'unknown', primaries: 'bt709', interlaced: sd || motion, ...(sd || motion ? { fieldOrder: 'tff' } : {}), name: motion ? '1080i50' : sd ? '625i50' : cap ? '1080p25 (small)' : '1080p25', ...(ch ? { audio: { sampleRate: 48000, channels: ch, format: 's32le' } } : {}) });
 
 /** ANCF of frame k (captions mode): what an SDI caption/automation chain would put into the frame. */
 let cdpSeq = 0, dtvSeq = 0;
@@ -86,6 +87,9 @@ function vbiFrame(k, t) {
   return vbil(t, lines);
 }
 let k = 0;
+// Optional pacing for software-rendered CI. Keep stream timestamps, field motion
+// and declared cadence intact. Default playback (including stress tests) is real time.
+const interval = Math.max(40, Number(process.env.LZS_FAKE_FRAME_MS) || 40);
 const t0 = Date.now();
 const tick = () => {
   const t = k * 1920;
@@ -103,9 +107,21 @@ const tick = () => {
   if (ancMode === 'captions') rec('ANCF', { pts: t, packets: ancFrame(k) });
   if (sd) rec('VBIL', vbiFrame(k, t));
   const p = Buffer.alloc(8); p.writeBigInt64LE(BigInt(t)); rec('FPTS', p);
+  if (motion) {
+    // Genuine temporal fields. Move a white/black edge by one v210 block per field.
+    for (let odd = 0; odd < 2; odd++) {
+      const blocks = 20 + (2 * k + odd) % 270;
+      const line = frame.subarray(odd * row, (odd + 1) * row);
+      for (let x = 0; x < w / 6; x++) {
+        const Y = x < blocks ? 940 : 64;
+        for (let t = 0; t < 4; t++) line.writeUInt32LE(t % 2 ? Y | 512 << 10 | Y << 20 : 512 | Y << 10 | 512 << 20, x * 16 + 4 * t);
+      }
+      for (let y = 2 + odd; y < h; y += 2) line.copy(frame, y * row);
+    }
+  }
   rec('FRAM', white.length && k % 25 === 0 ? white : frame);
   k++;
-  setTimeout(tick, Math.max(0, t0 + k * 40 - Date.now()));
+  setTimeout(tick, Math.max(0, interval === 40 ? t0 + k * interval - Date.now() : interval));
 };
 tick();
 process.stdout.on('error', () => process.exit(0));

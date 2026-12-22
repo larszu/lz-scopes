@@ -42,7 +42,7 @@ export function toRgba(img, maxWidth, outBits) {
     const sy = Math.min(img.height - 1, Math.floor(y * scale));
     for (let x = 0; x < w; x++) {
       const sx = Math.min(img.width - 1, Math.floor(x * scale)), i = (sy * img.width + sx) * img.spp, o = (y * w + x) * 4;
-      out[o] = img.data[i] * conv; out[o + 1] = img.data[i + 1] * conv; out[o + 2] = img.data[i + 2] * conv; out[o + 3] = max;
+      out[o] = img.data[i] * conv; out[o + 1] = img.data[i + 1] * conv; out[o + 2] = img.data[i + 2] * conv; out[o + 3] = img.spp === 4 ? Math.round(img.data[i + 3] * conv) : max;
     }
   }
   return { width: w, height: h, data: out };

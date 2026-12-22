@@ -26,3 +26,21 @@ describe('face tracking helpers', () => {
     expect(overlap([0, 0, 10, 10], [20, 20, 30, 30])).toBe(0);
   });
 });
+
+it('matches crossing faces by motion even when detection order reverses', () => {
+  const box = (x: number): [number, number, number, number] => [x, 0, x + 80, 90];
+  const a = matchFaces([], [box(0), box(120)]);
+  const b = matchFaces(a, [box(80), box(40)]);
+  const c = matchFaces(b, [box(78), box(42)]);
+  expect(c.map(f => f.id)).toEqual([a[1].id, a[0].id]);
+  expect(c.map(f => f.slot)).toEqual([2, 1]);
+});
+it('keeps selection through a short dropout without measuring stale boxes', () => {
+  const b: [number, number, number, number] = [80, 10, 180, 130];
+  const a = matchFaces([], [b]);
+  const gap = matchFaces(matchFaces(a, []), []);
+  expect(gap).toEqual([]);
+  expect(matchFaces(gap, [b])[0].id).toBe(a[0].id);
+  expect(matchFaces(matchFaces(gap, []), [b])[0].id).not.toBe(a[0].id);
+  expect(matchFaces(a, [[125, 65, 135, 75]])[0].id).not.toBe(a[0].id);
+});

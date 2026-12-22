@@ -44,6 +44,8 @@ test('zweites Fenster an der Control-API: window wählt das Ziel', async ({ brow
   test.setTimeout(420_000);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
   try {
+    // Keep the second software renderer responsive while testing routing and link import.
+    await ctx.addInitScript(() => localStorage.setItem('lz-scopes.v1', JSON.stringify({ maxSamples: 250_000, panels: [] })));
     const other = await ctx.newPage();
     await other.goto(`${a.base}/?window=studio2`);
     const info = await until(async () => {
@@ -96,6 +98,8 @@ test('Link nennt Quellen mit Namen, nie mit Adresse', async ({ browser }) => {
   await page.keyboard.press('Escape');
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
   try {
+    // Keep the second software renderer responsive while testing routing and link import.
+    await ctx.addInitScript(() => localStorage.setItem('lz-scopes.v1', JSON.stringify({ maxSamples: 250_000, panels: [] })));
     const other = await ctx.newPage();
     await other.goto(url);
     await expect(other.locator('#ws-tabs [role=tab][aria-selected=true]')).toHaveText('Namen', { timeout: 200_000 });

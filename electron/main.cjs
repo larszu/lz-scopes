@@ -56,11 +56,13 @@ let origin = '';
 async function createWindow() {
   const { startBridge, ffmpegCandidates, addWatchDir, addRecordDir, addMediaFile, stopStreamProcesses, releaseLamps } = await import(pathToFileURL(path.join(__dirname, '..', 'server', 'index.mjs')).href);
   // the bridge's ffmpeg processes end with the app (an input without data would keep its own alive)
+  let released = false;
   app.on('will-quit', (e) => {
     stopStreamProcesses();
     // a lamp match that is still running gives the lamps back first (server/lightdesk.mjs)
-    const lamps = releaseLamps();
+    const lamps = released ? null : releaseLamps();
     if (!lamps) return;
+    released = true;
     e.preventDefault();
     // not before this event is over: Electron ignores a quit inside will-quit, and the app would hang
     void Promise.race([lamps, new Promise((ok) => setTimeout(ok, 1000))]).then(() => setTimeout(() => app.quit(), 0));

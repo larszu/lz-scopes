@@ -9,14 +9,14 @@ export function triggerCommand(m: OscMessage | null): { cmd: string; fixtures?: 
 export class LightDesk {
   constructor(o?: { onCommand?: (c: { cmd: string; fixtures?: string }) => unknown; file?: string });
   log: DeskLogEntry[];
-  back: OscMessage[] | null;
+  back: Map<string, OscMessage[]>;
   status(): DeskStatus;
   connect(c: DeskConfig): Promise<DeskStatus>;
   disconnect(): Promise<void>;
   resume(): Promise<void>;
   forget(): void;
   set(fixtures: string, values: Record<string, number>, keep?: Record<string, number>): Promise<string[]>;
-  restore(): Promise<void>;
+  restore(group?: string): Promise<void>;
   say(text: string): Promise<string[]>;
   release(fixtures: string, attributes: string[]): Promise<string[]>;
 }

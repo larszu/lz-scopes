@@ -4,6 +4,7 @@
 import type { DeskConfig, DeskStatus } from '../../server/lightdesk.mjs';
 import type { DeskId } from '../../server/lightcmd.mjs';
 import type { Lamp, LampValues } from './engine';
+import type { Patch } from './measure';
 
 export type { DeskId, DeskStatus };
 
@@ -24,6 +25,8 @@ export const DEFAULT_PORT = 8000;
 export interface LampSettings {
   /** the front light was measured last, not only the camera's white taken: ask for it again */
   measured: boolean;
+  /** what measured last, and where in its picture: a start from the desk after a restart takes nothing else */
+  view: { key: string; name: string; patch: Patch } | null;
   desk: DeskId; host: string; port: number; listenPort: number; prefix: string;
   /** fixtures that are never touched: the reference light */
   protect: string;
@@ -35,7 +38,7 @@ export interface LampSettings {
   level: boolean;
 }
 const LS = 'lz-scopes.lampmatch';
-const DEFAULTS: LampSettings = { measured: false, desk: 'ma3', host: '', port: DEFAULT_PORT, listenPort: DEFAULT_PORT, prefix: '', protect: '', fixtures: '', set: 'rgb', custom: '', groups: {}, level: false };
+const DEFAULTS: LampSettings = { measured: false, view: null, desk: 'ma3', host: '', port: DEFAULT_PORT, listenPort: DEFAULT_PORT, prefix: '', protect: '', fixtures: '', set: 'rgb', custom: '', groups: {}, level: false };
 export function loadSettings(): LampSettings {
   try { return { ...DEFAULTS, ...(JSON.parse(localStorage.getItem(LS) ?? '{}') as Partial<LampSettings>) }; } catch { return { ...DEFAULTS }; }
 }

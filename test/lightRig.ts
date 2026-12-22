@@ -24,19 +24,26 @@ export class FakeMa3 {
   programmer = new Map<number, LampValues>();
   errors: string[] = [];
   history: string[] = [];
+  /** values were given to the selection: the next fixture starts a new one instead of adding to it */
+  private used = false;
   /** `cells`: fixtures whose colour is in their subfixtures, `Fixture 101` alone does not reach it */
   constructor(private patched: number[], private cells: number[] = []) {}
   exec(line: string) {
     for (const c of line.split(';').map((s) => s.trim())) {
       const fix = /^Fixture (.+)$/i.exec(c), at = /^Attribute "(\w+)" At Absolute PercentFine (\d+(?:\.\d+)?)$/i.exec(c), off = /^Off Absolute Attribute "(\w+)"$/i.exec(c), echo = /^Echo "([^"]*)"$/i.exec(c);
+      if (at || off) this.used = true;
       if (/^ClearSelection$/i.test(c)) this.selection = [];
       else if (echo) this.history.push(echo[1]);
       else if (fix) {
-        const list = fix[1].split('+').flatMap((p) => {
+        // after a dot "+" goes on one level down (release notes 1.4): other fixtures are not reached
+        const parts = fix[1].split('+'), dot = parts.findIndex((p) => /\.\s*$/.test(p));
+        if (dot >= 0 && dot < parts.length - 1) this.errors.push(c);
+        const list = parts.slice(0, dot < 0 ? undefined : dot + 1).flatMap((p) => {
           const all = /\.\s*$/.test(p), [a, b] = p.replace(/\.\s*$/, '').split(/thru/i).map(Number);
           return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i).filter((n) => this.patched.includes(n) && (all || !this.cells.includes(n)));
         });
-        if (list.length) this.selection = list; else this.errors.push(c);
+        if (list.length) this.selection = this.used ? list : [...new Set([...this.selection, ...list])]; else this.errors.push(c);
+        this.used = false;
       } else if (at) for (const n of this.selection) this.programmer.set(n, { ...this.programmer.get(n), [at[1]]: Number(at[2]) });
       else if (off) for (const n of this.selection) { const v = { ...this.programmer.get(n) }; delete v[off[1]]; this.programmer.set(n, v); }
       else this.errors.push(c);

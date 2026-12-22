@@ -34,7 +34,7 @@ export function outcome(r: LampMatchResult, run: Run): string {
   if (r.shift !== null && r.shift > SHIFT) parts.push(t('lm.shift', { d: num(r.shift, 3) }));
   if (r.settleMs > 700) parts.push(t('lm.slow', { s: num(r.settleMs / 1000, 1) }));
   if (!run.dimmer && r.open < 80) parts.push(t('lm.room', { p: num(r.open, 0) }));
-  if (r.reached && run.desk) parts.push(t(run.desk === 'ma3' ? 'lm.storeHint' : 'lm.storeHintEos'));
+  if (r.reached && run.desk) parts.push(t(`lm.store.${run.desk}${run.dimmer ? '.dim' : ''}`, { fixtures: run.fixtures }));
   return parts.join(' ');
 }
 

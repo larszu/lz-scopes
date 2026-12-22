@@ -35,6 +35,8 @@ import { DESKS, echoMessages, fault, fixturesText, messageText, overlaps, parseF
 const LOG_MAX = 200;
 /** values go out once more after this time: UDP can lose a packet, and nobody would notice */
 const AGAIN_MS = 200;
+/** values that could not be put on the lamps are tried again, not longer than this: then the operator has taken over */
+const RETRY_MS = 30_000;
 
 // ---- OSC 1.0 (opensoundcontrol.stanford.edu/spec-1_0.html): only s, i and f, no bundles
 
@@ -91,7 +93,7 @@ export function triggerCommand(msg) {
   if ((v === 0 || v === false) && cmd !== 'light.stop') return null;
   if (cmd !== 'light.match' || v === undefined || v === 1 || v === true) return { cmd };
   const ranges = parseFixtures(String(v));
-  return ranges ? { cmd, fixtures: fixturesText(ranges) } : { cmd, error: `fixture numbers not readable: ${String(v).slice(0, 60)}` };
+  return ranges ? { cmd, fixtures: fixturesText(ranges) } : { cmd, error: `only fixture numbers like 101 Thru 104, no groups: ${String(v).slice(0, 60)}` };
 }
 
 const isIp = (v) => typeof v === 'string' && /^(\d{1,3}\.){3}\d{1,3}$/.test(v) && v.split('.').every((n) => Number(n) <= 255);
@@ -113,10 +115,10 @@ export class LightDesk {
     this.listenError = '';
     this.log = [];
     this.queue = Promise.resolve();
-    /** timer of the second sending */
-    this.again = null;
-    /** messages that put the lamps back while a match has something else on them */
-    this.back = null;
+    /** timers of the second sending: fixtures → timer */
+    this.again = new Map();
+    /** fixtures → messages that put them back while a match has something else on them */
+    this.back = new Map();
     /** groups with values in the programmer of a grandMA3: fixtures → attribute names */
     this.held = new Map();
   }
@@ -175,7 +177,11 @@ export class LightDesk {
         const c = msg ? triggerCommand(msg) : /\/lz\/(reference|match|stop)/.test(buf.toString('latin1', 0, 80)) ? { cmd: '', error: 'message not readable' } : null;
         if (!c || !desk) return;
         const own = from.address === desk || (isOwn(desk) && isOwn(from.address)), text = `${c.cmd}${c.fixtures ? ` ${c.fixtures}` : ''}`;
-        if (c.error) { if (own) this.noteOnce('error', [c.cmd, c.error].filter(Boolean).join(': ')); return; }
+        if (c.error) {
+          if (!own) return;
+          this.noteOnce('error', [c.cmd, c.error].filter(Boolean).join(': '));
+          return void this.say(c.error).catch(() => {});
+        }
         // only the configured desk may trigger; anyone else shows in the log
         if (!own) return this.noteOnce('error', `${text} from ${from.address} refused, the desk is ${desk}`);
         this.note('in', text);
@@ -192,7 +198,9 @@ export class LightDesk {
 
   async disconnect() {
     await this.restore();
-    clearTimeout(this.again);
+    for (const t of this.again.values()) clearTimeout(t);
+    this.again.clear();
+    this.back.clear();
     const close = (s) => (s ? new Promise((r) => { try { s.close(() => r()); } catch { r(); } }) : null);
     const [a, b] = [this.out, this.in];
     this.out = this.in = this.cfg = null;
@@ -203,7 +211,7 @@ export class LightDesk {
   guard(fixtures) {
     if (!this.cfg) throw fault('no-desk', 'No desk connected', 409);
     const r = parseFixtures(fixtures), p = this.cfg.protect ? parseFixtures(this.cfg.protect) : null;
-    if (r && p && overlaps(r, p)) throw fault('protected', `Protected fixtures: ${this.cfg.protect}`, 423);
+    if (this.cfg.protect && (!p || (r && overlaps(r, p)))) throw fault('protected', `Protected fixtures: ${this.cfg.protect}`, 423);
   }
 
   /**
@@ -212,39 +220,61 @@ export class LightDesk {
    */
   async set(fixtures, values, keep) {
     this.guard(fixtures);
-    const { desk, prefix } = this.cfg, messages = setMessages(desk, fixtures, values, prefix), back = keep ? setMessages(desk, fixtures, keep, prefix) : null;
-    this.back = back && JSON.stringify(back) !== JSON.stringify(messages) ? back : null;
-    if (desk === 'ma3') {
-      const group = fixturesText(parseFixtures(fixtures));
-      this.held.set(group, new Set([...(this.held.get(group) ?? []), ...Object.keys(values)]));
+    const { desk, prefix } = this.cfg, group = fixturesText(parseFixtures(fixtures)), messages = setMessages(desk, fixtures, values, prefix);
+    const back = keep ? setMessages(desk, fixtures, keep, prefix) : null, stays = JSON.stringify(back) === JSON.stringify(messages);
+    if (back) this.back.set(group, back); else this.back.delete(group);
+    if (desk === 'ma3') this.held.set(group, new Set([...(this.held.get(group) ?? []), ...Object.keys(values)]));
+    try {
+      const sent = await this.twice(group, messages);
+      if (stays) this.done(group, back);
+      return sent;
+    } catch (e) {
+      if (stays) this.retry(group, back);
+      throw e;
     }
-    return this.twice(messages);
   }
-  /** Sends the messages now and once more a moment later, unless newer ones have gone out by then. */
-  twice(messages) {
-    clearTimeout(this.again);
-    this.again = setTimeout(() => { if (this.cfg) void this.send(messages, false).catch(() => {}); }, AGAIN_MS);
+  /** Sends the messages now and once more a moment later, unless newer ones for these fixtures have gone out by then. */
+  twice(group, messages) {
+    this.quiet(group);
+    this.again.set(group, setTimeout(() => { this.again.delete(group); if (this.cfg) void this.send(messages, false).catch(() => {}); }, AGAIN_MS));
     return this.send(messages);
   }
-  /** Puts the lamps back that a match has left on something else, see set(). */
-  async restore() {
-    const back = this.back;
-    this.back = null;
-    if (!back || !this.cfg) return;
-    // the second sending of what is on the lamps now would undo it
-    clearTimeout(this.again);
-    this.note('info', 'match interrupted, lamps back');
-    // twice at once: afterwards the connection may be gone
-    await this.send(back).then(() => this.send(back, false)).catch(() => {});
+  /** no second sending any more to any of these fixtures */
+  quiet(group) {
+    const r = parseFixtures(group) ?? [];
+    for (const [g, t] of this.again) if (overlaps(r, parseFixtures(g) ?? [])) { clearTimeout(t); this.again.delete(g); }
+  }
+  /** `back` is on the lamps, unless there is something newer to put back */
+  done(group, back) { if (this.back.get(group) === back) this.back.delete(group); }
+  /** The network was gone: the values that are to stay go out as soon as it is back. */
+  retry(group, back) {
+    const until = Date.now() + RETRY_MS, t = setInterval(() => {
+      if (!this.cfg || this.back.get(group) !== back) return clearInterval(t);
+      if (Date.now() > until) { clearInterval(t); return this.done(group, back); }
+      void this.send(back, false).then(() => { this.note('info', `${group}: values sent after all`); this.done(group, back); }, () => {});
+    }, 1000);
+    t.unref();
+  }
+  /** Puts the lamps back that a match has left on something else, see set(): these fixtures, or all. */
+  async restore(group) {
+    if (!this.cfg) return;
+    for (const [g, back] of [...this.back]) {
+      if (group !== undefined && g !== group) continue;
+      // the second sending of what is on the lamps now would undo it
+      this.quiet(g);
+      this.note('info', `match interrupted, ${g} back`);
+      // twice at once: afterwards the connection may be gone
+      await this.send(back).then(() => this.send(back, false)).then(() => this.done(g, back), () => this.retry(g, back));
+    }
   }
 
   async release(fixtures, attributes) {
     this.guard(fixtures);
-    const messages = releaseMessages(this.cfg.desk, fixtures, attributes, this.cfg.prefix);
-    clearTimeout(this.again);
-    this.back = null;
-    this.held.delete(fixturesText(parseFixtures(fixtures)));
-    return this.send(messages);
+    const messages = releaseMessages(this.cfg.desk, fixtures, attributes, this.cfg.prefix), group = fixturesText(parseFixtures(fixtures));
+    this.back.delete(group);
+    const sent = await this.twice(group, messages);
+    this.held.delete(group);
+    return sent;
   }
 
   /** A line for the operator at the desk; only a grandMA3 has a place for it. */
@@ -262,7 +292,7 @@ export class LightDesk {
       return messages.map(messageText);
     };
     const p = this.queue.then(run);
-    this.queue = p.catch((e) => { this.note('error', e.message); });
+    this.queue = p.catch((e) => { this.noteOnce('error', e.message); });
     return p;
   }
 }

@@ -4,6 +4,8 @@
 
 export const DESKS = ['ma3', 'eos'];
 const MAX_EXPAND = 200;
+/** Parts of a selection. Counted, not measured in characters: written out by fixturesText() it gets longer and has to stay readable. */
+const MAX_PARTS = 100;
 const ECHO_MAX = 200;
 const ATTR = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 /**
@@ -26,10 +28,11 @@ export const fault = (code, message, status) => Object.assign(new Error(message)
  * @returns {[number, number, true?][] | null}
  */
 export function parseFixtures(text, desk) {
-  if (typeof text !== 'string' || !text.trim() || text.length > 200) return null;
+  if (typeof text !== 'string' || !text.trim() || text.length > 4000) return null;
   /** @type {[number, number, true?][]} */
-  const out = [];
-  for (const part of text.split(/[+,]/)) {
+  const out = [], parts = text.split(/[+,]/);
+  if (parts.length > MAX_PARTS) return null;
+  for (const part of parts) {
     const m = /^\s*(\d{1,6})(?:\s*(?:thru|-|–)\s*(\d{1,6}))?(\.?)\s*$/i.exec(part);
     if (!m || (m[3] && desk === 'eos')) return null;
     const a = Number(m[1]), b = m[2] === undefined ? a : Number(m[2]);
@@ -92,7 +95,13 @@ export function echoMessages(desk, text, prefix = '') {
  * between, and no lost packet can separate them. ClearSelection comes first, so that wrong fixture
  * numbers leave nothing selected instead of the lamps selected before (perhaps the key light).
  */
-const ma3Line = (prefix, ranges, commands) => ({ address: address(prefix), args: [['ClearSelection', `Fixture ${fixturesText(ranges)}`, ...commands].join('; ')] });
+const ma3Line = (prefix, ranges, commands) => ({ address: address(prefix), args: [['ClearSelection', ...selections(ranges).map((r) => `Fixture ${fixturesText(r)}`), ...commands].join('; ')] });
+
+/** A dot steps down to the subfixtures, and "+" goes on there: after it the selection needs the word Fixture again (release notes 1.4). */
+const selections = (ranges) => {
+  const plain = ranges.filter((r) => !r[2]);
+  return [...(plain.length ? [plain] : []), ...ranges.filter((r) => r[2]).map((r) => [r])];
+};
 
 const address = (prefix) => `${prefix ? `/${prefix}` : ''}/cmd`;
 const round2 = (v) => Math.round(v * 100) / 100;

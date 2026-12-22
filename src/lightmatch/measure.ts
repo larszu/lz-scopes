@@ -41,7 +41,15 @@ export function neutralXyz(space: Space, y = isGamma(space.transfer) ? 0.5 : 0.8
 /** What a measurement belongs to: this camera, read in this way. Changed, the numbers mean something else. */
 export function stampOf(s: Source): string {
   const { parent, inset } = s as Partial<CameraSource>, q = s.settings;
-  return JSON.stringify([spaceOf(s), s.colorspace, q.decodeMatrix, q.decodeRange, q.deckLinkInput, q.ajaInput, s.url, s.deviceId, ...(parent ? [stampOf(parent), s.crop, inset] : [])]);
+  return JSON.stringify([spaceOf(s), s.colorspace, q.decodeMatrix ?? 'auto', q.decodeRange ?? 'auto', q.deckLinkInput, q.ajaInput, s.url, s.deviceId, ...(parent ? [stampOf(parent), s.crop, inset] : [])]);
+}
+
+/** The same camera after a restart: ids are given out anew each time. A number, because an address may hold a password. */
+export function sourceKey(s: Source): string {
+  const { parent, crop, inset } = s as Partial<CameraSource>, own = s.url || s.deviceId;
+  let n = 0;
+  for (const c of JSON.stringify([s.kind, own || (parent ? '' : s.name), ...(parent ? [sourceKey(parent), crop, inset] : [])])) n = (Math.imul(n, 31) + c.codePointAt(0)!) | 0;
+  return `${s.kind} ${n}`;
 }
 
 /** Patch in source pixels [x0, y0, x1, y1). */

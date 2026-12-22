@@ -1,9 +1,12 @@
 // The lighting desk of the lamp colour match: commands and triggers (server/lightcmd.mjs), the
 // connection over real UDP (server/lightdesk.mjs) and its place in the bridge (server/index.mjs).
+import { execFile, spawn } from 'node:child_process';
 import dgram from 'node:dgram';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { matchLamp, type Lamp, type Xyz } from '../src/lightmatch/engine';
@@ -37,6 +40,15 @@ describe('Lichtpult: Befehle', () => {
     expect(send('101 Thru 102.').touched([101, 102])).toEqual([101, 102]);
     expect(send('101 Thru 102').touched([5, 101, 102])).toEqual([]);
     expect(releaseMessages('ma3', '101.', ['ColorRGB_R'])[0].args[0]).toContain('; Fixture 101.; ');
+    // after a dot the selection needs the word Fixture again
+    expect(send('101. + 5 + 102.').touched([5, 101, 102])).toEqual([5, 101, 102]);
+    expect(send('101. + 5 + 102.').errors).toEqual([]);
+  });
+  it('was einmal lesbar war, bleibt es auch ausgeschrieben', () => {
+    const long = Array.from({ length: 34 }, (_, i) => `${i * 10 + 1}-${i * 10 + 4}`).join(','), text = fixturesText(parseFixtures(long)!);
+    expect(text.length).toBeGreaterThan(200);
+    expect(parseFixtures(text)).toEqual(parseFixtures(long));
+    expect(parseFixtures(Array(101).fill('1').join('+'))).toBeNull();
   });
   it('grandMA3 und Eos', () => {
     expect(setMessages('ma3', '101 thru 104', { ColorRGB_R: 50.349, ColorRGB_G: 7 }, 'gma3')).toEqual([
@@ -141,7 +153,7 @@ describe('Lichtpult: über echtes UDP', () => {
     expect(r.reached).toBe(true);
     expect(ma.touched([1, 5])).toEqual([]);
     expect(ma.errors).toEqual([]);
-    expect(desk.back).toBeNull();
+    expect(desk.back.size).toBe(0);
     await sleep(300);
     const n = lines.length;
     await expect(desk.set('5 Thru 101', at(50))).rejects.toMatchObject({ code: 'protected', status: 423 });
@@ -178,7 +190,7 @@ describe('Lichtpult: über echtes UDP', () => {
     expect(desk.status().held).toEqual([{ fixtures: '101', attributes: ['ColorRGB_R'] }]);
     await desk.release('101', ['ColorRGB_R']);
     await sleep(400);
-    expect(lines.at(-1)).toContain('Off Absolute Attribute "ColorRGB_R"');
+    expect(lines.slice(-2).map((l) => l.includes('Off Absolute Attribute "ColorRGB_R"'))).toEqual([true, true]);
     expect(desk.status().held).toEqual([]);
     // the repetition is not in the log: it is the same command
     expect(desk.status().log.filter((l) => l.kind === 'out')).toHaveLength(4);
@@ -199,7 +211,40 @@ describe('Lichtpult: über echtes UDP', () => {
     // finished properly there is nothing to put back
     await desk.connect({ desk: 'ma3', host: HOME, port });
     await desk.set('101 Thru 104', at(40), at(40));
-    expect(desk.back).toBeNull();
+    expect(desk.back.size).toBe(0);
+  });
+  it('zwei Gruppen zugleich: jede bekommt ihre eigenen Werte zurück', async () => {
+    const { port, ma } = await grandMa(), desk = lightDesk();
+    await desk.connect({ desk: 'ma3', host: HOME, port });
+    await desk.set('101 Thru 102', at(0), at(62));
+    await desk.set('103', at(0), at(30));
+    await desk.restore('101 Thru 102');
+    await sleep(400);
+    expect([ma.programmer.get(101), ma.programmer.get(103)]).toEqual([at(62), at(0)]);
+    await desk.restore();
+    expect(desk.back.size).toBe(0);
+    await vi.waitFor(() => expect(ma.programmer.get(103)).toEqual(at(30)));
+  });
+  it('Netz weg, während die Lampe aus ist: die Werte kommen nach', async () => {
+    const { port, ma } = await grandMa(), desk = lightDesk() as LightDesk & { out: dgram.Socket };
+    await desk.connect({ desk: 'ma3', host: HOME, port });
+    await desk.set('101', at(0), at(62));
+    await sleep(300);
+    const real = desk.out.send;
+    desk.out.send = ((_b: Buffer, _p: number, _h: string, cb: (e: Error) => void) => cb(new Error('send ENETUNREACH'))) as typeof real;
+    await expect(desk.set('101', at(62), at(62))).rejects.toMatchObject({ code: 'send' });
+    desk.out.send = real;
+    await vi.waitFor(() => expect(ma.programmer.get(101)).toEqual(at(62)), 3000);
+    await vi.waitFor(() => expect(desk.back.size).toBe(0));
+  });
+  it('eine lange Schutzliste schützt auch', async () => {
+    const { port, ma } = await grandMa(), desk = lightDesk(), protect = Array.from({ length: 16 }, (_, i) => `${i * 10 + 1}-${i * 10 + 4}`).join(',');
+    expect((await desk.connect({ desk: 'ma3', host: HOME, port, protect })).protect!.length).toBeGreaterThan(200);
+    await expect(desk.set('101 Thru 104', at(0))).rejects.toMatchObject({ code: 'protected' });
+    // not readable is not "nothing protected"
+    (desk as unknown as { cfg: { protect: string } }).cfg.protect = '???';
+    await expect(desk.set('9', at(0))).rejects.toMatchObject({ code: 'protected' });
+    expect(ma.touched([101, 102, 103, 104])).toEqual([]);
   });
   it('merkt sich die Verbindung bis zum Trennen', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'lzs-lightdesk-')), file = join(dir, 'lightdesk.json');
@@ -239,7 +284,8 @@ describe('Lichtpult: über echtes UDP', () => {
     expect(got).toEqual([{ cmd: 'light.match', fixtures: '7' }]);
     await fire('/lz/match', ['alles']); await fire('/lz/match', ['alles']); await fire('/lz/match', [0]); await fire('/cmd', ['Go+']);
     expect(got).toHaveLength(1);
-    expect(errors().slice(1)).toEqual(['light.match: fixture numbers not readable: alles']);
+    // each press is answered at the desk
+    expect(errors().slice(1)).toEqual(Array(2).fill('light.match: only fixture numbers like 101 Thru 104, no groups: alles'));
   });
   it('sagt dem Pult, warum ein Auslöser nichts bewirkt hat', async () => {
     const { port, ma } = await grandMa(), listenPort = await freePort(), out = await socket();
@@ -247,6 +293,8 @@ describe('Lichtpult: über echtes UDP', () => {
     await desk.connect({ desk: 'ma3', host: HOME, port, listenPort });
     out.send(encodeOsc({ address: '/lz/match', args: [] }), listenPort, HOME);
     await vi.waitFor(() => expect(ma.history).toEqual(['LZ Scopes: Es laeuft schon ein Abgleich.']));
+    out.send(encodeOsc({ address: '/lz/match', args: ['Group 3'] }), listenPort, HOME);
+    await vi.waitFor(() => expect(ma.history.at(-1)).toBe('LZ Scopes: only fixture numbers like 101 Thru 104, no groups: Group 3'));
   });
   it('onPC auf demselben Rechner: jede eigene Adresse ist das Pult, sein Port bleibt frei', async () => {
     const lan = Object.values(networkInterfaces()).flatMap((l) => l ?? []).find((i) => i.family === 'IPv4' && !i.internal)?.address ?? '127.0.0.3';
@@ -270,11 +318,11 @@ describe('Lichtpult: in der Bridge', () => {
   });
   afterAll(() => { bridge?.close(); rmSync(dir, { recursive: true, force: true }); });
   const call = (op: string, body: unknown = {}, headers: Record<string, string> = {}) => fetch(`http://${HOME}:${bridge.port}/api/lightdesk/${op}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
-  /** a window of the app; `running`: with a lamp match */
-  const appWindow = (running: boolean) => new Promise<{ ws: WebSocket; got: string[]; state(on: boolean): void }>((ok, no) => {
-    const ws = new WebSocket(`ws://${HOME}:${bridge.port}/control?role=app`), got: string[] = [];
-    const state = (on: boolean) => ws.send(JSON.stringify({ type: 'state', state: { lampMatch: { running: on } } }));
-    ws.on('message', (d) => { const m = JSON.parse(String(d)); if (m.type !== 'command') return; got.push(m.command.cmd); ws.send(JSON.stringify({ type: 'result', id: m.id, ok: true })); });
+  /** a window of the app; `running`: with a match of fixture 101 (`dead`: and it does not answer) */
+  const appWindow = (running: boolean, { name = '', dead = false } = {}) => new Promise<{ ws: WebSocket; got: string[]; state(on: boolean, more?: object): void }>((ok, no) => {
+    const ws = new WebSocket(`ws://${HOME}:${bridge.port}/control?role=app${name && `&window=${name}`}`), got: string[] = [];
+    const state = (on: boolean, more = {}) => ws.send(JSON.stringify({ type: 'state', state: { lampMatch: { running: on, open: on, fixtures: '101', ...more } } }));
+    ws.on('message', (d) => { const m = JSON.parse(String(d)); if (m.type !== 'command') return; got.push(m.command.cmd); if (!dead) ws.send(JSON.stringify({ type: 'result', id: m.id, ok: true })); });
     ws.on('open', () => { state(running); ok({ ws, got, state }); });
     ws.on('error', no);
     open.push({ close: () => ws.close() });
@@ -305,4 +353,60 @@ describe('Lichtpult: in der Bridge', () => {
     expect((await call('disconnect')).body).toMatchObject({ connected: false });
     expect(existsSync(join(dir, 'lightdesk.json'))).toBe(false);
   }, 20_000);
+  it('Auslöser finden auch ein benanntes Fenster und das mit offenem Dialog, ein hängendes Fenster lässt die Lampen nicht dunkel', async () => {
+    const { port, ma } = await grandMa(), listenPort = await freePort(), out = await socket();
+    await call('connect', { desk: 'ma3', host: HOME, port, listenPort });
+    const fire = (address: string) => out.send(encodeOsc({ address, args: [] }), listenPort, HOME);
+    const dialog = await appWindow(false), studio = await appWindow(true, { name: 'studio2', dead: true }), newest = await appWindow(false);
+    dialog.state(false, { open: true });
+    await sleep(100);
+    fire('/lz/match');
+    await vi.waitFor(() => expect(studio.got).toEqual(['light.match']));
+    // it hangs in the dark: Stop does not depend on it
+    await call('set', { fixtures: '101', values: at(0), keep: at(55) });
+    fire('/lz/stop');
+    await vi.waitFor(() => expect(ma.programmer.get(101)).toEqual(at(55)), 6000);
+    studio.state(false);
+    await sleep(100);
+    fire('/lz/match');
+    await vi.waitFor(() => expect(dialog.got).toEqual(['light.stop', 'light.match']));
+    expect(newest.got).toEqual(['light.stop']);
+    // a window that is gone gives back its own lamps, whatever another one is doing
+    await call('set', { fixtures: '102', values: at(0), keep: at(20) });
+    dialog.state(true, { fixtures: '101' });
+    studio.ws.close();
+    await vi.waitFor(() => expect(ma.programmer.get(102)).toEqual(at(20)), 5000);
+    await call('disconnect');
+  }, 25_000);
+  it('Port belegt: der nächste Versuch läuft nicht doppelt an', async () => {
+    const script = `const { startBridge } = await import(process.argv[1]);
+      const { createServer } = await import('node:http');
+      const busy = createServer().listen(0, '127.0.0.1', async () => {
+        let first = ''; try { await startBridge({ port: busy.address().port, configDir: process.argv[2] }); } catch (e) { first = e.code; }
+        const { port } = await startBridge({ port: 0, configDir: process.argv[2] });
+        await new Promise((r) => setTimeout(r, 300));
+        const s = await (await fetch('http://127.0.0.1:' + port + '/api/lightdesk')).json();
+        console.log(JSON.stringify({ first, listening: s.listening, error: s.listenError, connected: s.log.filter((l) => l.text.startsWith('connected')).length }));
+        process.exit(0);
+      });`;
+    const own = mkdtempSync(join(tmpdir(), 'lzs-lightdesk-'));
+    open.push({ close: () => rmSync(own, { recursive: true, force: true }) });
+    writeFileSync(join(own, 'lightdesk.json'), JSON.stringify({ desk: 'ma3', host: '192.0.2.7', port: 9, listenPort: await freePort() }));
+    const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, pathToFileURL(join(import.meta.dirname, '../server/index.mjs')).href, own]);
+    expect(JSON.parse(stdout.trim().split('\n').at(-1)!)).toEqual({ first: 'EADDRINUSE', listening: true, error: '', connected: 1 });
+  }, 30_000);
+  it.skipIf(process.platform === 'win32')('Bridge ohne App: Strg+C gibt die Lampen zurück', async () => {
+    const { port, ma } = await grandMa(), own = mkdtempSync(join(tmpdir(), 'lzs-lightdesk-')), http = await freePort();
+    open.push({ close: () => rmSync(own, { recursive: true, force: true }) });
+    writeFileSync(join(own, 'lightdesk.json'), JSON.stringify({ desk: 'ma3', host: HOME, port }));
+    const p = spawn(process.execPath, [join(import.meta.dirname, '../server/index.mjs'), '--port', String(http), '--config-dir', own], { stdio: 'ignore' });
+    open.push({ close: () => p.kill('SIGKILL') });
+    const post = () => fetch(`http://${HOME}:${http}/api/lightdesk/set`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fixtures: '101', values: at(0), keep: at(55) }) }).then((r) => r.ok);
+    await vi.waitFor(async () => expect(await post()).toBe(true), { timeout: 20_000, interval: 200 });
+    const gone = new Promise((r) => { p.once('exit', r); });
+    p.kill('SIGINT');
+    expect(await gone).toBe(130);
+    await sleep(300);
+    expect(ma.programmer.get(101)).toEqual(at(55));
+  }, 30_000);
 });

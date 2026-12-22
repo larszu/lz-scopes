@@ -834,7 +834,7 @@ function syncDerived() {
   // cameras that are not shown take a new picture at most five times a second (load in steps, #217)
   const now = performance.now(), slow = now - lastSlowSync >= 200;
   if (slow) lastSlowSync = now;
-  for (const s of sources) if (s instanceof CameraSource && (slow || wantedCams.has(s))) moved = s.sync() || moved;
+  for (const s of sources) if (s instanceof CameraSource && (slow || wantedCams.has(s) || s.id === lampSource?.())) moved = s.sync() || moved;
   for (const s of sources) if (s instanceof SplitSource) moved = s.sync() || moved;
   if (moved) renderSources();
 }
@@ -3944,8 +3944,8 @@ if (camFollow() !== 'off') ensureFollowLink();
 registerMenuCommand('output', { id: 'tonegen', label: `${t('main.toneGen')} …` }, () => genDialog.open());
 // lamp colour match (src/lightmatch): Output → Match lamps …, and the control commands light.*
 const lampHost = { sources: () => sources, active: () => activeSource() ?? undefined, bridgeHttp: () => bridgeUrl().replace(/^ws/, 'http') };
-let lampState: (() => LampMatchState) | null = null;
-const lampMatch = () => import('./lightmatch/ui').then((m) => { lampState = m.lampMatchState; return m; });
+let lampState: (() => LampMatchState) | null = null, lampSource: (() => string | null) | null = null;
+const lampMatch = () => import('./lightmatch/ui').then((m) => { lampState = m.lampMatchState; lampSource = m.lampMatchSource; return m; });
 registerMenuCommand('output', { id: 'lampmatch', label: t('lm.menu') }, () => {
   if (gesperrtFunktion('abgleich')) return alertHud(gesperrtText('abgleich'));
   void lampMatch().then((m) => m.openLampMatch(lampHost));

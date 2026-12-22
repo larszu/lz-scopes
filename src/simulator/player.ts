@@ -36,6 +36,8 @@ export const STAND: Record<string, { x: number; z: number; yaw: number }> = {
   monitor: { x: -11, z: 60, yaw: 0 },
   scopes: { x: -12, z: 54, yaw: 0 },
   panel: { x: -13, z: 52, yaw: 0 },
+  mixer: { x: -52, z: 50, yaw: 0 },
+  router: { x: -58, z: 48, yaw: 0 },
   laptop: { x: 39, z: 54, yaw: 0 },
   room: { x: -8, z: 190, yaw: 0 },
 };

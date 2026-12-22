@@ -7,6 +7,7 @@ import {
 import { parseProgress, record } from '../src/simulator/progress';
 import { CHART_LIN, GREY_CARD, REGIONS, patchRect, type Scene } from '../src/simulator/scene';
 import { FULL_RANGE, vectorCounts, waveCounts } from '../src/simulator/scopes';
+import table from '../src/simulator/assets/stage.json';
 import { LAMPS, artistAt, faceRect, falloff, lampAt, lightAt, mixStage, plainPictures, poseAt, skinAt, spotAt, type Lamp } from '../src/simulator/stage';
 import { loadScene } from './simulatorPlates';
 
@@ -235,6 +236,32 @@ describe('shading simulator: followspot on the concert stage', () => {
       expect(change, `${t.toFixed(2)}`).toBeLessThan(0.75);
       last = p;
     }
+  });
+
+  it('the followspot throws a circle on the scenery that comes after the artist and obeys the lamp', () => {
+    const spot = new Uint8ClampedArray(2720 * 540 * 4).fill(150); spot.fill(233, 2720 * 360 * 4); // evenly grey, 6.4 m away
+    const lit = { ...pictures, spot }, S = LAMPS.find((l) => l.use === 'followspot')!, rest = LAMPS.filter((l) => l !== S), dark: Scene = { ...scene, data: new Float32Array(scene.data.length) };
+    /** What the followspot adds in rows without the face: middle and spread in pixels, sum of green. */
+    const added = (t: number, l: Lamp) => {
+      mixStage(lit, t, scene, [...rest, l]); mixStage(lit, t, dark, rest);
+      let n = 0, m = 0, q = 0;
+      for (let y = 200; y < 340; y += 4) for (let x = 0; x < 640; x++) { const v = scene.data[(y * 640 + x) * 3 + 1] - dark.data[(y * 640 + x) * 3 + 1]; n += v; m += v * x; q += v * x * x; }
+      return { sum: n, at: m / n, wide: Math.sqrt(q / n - (m / n) ** 2) };
+    };
+    const middle = (t: number) => { const r = faceRect(t); return 320 * (r[0] + r[2]); };
+    const times = Array.from({ length: 91 }, (_, i) => i / 2), gap = (t: number) => spotAt(t) - artistAt(t), behind = times.reduce((a, b) => (gap(b) < gap(a) ? b : a)), before = times.reduce((a, b) => (gap(b) > gap(a) ? b : a));
+    const calm = added(0, S), off = calm.at - middle(0);
+    expect(gap(behind)).toBeLessThan(-0.3); expect(added(behind, S).at - middle(behind)).toBeLessThan(off - 15);
+    expect(gap(before)).toBeGreaterThan(0.3); expect(added(before, S).at - middle(before)).toBeGreaterThan(off + 15);
+    expect(added(0, { ...S, level: S.level * 2 }).sum / calm.sum).toBeCloseTo(2, 3);
+    expect(added(0, { ...S, beam: S.beam / 2, field: S.field / 2 }).wide).toBeLessThan(calm.wide * 0.8);
+    expect(added(0, { ...S, pos: [S.pos[0] + 6, S.pos[1], S.pos[2]] }).at).toBeLessThan(calm.at - 40); // from the right it falls to the left
+  });
+
+  it('two poses that are mixed know the way from one to the other', () => {
+    const { flow } = table, pairs = flow.pairs as Record<string, number[]>;
+    for (let t = 0; t <= FOLLOW.duration; t += 1 / 60) { const p = poseAt(t); if (p.length > 1) expect(pairs[`${p[0][0]}-${p[1][0]}`], `${t.toFixed(2)}`).toHaveLength(flow.w * flow.h * 2); }
+    for (const [k, v] of Object.entries(pairs)) expect(Math.max(...v.map(Math.abs)), k).toBeLessThanOrEqual(48); // half pixels, as far as mixStage looks
   });
 
   it('light comes from the lamp table: half at the beam edge, a tenth at the field edge, a lamp more adds up', () => {

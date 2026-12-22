@@ -39,6 +39,7 @@ import type { Place, World } from './world';
 import plateStudio from './assets/plate-studio.png?url';
 import plateWindow from './assets/plate-window.png?url';
 import stagePano from './assets/stage.webp?url';
+import stageSpot from './assets/stage-spot.webp?url';
 
 /** Set by vite.simulator.config.ts for the single-file build. */
 declare const __SIM_STANDALONE__: boolean | undefined;
@@ -92,9 +93,9 @@ async function loadStage() {
   if (stageLoads) return;
   stageLoads = true;
   try {
-    const pano = (await pixels(stagePano)).data, poses: StagePictures['poses'] = [];
+    const pano = (await pixels(stagePano)).data, spot = (await pixels(stageSpot)).data, poses: StagePictures['poses'] = [];
     for (const [, url] of Object.entries(STAGE_FILES).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))) { const s = await pixels(url); poses.push(...cutPoses(s.data, s.width, poses.length)); }
-    concert = { pano, poses };
+    concert = { pano, spot, poses };
     invalidate();
   } catch (e) { console.warn('stage pictures not available:', e); stageLoads = false; }
 }

@@ -231,6 +231,8 @@ export class LightDesk {
     const back = this.back;
     this.back = null;
     if (!back || !this.cfg) return;
+    // the second sending of what is on the lamps now would undo it
+    clearTimeout(this.again);
     this.note('info', 'match interrupted, lamps back');
     // twice at once: afterwards the connection may be gone
     await this.send(back).then(() => this.send(back, false)).catch(() => {});

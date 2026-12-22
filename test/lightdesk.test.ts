@@ -190,6 +190,12 @@ describe('Lichtpult: über echtes UDP', () => {
     await vi.waitFor(() => expect(ma.programmer.get(101)).toEqual(at(0)));
     await desk.disconnect();
     await vi.waitFor(() => expect(ma.programmer.get(101)).toEqual(at(62)));
+    // still connected (the app quits): the second sending of "dark" must not come after it
+    await desk.connect({ desk: 'ma3', host: HOME, port });
+    await desk.set('101 Thru 104', at(0), at(62));
+    await desk.restore();
+    await sleep(500);
+    expect(ma.programmer.get(101)).toEqual(at(62));
     // finished properly there is nothing to put back
     await desk.connect({ desk: 'ma3', host: HOME, port });
     await desk.set('101 Thru 104', at(40), at(40));

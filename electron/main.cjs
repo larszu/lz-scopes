@@ -62,7 +62,8 @@ async function createWindow() {
     const lamps = releaseLamps();
     if (!lamps) return;
     e.preventDefault();
-    void Promise.race([lamps, new Promise((ok) => setTimeout(ok, 1000))]).then(() => app.quit());
+    // not before this event is over: Electron ignores a quit inside will-quit, and the app would hang
+    void Promise.race([lamps, new Promise((ok) => setTimeout(ok, 1000))]).then(() => setTimeout(() => app.quit(), 0));
   });
   // Fixed port 4192 when free, so Bitfocus Companion finds the control API. Not 4190:
   // that is on the Fetch "bad ports" list (sieve), Chrome and Node's fetch refuse it.

@@ -245,7 +245,7 @@ export function openLampMatch(host: LampMatchHost, command = false) {
     live.replaceChildren(
       h('span', { class: 'cm-swatch', style: `background:rgb(${r.rgb.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255)).join(' ')})` }),
       h('span', { class: 'lm-num' }, (['R', 'G', 'B'] as const).map((n, i) => `${n} ${num((r.rgb[i] - mean) * 100, 1, true)}`).join('  ')),
-      r.clipped ? chip(t('lm.clipped'), { tone: 'bad' }) : r.dark ? chip(t('lm.dark'), { tone: 'warn' }) : hot ? chip(t('lm.hot'), { tone: 'warn', title: t('lm.hotTitle') }) : '',
+      r.clipped ? chip(t('lm.clipped'), { tone: 'bad' }) : r.dark ? chip(t('lm.dark'), { tone: 'warn' }) : hot ? chip(t('lm.hot'), { tone: 'warn', title: t(ref?.patch && fits() ? 'lm.hotRef' : 'lm.hotTitle') }) : '',
       duv !== null && !busy ? chip(`Δu′v′ ${num(duv, 4)}`, { tone: tone(duv), title: t('lm.liveTitle') }) : '');
   }
 
@@ -254,7 +254,7 @@ export function openLampMatch(host: LampMatchHost, command = false) {
     if (srcById(via) || (measured && via !== SIM)) cfg.measured = measured;
     remember();
     setRef(r);
-    say(t('lm.refDone', { name: ref!.name }));
+    say(t('lm.refDone', { name: ref!.name }) + (ref!.patch ? ` ${t('lm.refKeep')}` : ''));
     render();
   }
   async function takeReference() {
@@ -412,7 +412,7 @@ export function openLampMatch(host: LampMatchHost, command = false) {
         cfg.set === 'custom' ? textInput(cfg.custom, (v) => { cfg.custom = v; rewired = true; save(); drawFoot(); }, { mono: true, live: true, title: t('lm.customTitle'), attrs: { 'aria-label': t('lm.custom'), ...dis } }) : '',
       ]),
       checkbox(level(), t('lm.level'), (v) => { cfg.level = v; save(); drawFoot(); }, t(ref?.colourOnly ? 'lm.levelWhite' : 'lm.levelTitle'), ref?.colourOnly || busy ? { disabled: true } : {}),
-      hint(t('lm.lampHint')),
+      hint(t('lm.lampHint') + (via !== SIM && cfg.desk === 'ma3' ? ` ${t('lm.lampHintMa')}` : '')),
       foot,
     );
     drawFoot();

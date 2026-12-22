@@ -113,6 +113,8 @@ const EV_SIGMA = 0.3;
 const STALE = 6;
 /** steepest dimmer curve as an exponent, seen through a camera that makes it steeper still */
 const STEEP = 6;
+/** up to this many times the tolerance a result is called nearly matched, and has to be proved */
+const CLOSE = 3;
 /** XYZ of a neutral white (D65) */
 const WHITE: Xyz = [0.95, 1, 1.09];
 
@@ -634,7 +636,8 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
     if (!dark || !await watch(x, dark, true)) throw new LampError('no-response');
     if (deltaOf(alone(c, dark), first).duv > tol || (o.level && Math.abs(Math.log2(alone(c, dark)[1] / first[1])) > tolEv)) throw new LampError('unsteady');
     night = dark;
-    c = last = await rest();
+    // a meter reads once: that alone must not outweigh the mean from before, the light has not changed
+    c = last = slow === undefined ? await rest() : mean([c, await rest()]);
   };
 
   try {
@@ -681,13 +684,15 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
       await awake();
       // for the colour alone the exposure only matters when it takes other light off correctly
       if (o.level || Math.max(deltaOf(alone(c), c).duv, deltaOf(alone(o.target), o.target).duv) > tol / 2) await follows();
-      // whoever corrects after the last dark moment proves it once more: the correction may be for light that came on since
-      for (let turn = 0; good(d); turn++) {
-        await recheck();
-        d = note('final', x, c);
-        if (good(d) || turn === 2) break;
-        d = await approach(6);
-      }
+    }
+    // "The colour is right, but too dark" and "nearly" are claims as well: whatever comes this close is
+    // proved once more. So is a correction after the last dark moment: it may be for light that came on since.
+    for (let turn = 0; d.duv <= CLOSE * tol; turn++) {
+      const was = good(d);
+      await recheck();
+      d = note('final', x, c);
+      if (good(d) || !was || turn === 2) break;
+      d = await approach(6);
     }
     return result(false, best!.x, d);
   } catch (e) {

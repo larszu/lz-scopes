@@ -157,11 +157,14 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     const seconds = clock.now() / 1000;
     await clock.sleep(20_000);
     // the truth: a camera on manual, without noise and without the key light, averaged over flicker
-    const truth = new Cam(clock, lamp, { fps: 25, noise: 0, ambient: camOpts.ambient, curve: camOpts.curve }), seen: Xyz[] = [];
+    const truth = new Cam(clock, lamp, { fps: 25, noise: 0, ambient: camOpts.ambientAt === undefined ? camOpts.ambient : 0, curve: camOpts.curve }), seen: Xyz[] = [];
     for (let i = 0; i < 60; i++) { seen.push(truth.read()); await clock.sleep(40); }
     const { duv: off, ev } = deltaOf([0, 1, 2].map((k) => seen.reduce((a, x) => a + x[k], 0) / 60) as Xyz, truth.reference());
     return { ...r, seconds, off, ev: level ? Math.abs(ev) : 0, sent: lamp.sent };
   }
+  /** What the result says about the lamp although it is not "matched": the colour is right, or nearly. True? `shift` comes with a remark of its own. */
+  const untrue = (r: Awaited<ReturnType<typeof real>>, level = false) => 'delta' in r && r.delta.duv <= 0.006
+    && (r.off > r.delta.duv + 0.003 + (r.shift ?? 0) || (level && Math.abs(r.ev - Math.abs(r.delta.ev)) > 0.3));
   const works: Record<string, [RigOptions, CamOptions?, number?, boolean?]> = {
     'Bildverzug 1,5 s': [{}, { delay: 1500 }],
     'Bildverzug 2,7 s': [{}, { delay: 2700 }],
@@ -264,7 +267,7 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
       const c: CamOptions = { fps: pick(5, 12.5, 25, 30, 50, 60), delay: pick(0, 40, 100, 300, 800, 1500, 2500, 3500, 6000), noise: rnd() * 0.006, key: rnd() < 0.12, ambient: pick(0, 0, 0.01, 0.04), curve: rnd() < 0.2, rec709: i % 3 === 0,
         ...(rnd() < 0.4 ? { awb: 300 * 10 ** (rnd() * 1.8), adapted: rnd() < 0.5 } : {}), ...(rnd() < 0.06 ? { stallAt: rnd() * 8000, stallFor: pick(500, 1500, 4000, Infinity) } : {}) };
       const before = pick(0, 30, 50, 100), r = await real(l, c, before), what = `${r.code || 'reached'} ${r.off.toFixed(4)} ${JSON.stringify([l, c, before])}`;
-      if (r.reached && r.off > (c.key ? 0.005 : 0.003)) wrong.push(what);
+      if (r.reached ? r.off > (c.key ? 0.005 : 0.003) : untrue(r)) wrong.push(what);
       if (c.awb || c.key || l.deaf || c.stallAt || l.loseEvery || c.delay! > 2600) continue;
       normal++;
       if (!r.reached) failed.push(what);
@@ -283,7 +286,7 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
       const c: CamOptions = { fps: pick(12.5, 25, 30, 50, 60), delay: pick(0, 40, 100, 300, 800, 1500, 2500), noise: rnd() * 0.006, ambient: pick(0, 0, 0.01, 0.04), curve: rnd() < 0.15, rec709: i % 3 === 0,
         ...(rnd() < 0.2 ? { awb: 300 * 10 ** (rnd() * 1.8), adapted: rnd() < 0.5 } : {}), ...(rnd() < 0.2 ? { ae: 300 * 10 ** (rnd() * 1.3) } : {}) };
       const before = pick(0, 30, 50, 100), r = await real(l, c, before, true), what = `${r.code || 'reached'} ${r.off.toFixed(4)} ${r.ev.toFixed(2)} EV ${JSON.stringify([l, c, before])}`;
-      if (r.reached && (r.off > 0.003 || r.ev > 0.2)) wrong.push(what);
+      if (r.reached ? r.off > 0.003 || r.ev > 0.2 : untrue(r, true)) wrong.push(what);
       // too weak for the front light: not to be had
       if (c.awb || c.ae || l.loseEvery || l.strength! < 1.6) continue;
       normal++;
@@ -293,6 +296,37 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     expect(failed).toEqual([]);
     expect(normal).toBeGreaterThan(30);
   }, 90_000);
+  it('120 Zufallsfälle, in denen mittendrin anderes Licht angeht: weder „angeglichen“ noch „die Farbe passt“ ist falsch', async () => {
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16_807) % 2_147_483_647; return seed / 2_147_483_647; }, pick = <T,>(...l: T[]) => l[Math.floor(rnd() * l.length)];
+    const wrong: string[] = [];
+    let claims = 0;
+    for (let i = 0; i < 120; i++) {
+      // most of them weaker than the front light: the brightness is not to be had, the colour is
+      const l: RigOptions = { latency: Math.round(rnd() * 200), curve: 1 + rnd() * 1.2, fade: pick(0, 0, 300), bits: pick(0, 16), strength: 0.15 * 8 ** rnd(), dimmer: true };
+      const c: CamOptions = { fps: 25, delay: pick(40, 100, 300), noise: rnd() * 0.004, ambient: pick(0.03, 0.06), ambientAt: 3000 + rnd() * 9000 };
+      const r = await real(l, c, 50, true);
+      if ('delta' in r && r.delta.duv <= 0.006) claims++;
+      if (untrue(r, true)) wrong.push(`${r.off.toFixed(4)} ${r.ev.toFixed(2)} EV ${JSON.stringify([l, c])}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(claims).toBeGreaterThan(10);
+  }, 60_000);
+  it('Lichtmesser: anderes Licht, das mittendrin angeht, ist kein Treffer', async () => {
+    const wrong: string[] = [];
+    let ends = 0;
+    for (let on = 6000; on < 50_000; on += 1500) {
+      const clock = fakeClock(), lamp = new Rig(clock, {}, 50), room = simKey(6500, 0.04);
+      const measure = async () => { await clock.sleep(1500); const l = lamp.light(clock.now()); return (clock.now() > on ? l.map((v, i) => v + room[i]) : l) as Xyz; };
+      const r = await matchLamp({ lamp, measure, target: simKey(), level: false, start: at(70), clock, settleMs: 500 }).catch((e: LampError) => e);
+      if (!(r instanceof Error)) ends = Math.max(ends, clock.now());
+      await clock.sleep(5000);
+      const { duv } = deltaOf(lamp.light(clock.now()), simKey());
+      if (r instanceof Error ? (r as LampError).code !== 'unsteady' : r.reached && duv > 0.004 + (r.shift ?? 0)) wrong.push(`${on} ms: ${r instanceof Error ? (r as LampError).code : duv.toFixed(4)}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(ends).toBeGreaterThan(20_000);
+  });
   it('schickt nichts, solange das Bild steht, und nennt Fremdlicht, Verzug und Überblendzeit', async () => {
     expect(await real({}, { stallAt: 0 })).toMatchObject({ code: 'frozen', sent: [] });
     const r = await real({ fade: 1000 }, { delay: 500, ambient: 0.05 });

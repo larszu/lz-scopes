@@ -89,7 +89,7 @@ export default {
   'shmis.match.learn': 'First black, then white, then the middle: the controls affect each other, so go round twice. In the split picture the edge disappears when it fits.',
   'shmis.match.split': 'Put SPLIT on your monitor',
   'shmis.match.split.say': 'Use the split picture: CAM 1 left, CAM 3 right. You switch it at the router.',
-  'shmis.match.split.h1': 'Router: destination MONITOR, source SPLIT, then TAKE.',
+  'shmis.match.split.h1': 'Router: destination SHADING, source SPLIT, then TAKE.',
   'shmis.match.split.h2': 'The router is on the left of the same desk.',
   'shmis.match.dark': 'Match the black field',
   'shmis.match.dark.say': 'Start at the bottom, with black.',

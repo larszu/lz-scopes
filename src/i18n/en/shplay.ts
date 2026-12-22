@@ -37,7 +37,6 @@ export default {
   'shplay.chart.mark': 'Put the chart on its mark',
   'shplay.chart.home': 'Put the chart away',
   'shplay.cable': 'Reconnect the cable of {cam}',
-  'shplay.capOff': 'Look at {cam}',
   'shplay.who.director': 'Director:',
   'shplay.who.sound': 'Sound:',
   'shplay.who.floorManager': 'Floor manager:',
@@ -53,6 +52,6 @@ export default {
   'shplay.k.esc': 'Get up, pause',
   'shplay.credit': 'Outside line: {credit}',
   'shplay.chart.take': 'Take the chart',
-  'shplay.gfx.name': 'Dr Jana Brandt',
+  'shplay.gfx.name': 'Dr Jan Brandt',
   'shplay.gfx.line': 'Marine biologist',
 } as const satisfies Messages;

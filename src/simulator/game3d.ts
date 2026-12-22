@@ -59,7 +59,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   devices.onSound = (what, down) => sound.play(what === 'key' ? (down ? 'key' : 'keyUp') : what === 'knob' ? 'tick' : 'bar');
 
   // ---------------------------------------------------------------- player
-  let me = people.spawn(saved.female ? 'playerF' : 'playerM'), w = walkerAt(40, 250, 0.4), yaw = 0.2, pitch = -0.08, third = saved.third, station: StationId | null = null, reach = 190, side = 1, stepped = 0, busy: { until: number; total: number; done: () => void } | null = null;
+  let me = people.spawn(saved.female ? 'playerF' : 'playerM'), w = walkerAt(40, 250, 0.4), yaw = 0.2, pitch = -0.08, third = saved.third, station: StationId | null = null, reach = 190, side = 1, stepped = 0, busy: { until: number; total: number; text: string; done: () => void } | null = null;
   function body() { me.dispose(); me = people.spawn(saved.female ? 'playerF' : 'playerM'); scene.add(me.root); me.layers((1 << LAYER.world) | (1 << LAYER.studio)); }
   body();
   // from one view to the next the camera flies
@@ -80,7 +80,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
 
   // ---------------------------------------------------------------- what can be used
   const seat = (id: StationId, what: string): Touchable => ({ id: `seat-${id}`, root: regie.root, station: id, pick: () => null, label: () => k('sit', { what: k(what) }), kind: () => 'use', down: () => sit(id), drag() {}, up() {}, step() {}, hover() {} });
-  const cable: Touchable = { id: 'cable', root: studio.root, pick: () => null, label: (c) => k('cable', { cam: `CAM ${c.slice(3)}` }), kind: () => 'use', down(c) { if (busy) return; busy = { until: clock + 1.6, total: 1.6, done: () => { s.ccu[c as CamId].dead = false; store.changed('ccu', c); sound.play('done'); } }; sound.play('open'); }, drag() {}, up() {}, step() {}, hover() {} };
+  const cable: Touchable = { id: 'cable', root: studio.root, pick: () => null, label: (c) => k('cable', { cam: `CAM ${c.slice(3)}` }), kind: () => 'use', down(c) { if (busy) return; busy = { until: clock + 1.6, total: 1.6, text: cable.label(c), done: () => { s.ccu[c as CamId].dead = false; store.changed('ccu', c); sound.play('done'); } }; sound.play('open'); }, drag() {}, up() {}, step() {}, hover() {} };
   const drop: Touchable = { id: 'drop', root: studio.root, pick: () => null, label: (x) => k(`chart.${x}`), kind: () => 'use', down(x) { s.studio.chart = x as 'mark' | 'home'; store.changed('studio', 'chart'); sound.play('key'); }, drag() {}, up() {}, step() {}, hover() {} };
   const seats = { shading: seat('shading', 'seat'), mixer: seat('mixer', 'p.mixer') }, parts: Touchable[] = [...devices.touch, ...laptop.touch, ...studio.touch];
   /** The nearest thing within reach of a standing player; no need to aim at it exactly. */
@@ -97,7 +97,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const list = () => cards(saved.done), menu = () => { run = null; hud.menu(list(), saved.female, sound.muted, footage?.credit); document.exitPointerLock?.(); if (station) stand(); hud.objectives('', []); hud.live(null, null); };
   function begin(id: string) {
     sound.start(); steps = 0; const all = list(), i = now ? now.no : 0; if (id === 'again') id = now?.id ?? all[0].id; if (id === 'next') id = all[i]?.id ?? 'free';
-    if (station) { laptop.focus(false); station = null; regie.seat(null); hud.seated(null); } w = walkerAt(60, 262, 0.35); yaw = 0.35; pitch = -0.08; busy = null;
+    if (station) { laptop.focus(false); station = null; regie.seat(null); hud.seated(null); } w = walkerAt(60, 262, 0.35); yaw = 0.35; pitch = -0.08; busy = null; hud.tip(null); hover(null);
     if (id === 'free') { now = null; run = freePractice(store, 1 + (Date.now() % 9973)); hud.close(); sit('rcp'); return; }
     now = all.find((c) => c.id === id)!; run = startMission(id, store); hud.live(null, null); hud.brief(now);
   }
@@ -195,7 +195,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     me.root.visible = !(third && !station && arm < 42) && hud.open !== 'menu';
   }
   function signs() {
-    if (busy) { hud.prompt(`${Math.round(100 * (1 - (busy.until - clock) / busy.total))}`, t('shplay.cable', { cam: '' }).trim()); if (clock > busy.until) { busy.done(); busy = null; hud.prompt('E', null); } }
+    if (busy) { hud.prompt(`${Math.min(100, Math.round(100 * (1 - (busy.until - clock) / busy.total)))} %`, busy.text); if (clock > busy.until) { busy.done(); busy = null; hud.prompt('E', null); } }
     else if (!station && !hud.open) { const x = nearby(); hud.prompt('E', x ? x.part.label(x.key) : null); hud.aim(!!x); }
     const o = run?.objectives().find((x) => !x.done), to = o?.where ? (typeof o.where === 'string' ? STATIONS[o.where].body.p : o.where) : null;
     if (to && !station && !hud.open) {

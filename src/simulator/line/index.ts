@@ -19,7 +19,7 @@ export async function openFilm(): Promise<Footage | null> {
   const play = (on: boolean) => { if (on) void v.play().catch(() => undefined); else v.pause(); }; play(true);
   return {
     // the camera model puts the BT.709 curve on its output, this power takes it off again
-    id: 'line1', texture, range: 1, gamma: 1.9, credit: 'Tears of Steel, (CC) Blender Foundation | mango.blender.org',
+    id: 'line1', texture, range: 1, gamma: 1.9, credit: 'Tears of Steel, (CC) Blender Foundation | mango.blender.org, CC BY 3.0',
     update() { if (v.paused && !document.hidden) play(true); }, play, dispose() { v.pause(); v.removeAttribute('src'); v.load(); texture.dispose(); },
   };
 }

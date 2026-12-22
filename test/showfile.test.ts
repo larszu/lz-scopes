@@ -27,6 +27,21 @@ function zip(files: Record<string, string | Uint8Array>, pack = true, change: { 
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(count, 8); end.writeUInt16LE(count, 10); end.writeUInt32LE(d.length, 12); end.writeUInt32LE(at, 16);
   return new Uint8Array(Buffer.concat([...out, d, end]));
 }
+/** The same file as some programs write it: every size and place in ZIP64 records. */
+function zip64(b: Uint8Array): Uint8Array {
+  const f = Buffer.from(b), end = f.length - 22, count = f.readUInt16LE(end + 10), from = f.readUInt32LE(end + 16), dir: Buffer[] = [];
+  for (let p = from; p < end;) {
+    const n = f.readUInt16LE(p + 28), e = Buffer.from(f.subarray(p, p + 46 + n)), x = Buffer.alloc(28);
+    x.writeUInt16LE(1, 0); x.writeUInt16LE(24, 2); x.writeUInt32LE(e.readUInt32LE(24), 4); x.writeUInt32LE(e.readUInt32LE(20), 12); x.writeUInt32LE(e.readUInt32LE(42), 20);
+    for (const at of [20, 24, 42]) e.writeUInt32LE(0xffffffff, at);
+    e.writeUInt16LE(28, 30); dir.push(e, x); p += 46 + n;
+  }
+  const d = Buffer.concat(dir), rec = Buffer.alloc(56), loc = Buffer.alloc(20), last = Buffer.alloc(22, 0xff);
+  rec.writeUInt32LE(0x06064b50, 0); rec.writeUInt32LE(44, 4); rec.writeUInt32LE(count, 24); rec.writeUInt32LE(count, 32); rec.writeUInt32LE(d.length, 40); rec.writeUInt32LE(from, 48);
+  loc.writeUInt32LE(0x07064b50, 0); loc.writeUInt32LE(from + d.length, 8); loc.writeUInt32LE(1, 16);
+  last.writeUInt32LE(0x06054b50, 0); last.writeUInt16LE(0, 20);
+  return new Uint8Array(Buffer.concat([f.subarray(0, from), d, rec, loc, last]));
+}
 const m = (u: number[], v: number[], w: number[], o: number[]) => `<Matrix>${[u, v, w, o].map((r) => `{${r.join(',')}}`).join('')}</Matrix>`;
 const flat = (o: number[]) => m([1, 0, 0], [0, 1, 0], [0, 0, 1], o);
 const lamp = (name: string, matrix: string, more = '') => `<Fixture name="${name}" uuid="u-${name}">${matrix}${more}</Fixture>`;
@@ -101,6 +116,25 @@ describe('MVR: scene', () => {
     expect(q).toMatchObject({ used: p.used, aimed: p.aimed, dark: p.dark, guessed: p.guessed, spot: p.spot });
     q.placed.forEach((l, i) => { expect(l).toMatchObject({ name: p.placed[i].name, state: p.placed[i].state }); near(l.pos, p.placed[i].pos); });
     q.lamps.forEach((l, i) => { const o = p.lamps[i]; expect(l).toMatchObject({ id: o.id, use: o.use, colour: o.colour }); expect(l.level).toBeCloseTo(o.level, 3); near(l.pos, o.pos); near(l.aim, o.aim); });
+  });
+});
+
+describe('unusual but sound files', () => {
+  it('reads ZIP64 records, also in a small file', async () => {
+    const plain = zip({ 'GeneralSceneDescription.xml': scene(lamp('A', flat([1000, 2000, 3000]))), 'b.txt': 'second' }), long = zip64(plain);
+    expect(zipEntries(long)).toEqual(zipEntries(plain));
+    expect(new TextDecoder().decode(await zipRead(long, zipEntries(long)[1], 100))).toBe('second');
+    // places far outside of the file are damage, not a crash
+    const bad = Buffer.from(long); bad.writeUInt32LE(9, bad.length - 22 - 20 + 12);
+    expect(() => zipEntries(new Uint8Array(bad))).toThrow(ShowfileError);
+  });
+
+  it('a lamp whose focus lies in the lamp itself keeps its own direction', () => {
+    const at = (x: number): Vec3 => [x, -8, 6], dir: Vec3 = [0, 0.8, -0.6];
+    const rig = { aimed: true, mirrored: false, lamps: [-3, 0, 3].map((x, i) => ({ name: `L${i}`, pos: at(x), dir, focus: at(x) })) } as unknown as ShowRig;
+    const p = placeRig(rig);
+    expect(p.lamps.length).toBeGreaterThan(0);
+    for (const l of p.lamps) for (const v of [...l.pos, ...l.aim, l.level]) expect(Number.isFinite(v)).toBe(true);
   });
 });
 

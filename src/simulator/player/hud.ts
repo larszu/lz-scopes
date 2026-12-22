@@ -14,13 +14,13 @@ export interface Hud {
   objectives(title: string, list: readonly Objective[]): void; live(clock: number | null, audience: number | null): void; say(who: string, text: string, urgent?: boolean): void; prompt(key: string, text: string | null): void; tip(text: string | null, x?: number, y?: number): void;
   aim(on: boolean): void; mark(p: { x: number; y: number; m: number } | null): void; map(x: number, z: number, yaw: number, blocks: readonly Block[], goal: readonly [number, number] | null): void; toast(text: string): void; seated(at: StationId | null): void; loading(share: number | null): void;
 }
-const stars = (n: number, big = false) => h('div', { class: big ? 'stars big' : 'stars', role: 'img', 'aria-label': t('shsim.starsLabel', { n }) }, [1, 2, 3].map((i) => h('i', { class: i <= n ? 'on' : '' }, '★')));
+const stars = (n: number, big = false) => h('div', { class: big ? 'rate big' : 'rate', role: 'img', 'aria-label': t('shsim.starsLabel', { n }) }, [1, 2, 3].map((i) => h('i', { class: i <= n ? 'on' : '' }, '★')));
 
 export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: HudActions, appUrl: string): Hud {
-  const gTitle = h('small', null), gText = h('b', null), gVal = h('div', { class: 'val' }), gBar = h('i', null), gDots = h('div', { class: 'dots', 'aria-hidden': 'true' }), goal = h('div', { class: 'goal shadow', role: 'status' }, gTitle, gText, gVal, h('div', { class: 'bar' }, gBar), gDots);
+  const gTitle = h('small', null), gText = h('b', null), gVal = h('div', { class: 'val' }), gBar = h('i', null), gDots = h('div', { class: 'dots', 'aria-hidden': 'true' }), goal = h('div', { class: 'quest shadow', role: 'status' }, gTitle, gText, gVal, h('div', { class: 'bar' }, gBar), gDots);
   const clock = h('span', null), aud = h('i', null), show = h('div', { class: 'show shadow', hidden: true }, h('div', { class: 'onair' }, k('air'), clock), h('div', { class: 'aud' }, k('audience'), h('div', { class: 'bar' }, aud)));
   const sayWho = h('b', null), sayText = h('span', null), say = h('div', { class: 'say shadow', role: 'status' }, sayWho, ' ', sayText), actKey = h('kbd', null), actText = h('span', null), act = h('div', { class: 'act' }, actKey, actText);
-  const cross = h('div', { class: 'cross' }), tip = h('div', { class: 'tip' }), markM = h('span', { class: 'shadow' }), mark = h('div', { class: 'mark' }, h('i', null), markM), map = h('canvas', { class: 'map', width: 352, height: 256, 'aria-hidden': 'true' }), toast = h('div', { class: 'toast shadow' });
+  const cross = h('div', { class: 'cross' }), tip = h('div', { class: 'ttip' }), markM = h('span', { class: 'shadow' }), mark = h('div', { class: 'mark' }, h('i', null), markM), map = h('canvas', { class: 'map', width: 352, height: 256, 'aria-hidden': 'true' }), toast = h('div', { class: 'toast shadow' });
   const placeIds: StationId[] = ['shading', 'rcp', 'router', 'laptop'], places = h('div', { class: 'places', hidden: true }), touch = h('div', { class: 'touch' }, h('button', { type: 'button', onclick: () => on.use() }, k('use')), h('button', { type: 'button', onclick: () => on.hint() }, k('hint')));
   const sheet = h('div', { class: 'sheet', hidden: true, role: 'dialog', 'aria-modal': 'true' }), inner = h('div', { class: 'in' }), load = h('div', { class: 'load', role: 'status' }, k('loading')); sheet.append(inner);
   const el = h('div', { class: 'g3 menu' }, layer, canvas, h('div', { class: 'hud' }, goal, show, mark, cross, map, say, act, tip, toast, places, touch), sheet, load);
@@ -28,7 +28,7 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
   const btn = (text: string, f: () => void, cls = '') => h('button', { type: 'button', class: `btn2 ${cls}`, onclick: f }, text);
   function screen(name: NonNullable<Hud['open']>, title: string, ...kids: (Node | null)[]) { open = name; sheet.hidden = false; sheet.setAttribute('aria-label', title); inner.replaceChildren(...kids.filter((x): x is Node => !!x)); el.classList.add('menu'); main = inner.querySelector('.main, .next'); main?.focus({ preventScroll: true }); }
   const KEYS: [string[], string][] = [[['W', 'A', 'S', 'D'], 'k.walk'], [['Shift'], 'k.run'], [['E'], 'k.use'], [['V'], 'k.view'], [['1', '…', '4'], 'k.cams'], [['H'], 'k.hint'], [['Esc'], 'k.esc']];
-  const keys = () => h('div', { class: 'keys' }, KEYS.flatMap(([ks, text]) => [h('span', null, ks.map((x) => (x === '…' ? '…' : h('kbd', null, x)))), h('div', null, k(text))]));
+  const keys = () => h('div', { class: 'keylist' }, KEYS.flatMap(([ks, text]) => [h('span', null, ks.map((x) => (x === '…' ? '…' : h('kbd', null, x)))), h('div', null, k(text))]));
   return {
     el, get open() { return open; },
     menu(cards, female, muted, credit) {

@@ -30,6 +30,7 @@ export function cssMatrix(m: Matrix4): string | null {
 
 function keyboard(): { mesh: InstancedMesh; legend: Mesh } {
   const rows: number[][] = [Array(14).fill(1), [...Array(13).fill(1), 1.6], [1.5, ...Array(12).fill(1), 1.1], [1.8, ...Array(11).fill(1), 1.8], [1.3, ...Array(10).fill(1), 2.3], [1, 1, 1, 1.25, 5.3, 1.25, 1, 1, 1, 1]];
+  // lang-ok: the letters printed on the keys
   const names = ['esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 ⏻', '^ 1 2 3 4 5 6 7 8 9 0 ß ´ ⌫', '⇥ Q W E R T Z U I O P Ü + ⏎', '⇪ A S D F G H J K L Ö Ä #', '⇧ < Y X C V B N M , . -', 'fn ⌃ ⌥ ⌘   ⌘ ⌥ ← ↕ →'].map((r) => r.split(' '));
   const W = 28.6, D = 10.2, gap = 0.22, cv = document.createElement('canvas'), px = 40, count = rows.reduce((a, r) => a + r.length, 0);
   cv.width = W * px; cv.height = D * px;

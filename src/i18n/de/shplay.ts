@@ -38,7 +38,6 @@ export default {
   'shplay.chart.mark': 'Farbtafel auf die Marke stellen',
   'shplay.chart.home': 'Farbtafel wegstellen',
   'shplay.cable': 'Kabel an {cam} neu stecken',
-  'shplay.capOff': '{cam} ansehen',
   'shplay.who.director': 'Regie:',
   'shplay.who.sound': 'Ton:',
   'shplay.who.floorManager': 'Aufnahmeleitung:',
@@ -54,6 +53,6 @@ export default {
   'shplay.k.esc': 'Aufstehen, Pause',
   'shplay.credit': 'Außenbild: {credit}',
   'shplay.chart.take': 'Farbtafel nehmen',
-  'shplay.gfx.name': 'Dr. Jana Brandt',
-  'shplay.gfx.line': 'Meeresbiologin',
+  'shplay.gfx.name': 'Dr. Jan Brandt',
+  'shplay.gfx.line': 'Meeresbiologe',
 } satisfies Translation<typeof en>;

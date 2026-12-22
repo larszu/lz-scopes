@@ -89,7 +89,7 @@ export default {
   'shmis.match.learn': 'Erst Schwarz, dann Weiß, dann die Mitte: Die Regler beeinflussen sich, deshalb gehst du die Runde ruhig zweimal. Im Teilbild verschwindet die Kante, wenn es passt.',
   'shmis.match.split': 'Lege SPLIT auf deinen Monitor',
   'shmis.match.split.say': 'Nimm das Teilbild: links CAM 1, rechts CAM 3. Das schaltest du an der Kreuzschiene.',
-  'shmis.match.split.h1': 'Kreuzschiene: Ziel MONITOR, Quelle SPLIT, dann TAKE.',
+  'shmis.match.split.h1': 'Kreuzschiene: Ziel SHADING, Quelle SPLIT, dann TAKE.',
   'shmis.match.split.h2': 'Die Kreuzschiene steht links am selben Pult.',
   'shmis.match.dark': 'Schwarzes Feld angleichen',
   'shmis.match.dark.say': 'Fang unten an, beim Schwarz.',

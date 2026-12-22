@@ -79,7 +79,7 @@ export const STATIONS = {
   rcp: { body: { p: [0, FLOOR, 160], yaw: 0 }, eye: [0, 46, 138], at: [0, 0, 96], fov: 46, seated: true },
   router: { body: { p: [-72, FLOOR, 162], yaw: 0.2 }, eye: [-74, 40, 138], at: [-88, 4, 96], fov: 40, seated: true },
   laptop: { body: { p: [72, FLOOR, 164], yaw: -0.2 }, eye: [76.1, 18, 113.2], at: [86.7, 8, 83], fov: 41, seated: true },
-  mixer: { body: { p: [0, FLOOR, -52], yaw: 0 }, eye: [0, 52, -62], at: [0, 0, -120], fov: 54, seated: true },
+  mixer: { body: { p: [0, FLOOR, -52], yaw: 0 }, eye: [0, 54, -60], at: [0, 6, -122], fov: 60, seated: true },
   wall: { body: { p: [0, FLOOR, -20], yaw: 0 }, eye: [0, 62, -30], at: [0, 32, -292], fov: 58, seated: false },
 } as const;
 export type StationId = keyof typeof STATIONS;

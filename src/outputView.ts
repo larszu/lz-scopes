@@ -123,9 +123,12 @@ export function runOutputView() {
   const scene = () => host.sceneFor(outName, q.get('scene') ?? '');
   const editor = view === 'overlay' ? createEditor(host, root, scene, () => cells[0]?.src() ?? null) : null;
 
+  renderer.onRestored = () => { clear = true; };
+
   let lastAreas = '';
   const frame = () => {
     requestAnimationFrame(frame);
+    if (renderer.lost) return;
     const g = root.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     if (renderer.resize(g.width, g.height, dpr)) { clear = true; document.body.dataset.pipeline = renderer.bufferFormat; showHud(); }
     renderer.beginFrame(clear);

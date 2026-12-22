@@ -298,6 +298,7 @@ try {
   // every panel is copied into its own canvas right after drawing (drawAll): no kept buffer needed.
   // Debug switch {"preserveBuffer":true} for comparisons on Windows.
   renderer = new Renderer(glCanvas, { preserve: debugFlags().preserveBuffer === true });
+  renderer.onRestored = () => { needClear = true; };
 } catch (e) {
   grid.replaceChildren(h('div', { class: 'fatal' }, (e as Error).message));
   throw e;
@@ -2681,6 +2682,7 @@ function drawAll(now: number) {
   // CRT persistence still fading: redraw those panels although nothing else changed
   for (const k of renderer.settling) panelSigs.delete(Number(k.slice(1)));
   for (const v of openViews()) {
+    if (renderer.lost) break; // drawn again once the context is back (onRestored)
     const p = state.panels[v.idx];
     const src = panelSource(p);
     const b = v.body.getBoundingClientRect();
@@ -2702,7 +2704,10 @@ function drawAll(now: number) {
     // Free/Pro: a saved panel of a locked type stays in the layout and says why instead of measuring
     const pf = funktionFuerScope(p.scope);
     if (pf && gesperrtFunktion(pf)) drawLocked(ctx, b.width, b.height, gesperrtKurz(pf));
-    else drawPanel(renderer, ctx, `p${v.idx}`, p, src, bodyRect, opts);
+    else {
+      try { drawPanel(renderer, ctx, `p${v.idx}`, p, src, bodyRect, opts); }
+      catch (e) { if (!renderer.lost) throw e; break; } // context lost meanwhile: drawn again once it is back
+    }
     shading.drawOverlay(ctx, v.idx, p, b.width, b.height);
     // The WebGL canvas is off-screen; copy this panel's region into its own canvas.
     v.blit.getContext('2d')!.drawImage(glCanvas, Math.round(bodyRect.x * dpr), Math.round(bodyRect.y * dpr), W, H, 0, 0, W, H);

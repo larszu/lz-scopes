@@ -309,6 +309,7 @@ export class Source {
     // browser-decoded video: scale and read back on the GPU without waiting (#127); the picture arrives
     // a few ms after the request. Only the very first picture (or a new size) is read synchronously.
     if (element && this.videoEl && debugFlags().cpuReadback !== 'sync') {
+      if (this.asyncRb?.lost) this.asyncRb = undefined; // GPU process gone: start again
       const rb = (this.asyncRb === undefined ? (this.asyncRb = AsyncReadback.create()) : this.asyncRb);
       if (rb) {
         const w = Math.min(960, this.width), h = Math.max(1, Math.round((this.height * w) / this.width));
@@ -1436,6 +1437,7 @@ export class Source {
     if (!this.ready) return;
     const t0 = performance.now();
     if (!this.qualifier && !this.data && !this.videoMayHaveAlpha && this.videoEl && debugFlags().stats !== 'cpu') {
+      if (this.gpuStats?.lost) { this.gpuStats = undefined; this.statsSeq = ''; } // GPU process gone: start again
       if (this.gpuStats === undefined) this.gpuStats = GpuStats.create();
       const g = this.gpuStats;
       if (g) {

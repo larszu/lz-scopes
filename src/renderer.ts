@@ -5,7 +5,7 @@
 import { QUALIFIER_GLSL } from './qualifier';
 import { glDeepBuffer } from './deep';
 import { GAMUTS, HDR_PREVIEW_GLSL, LUMA, hexToRgb, rgbToXyzMatrix, type FalseColorBand, type HdrPreview } from './color';
-import { CHAIN_GLSL, baseOf, chainOf, linearGlsl, setChainUniforms, setLinearUniforms, type LutTex } from './chain';
+import { CHAIN_GLSL, baseOf, chainActive, chainOf, linearGlsl, setChainUniforms, setLinearUniforms, type LutTex } from './chain';
 import type { Lut } from './lut';
 import type { Source } from './sources';
 import { RGC, RGC_GLSL, rgcScale } from './rgc';
@@ -362,8 +362,8 @@ void main() {
  * `r103`: variant with the R 103 overlay. Its 7×3 filter makes the shader much larger, which
  * software GL (SwiftShader) needs seconds to compile – so it is only built when that overlay is used.
  */
-const PICTURE_FS = (k: TexKind, r103: boolean) => `#version 300 es
-precision highp float; precision highp int;
+const PICTURE_FS = (k: TexKind, r103: boolean, defs = '') => `#version 300 es
+${defs}precision highp float; precision highp int;
 ${FETCH(k)}
 ${r103 ? R103_GLSL : ''}
 ${RGC_GLSL}
@@ -462,9 +462,15 @@ void main() {
     // focus peaking (focus.ts sharpness): Sobel gradient of Y′ at source resolution, 1 = full black→white step
     vec3 kw = vec3(uK.x, 1.0 - uK.x - uK.y, uK.y);
     ivec2 hi = uSize - 1;
-    #define YQ(dx, dy) dot(fetchRGB(clamp(p + ivec2(dx, dy), ivec2(0), hi)), kw)
-    float a = YQ(-1, -1), b = YQ(0, -1), cc = YQ(1, -1), d = YQ(-1, 0), f = YQ(1, 0), g = YQ(-1, 1), hh = YQ(0, 1), k = YQ(1, 1);
-    float gx = (cc + 2.0 * f + k - a - 2.0 * d - g) / 4.0, gy = (g + 2.0 * hh + k - a - 2.0 * b - cc) / 4.0;
+    // One read in a loop, not eight in a row: compilers inline fetchRGB with the whole colour chain at every
+    // call, and the eight copies alone made SwiftShader compile this program for 17 s on one core. The window
+    // stood still meanwhile (clicks in e2e timed out), and the GPU process could give up.
+    float gx = 0.0, gy = 0.0;
+    for (int i = 0; i < 9; i++) {
+      ivec2 d = ivec2(i % 3, i / 3) - 1;
+      float y = dot(fetchRGB(clamp(p + d, ivec2(0), hi)), kw) / 4.0;
+      gx += float(d.x * (2 - abs(d.y))) * y; gy += float(d.y * (2 - abs(d.x))) * y;
+    }
     c = vec3(dot(c, vec3(0.2126, 0.7152, 0.0722)) * 0.75);
     if (length(vec2(gx, gy)) > uPeak.x) c = uPeak.yzw;
   } else if (uMode >= 10 && uMode <= 13) {
@@ -627,6 +633,9 @@ export class Renderer {
   /** Drawing buffer format actually in use ('RGBA16F' only with the deep option, src/deep.ts). */
   bufferFormat: 'RGBA16F' | 'RGBA8' = 'RGBA8';
 
+  /** called when a lost context is back: every panel has to be drawn again */
+  onRestored: (() => void) | null = null;
+
   /**
    * `deep`: ask for a RGBA16F drawing buffer (output windows). drawingBufferStorage needs
    * alpha: true (WebGL spec), so endFrame() then sets alpha back to 1 everywhere.
@@ -643,10 +652,35 @@ export class Renderer {
     if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error(t('render.noFloatTargets'));
     gl.getExtension('EXT_float_blend');
     this.gl = gl;
-    this.vao = gl.createVertexArray()!;
+    this.vao = this.setup();
+    // GPU process gone or driver reset: without preventDefault() the browser never gives the
+    // context back and every scope stays black until the app is restarted
+    canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
+    canvas.addEventListener('webglcontextrestored', () => this.restore());
+  }
+
+  /** The context is gone (until `onRestored`); drawing would only throw. */
+  get lost() { return this.gl.isContextLost(); }
+
+  /** Context state that is not set per draw call. */
+  private setup() {
+    const gl = this.gl;
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    return gl.createVertexArray()!;
+  }
+
+  /** A restored context is empty: extensions, programs, textures and buffers are created again on demand. */
+  private restore() {
+    const gl = this.gl;
+    for (const x of ['EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'EXT_float_blend']) gl.getExtension(x);
+    for (const m of [this.progs, this.uloc, this.textures, this.snaps, this.accums, this.sigs, this.lutTex, this.crtTimes]) m.clear();
+    this.settling.clear();
+    this.bgTextures = new WeakMap(); this.bgBlank = null;
+    this.vao = this.setup();
+    if (this.opts.deep) this.bufferFormat = glDeepBuffer(gl, this.canvas.width, this.canvas.height);
+    this.onRestored?.();
   }
 
   private program(key: string, vs: string, fs: string) {
@@ -973,7 +1007,7 @@ export class Renderer {
     this.sigs.set(key, sig);
     if (fresh) {
       // filter variants compiled only when used (see fetchMeasured)
-      const flags = [(p.smooth ?? 0) > 0 ? 'SMOOTH' : '', !crt && (p.lowPass ?? 0) > 0 ? 'LOWPASS' : '', recon > 1 ? 'RECON' : ''].filter(Boolean);
+      const flags = [(p.smooth ?? 0) > 0 ? 'SMOOTH' : '', !crt && (p.lowPass ?? 0) > 0 ? 'LOWPASS' : '', recon > 1 ? 'RECON' : '', chainActive(chainOf(src)) ? 'CHAIN' : ''].filter(Boolean);
       const defs = flags.map((f) => `#define ${f}\n`).join(''), tag = flags.join('+');
       const prog = crt ? this.program(`crt${kind}${tag}`, CRT_VS(kind, defs), CRT_FS) : this.program(`scatter${kind}${tag}`, SCATTER_VS(kind, defs), SCATTER_FS);
       gl.bindFramebuffer(gl.FRAMEBUFFER, acc.fbo);
@@ -1207,7 +1241,8 @@ precision highp float; uniform vec4 uColor; out vec4 o; void main() { o = uColor
     if (target) gl.viewport(0, 0, target.w, target.h); else gl.viewport(vp.x, vp.y, vp.w, vp.h);
     const kind = this.texKind(src, t);
     const r103 = p.mode === 'r103';
-    const prog = this.program(`picture${kind}${r103 ? 'r103' : ''}`, PICTURE_VS, PICTURE_FS(kind, r103));
+    const chain = chainActive(chainOf(src));
+    const prog = this.program(`picture${kind}${r103 ? 'r103' : ''}${chain ? 'CHAIN' : ''}`, PICTURE_VS, PICTURE_FS(kind, r103, chain ? '#define CHAIN\n' : ''));
     gl.useProgram(prog);
     // visible part in picture coordinates (vUv: origin bottom left)
     const ux = (vis.x - rect.x) / rect.w, uw = vis.w / rect.w;

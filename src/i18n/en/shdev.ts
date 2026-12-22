@@ -43,6 +43,7 @@ export default {
   'shdev.r.take': 'Take',
   'shdev.r.lock': 'Lock: {out}',
   'shdev.r.clear': 'Take back the choice',
+  'shdev.c.push': 'push: to monitor and LZ Scopes',
   'shdev.c.hand': 'Take camera {n} in hand',
   'shdev.c.pvw': 'Camera {n} to monitor and LZ Scopes',
   'shdev.c.fine': 'Camera {n}: fine steps',

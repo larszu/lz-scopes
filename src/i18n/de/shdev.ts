@@ -44,6 +44,7 @@ export default {
   'shdev.r.take': 'Schalten (Take)',
   'shdev.r.lock': 'Sperre: {out}',
   'shdev.r.clear': 'Auswahl zurücknehmen',
+  'shdev.c.push': 'drücken: auf Monitor und LZ Scopes',
   'shdev.c.hand': 'Kamera {n} in die Hand nehmen',
   'shdev.c.pvw': 'Kamera {n} auf Monitor und LZ Scopes',
   'shdev.c.fine': 'Kamera {n}: feine Schritte',

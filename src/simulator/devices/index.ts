@@ -25,9 +25,11 @@ export const SHORT: Record<SourceId | InputId, string> = {
 const OUT_SHORT: Record<OutputId, string> = { scope: 'LZ SCOPES', monitor: 'SHADING', floor: 'FLOOR', led: 'LED WALL', rec: 'REC', tx: 'TX' };
 
 /** Iris as an f-number: 32 steps are one stop, the nominal 160 is F 5.6 (camera.ts, exposure). */
+/** f-number of an iris setting: 32 steps are one stop. */
+export const stopOf = (iris: number) => 5.6 * 2 ** ((160 - iris) / 64);
 export function fNumber(iris: number): string {
   if (iris <= 0) return 'CLOSE';
-  const f = 5.6 * 2 ** ((160 - iris) / 64);
+  const f = stopOf(iris);
   return `F ${f < 10 ? f.toFixed(1) : Math.round(f)}`;
 }
 
@@ -197,6 +199,10 @@ export async function createDevices(store: Store, env: Texture | null = null): P
   cHouse.deck.add(cKeys.root, cKnobs.root, ...shows.map((d) => d.root));
   const rcp = new Device('rcp', cHouse.root, cHouse.deck, 'rcp', (key) => { cKeys.hover(key); cKnobs.hover(key); held.hover = key; });
   const held = { hover: null as string | null }, fine: Partial<Record<CamId, boolean>> = {}, rest = { v: 0 };
+  /** pushed down: how deep the lever is and how far the hand has moved since */
+  const push = Object.fromEntries(CAMS.map((c) => [c, { down: false, depth: 0, moved: 0 }])) as Record<CamId, { down: boolean; depth: number; moved: number }>;
+  /** camera to the shading monitor and to LZ Scopes: key PVW and a push on the iris lever */
+  const preview = (cam: CamId, by: string) => { hand(cam); setRouter(rt.connect(rt.connect(store.s.router, 'monitor', cam), 'scope', cam), `${by}:${cam}`); };
   const levers = CAMS.map((cam, i) => {
     const g = new Group(), dark = new MeshStandardMaterial({ color: 0x1a1c1f, roughness: 0.4, metalness: 0.6, envMap: env, flatShading: true }), ring = new MeshStandardMaterial({ color: 0x5b6167, roughness: 0.36, metalness: 0.9, envMap: env, flatShading: true });
     const collarG = new CylinderGeometry(2.05, 2.2, 1.25, 44), knobG = new CylinderGeometry(1.55, 1.25, 2.7, 36), topMat = new MeshBasicMaterial({ color: 0x2a2d31, toneMapped: false }), topG = new CylinderGeometry(1.12, 1.12, 0.12, 36), markG = new RoundedBoxGeometry(0.2, 0.1, 0.8, 1, 0.04), mark = new MeshBasicMaterial({ color: 0xf2f4f6 });
@@ -224,7 +230,7 @@ export async function createDevices(store: Store, env: Texture | null = null): P
   CAMS.forEach((cam, i) => {
     const act: Record<string, () => void> = {
       hand: () => hand(cam),
-      pvw: () => { hand(cam); setRouter(rt.connect(rt.connect(store.s.router, 'monitor', cam), 'scope', cam), `pvw:${cam}`); },
+      pvw: () => preview(cam, 'pvw'),
       fine: () => { fine[cam] = !fine[cam]; },
       cap: () => { hand(cam); store.s.ccu[cam].cap = !store.s.ccu[cam].cap; store.changed('ccu', `${cam}:cap`); },
       call: () => store.changed('hand', `call:${cam}`),
@@ -234,7 +240,14 @@ export async function createDevices(store: Store, env: Texture | null = null): P
       rcp.add(id, d.x, d.z, d.w + 0.3, d.d + 0.4, 1.3, { kind: 'press', label: () => k(`c.${f}`, { n: i + 1 }), down: () => { cKeys.press(id, true); click('key'); act[f](); }, up: () => { cKeys.press(id, false); click('key', false); } });
     }
     for (const d of kd.filter((x) => x.id.endsWith(cam))) { const c = d.id.split(':')[0] as ControlId; rcp.add(d.id, d.x, d.z, 3.2, 3.4, 2, control(cam, i, c, c === 'hue' ? 0.2 : 0.5, (dx, dy) => dx - dy)); }
-    rcp.add(`iris:${cam}`, unit(i), LEVER.shut, 3.6, 3.6, 2.9, control(cam, i, 'iris', 0.9, (_dx, dy) => -dy), 2.3);
+    // as on real panels: a push on the lever shows this camera, pulling it moves the iris
+    const iris = control(cam, i, 'iris', 0.9, (_dx, dy) => -dy), p = push[cam];
+    rcp.add(`iris:${cam}`, unit(i), LEVER.shut, 3.6, 3.6, 2.9, {
+      ...iris, label: () => `${iris.label()} · ${k('c.push')}`,
+      down() { iris.down?.(); p.down = true; p.moved = 0; click('key'); },
+      drag(dx, dy) { p.moved += Math.abs(dx) + Math.abs(dy); if (p.moved > 4) { p.down = false; iris.drag?.(dx, dy); } },
+      up() { if (p.down) preview(cam, 'push'); p.down = false; click('key', false); },
+    }, 2.3);
     rcp.add(`masterBlack:${cam}`, unit(i), LEVER.shut, 4.6, 4.6, 2.2, { ...control(cam, i, 'masterBlack', 0.35, (dx) => dx), front: true });
   });
   all.push(rcp); root.add(cHouse.root); trash.push(cHouse, cKeys, cKnobs, ...shows);
@@ -277,6 +290,7 @@ export async function createDevices(store: Store, env: Texture | null = null): P
       cKeys.light(`pvw:${cam}`, lampOf(r.out.scope === cam && r.out.monitor === cam, 'green')); cKeys.light(`fine:${cam}`, lampOf(!!fine[cam], 'amber')); cKeys.light(`cap:${cam}`, lampOf(u.cap, 'red')); cKeys.light(`call:${cam}`, 'off');
       for (const [c] of KNOBS) { cKnobs.set(`${c}:${cam}`, share(c, v[c])); cKnobs.need(`${c}:${cam}`, mine && !!usable?.includes(c)); }
       const l = levers[i], z = LEVER.shut + (LEVER.open - LEVER.shut) * share('iris', v.iris), box = rcp.controls.get(`iris:${cam}`)!.box, low = rcp.controls.get(`masterBlack:${cam}`)!.box;
+      const deep = push[cam]; deep.depth += ((deep.down ? 0.55 : 0) - deep.depth) * 0.4; l.g.position.y = -deep.depth;
       l.g.position.z = z; l.g.rotation.x = -(share('iris', v.iris) - 0.5) * 0.32; l.collar.rotation.y = -(share('masterBlack', v.masterBlack) - 0.5) * 4.7;
       l.topMat.color.set(air[cam] === 'air' ? 0xff3a28 : air[cam] === 'preview' ? 0x2fd36b : mine && (usable?.includes('iris') || held.hover === `iris:${cam}`) ? 0xd99a3a : 0x3a3f45);
       box.min.z = z - 1.8; box.max.z = z + 1.8; low.min.z = z - 2.3; low.max.z = z + 2.3;

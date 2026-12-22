@@ -100,6 +100,20 @@ export const CREW_AT = {
 
 export const CAMS = ['cam1', 'cam2', 'cam3', 'cam4'] as const;
 export type CamId = (typeof CAMS)[number];
+/** What each studio camera is there for: place, what it frames, focal length on a 2/3 inch chip (9.59 mm wide). */
+export const SHOTS = {
+  /** both of them, from the middle */
+  cam1: { at: [1010, 58, 70], to: [1020, 22, -430], mm: 17, frame: 'two' },
+  /** close on the presenter, from the guest's side */
+  cam2: { at: [1235, 52, 20], to: [950, 45, -430], mm: 62, frame: 'presenter' },
+  /** close on the guest, from the presenter's side */
+  cam3: { at: [790, 52, 20], to: [1090, 49, -430], mm: 54, frame: 'guest' },
+  /** the whole studio from above, on a crane */
+  cam4: { at: [640, 240, 120], to: [1040, 40, -470], mm: 7.5, frame: 'wide' },
+} as const satisfies Record<CamId, { at: V3; to: V3; mm: number; frame: 'two' | 'presenter' | 'guest' | 'wide' }>;
+export const CHIP_W = 9.59;
+/** Vertical angle of view in degrees of a 16 : 9 picture. */
+export const viewAngle = (mm: number) => (2 * Math.atan((CHIP_W * 9) / 16 / 2 / mm) * 180) / Math.PI;
 /** Everything that is a picture of its own. line1 = filmed scene from outside, line2 = concert hall. */
 export const SOURCES = [...CAMS, 'line1', 'line2', 'gfx', 'bars', 'black'] as const;
 export type SourceId = (typeof SOURCES)[number];
@@ -209,7 +223,7 @@ export interface Part {
 export const LAYER = { world: 0, studio: 1, /** seen by the studio cameras but not by the player and the other way round */ playerOnly: 2 } as const;
 
 /** Studio camera: where it stands and what it frames, set by the studio, read by the feeds. */
-export interface StudioCam { id: CamId; camera: Camera }
+export interface StudioCam { id: CamId; camera: Camera; /** focal length in mm and distance in cm of what is in focus, now */ lens: { mm: number; focus: number } }
 
 /** Rectangle in a picture, as fractions, x0 y0 x1 y1 from the top left corner. */
 export type Rect = readonly [number, number, number, number];
@@ -257,6 +271,8 @@ export interface Person {
   lookAt(p: V3 | null): void;
   /** moves the lips */
   speaking(on: boolean): void;
+  /** a hand goes to a point in the world (a key, a pan bar), null = back to the pose */
+  reach(side: 'l' | 'r', p: V3 | null): void;
   layers(mask: number): void;
   update(dt: number): void;
   dispose(): void;

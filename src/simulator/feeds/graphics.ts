@@ -1,0 +1,26 @@
+// Shading simulator: pictures from the graphics computer – caption, station logo and colour bars.
+// All coordinates for a picture of 1920 × 1080. No real station and no real person.
+
+import { t } from '../../i18n';
+const FONT = "'Public Sans', system-ui, sans-serif";
+
+/** Lower third: name and line, inside the safe area (EBU R 95: 3.5 % from the edge for action, 5 % for text). */
+export function drawCaption(c: CanvasRenderingContext2D) {
+  const name = t('shplay.gfx.name'), line = t('shplay.gfx.line');
+  c.textBaseline = 'middle'; c.font = `700 58px ${FONT}`; const w1 = c.measureText(name).width; c.font = `500 38px ${FONT}`; const w2 = c.measureText(line).width, w = Math.max(w1, w2) + 110;
+  c.fillStyle = 'rgba(16,18,22,.86)'; c.beginPath(); c.roundRect(150, 812, w, 142, 14); c.fill();
+  c.fillStyle = '#d42a1c'; c.beginPath(); c.roundRect(150, 812, 14, 142, [14, 0, 0, 14]); c.fill();
+  c.fillStyle = '#f0f2f4'; c.font = `700 58px ${FONT}`; c.fillText(name, 200, 862); c.fillStyle = '#c9ced4'; c.font = `500 38px ${FONT}`; c.fillText(line, 200, 919);
+}
+/** Station logo in the corner: a plain figure of this simulator. */
+export function drawLogo(c: CanvasRenderingContext2D) {
+  c.globalAlpha = 0.82; c.fillStyle = '#ebebeb'; c.beginPath(); c.arc(1748, 112, 34, 0, 2 * Math.PI); c.fill(); c.globalCompositeOperation = 'destination-out'; c.globalAlpha = 1; c.beginPath(); c.arc(1748, 112, 15, 0, 2 * Math.PI); c.fill();
+  c.globalCompositeOperation = 'source-over'; c.globalAlpha = 0.82; c.font = `800 46px ${FONT}`; c.textAlign = 'right'; c.textBaseline = 'middle'; c.fillText('eins', 1700, 112);
+}
+/** 75 % colour bars with a grey ramp and black steps below: R′G′B′ codes of a full range signal. */
+export function drawBars(c: CanvasRenderingContext2D) {
+  const w = 1920, v = 191; // 75 % of 255
+  [[v, v, v], [v, v, 0], [0, v, v], [0, v, 0], [v, 0, v], [v, 0, 0], [0, 0, v]].forEach(([r, g, b], i) => { c.fillStyle = `rgb(${r},${g},${b})`; c.fillRect(Math.round((i * w) / 7), 0, Math.ceil(w / 7), 760); });
+  for (let x = 0; x < w; x++) { const g = Math.round((x / (w - 1)) * 255); c.fillStyle = `rgb(${g},${g},${g})`; c.fillRect(x, 760, 1, 140); }
+  [0, 5, 10, 0, 64, 128, 255].forEach((g, i) => { c.fillStyle = `rgb(${g},${g},${g})`; c.fillRect(Math.round((i * w) / 7), 900, Math.ceil(w / 7), 180); });
+}

@@ -87,7 +87,7 @@ import { DEFAULT_LOW_LATENCY, LL_STATS, LL_WIDTHS, describeLowLatency, effective
 import { mountResolveLive } from './resolveLive';
 import { attachResolvePlayback, isLocalHost, routeText } from './resolvePlayback';
 import { openManual } from './manual';
-import { Source, type AudioInput, type SourceKind, type SourceSettings } from './sources';
+import { Source, type AudioInput, type AudioStreamInfo, type SourceKind, type SourceSettings } from './sources';
 import { bridgeFfmpegText, fetchBridgeHealth, formatsLine, pushFfmpegText, sourceFfmpegText, type BridgeHealth } from './ffmpegInfo';
 import { SOURCE_ITEMS, mountMenu, refreshMenu, registerMenuCommand, type MenuActions, type MenuState } from './menu/appMenu';
 import { openSettings, refreshSettings, registerSettingsSection } from './menu/settings';
@@ -987,6 +987,7 @@ function renderSources() {
           h('div', { class: 'source-grid' },
             ...bridgeQualitySelects(s, upd),
             sourceField(t('ui.sound'), select(set.audio === false ? '0' : '1', [['1', t('main.src.audio')], ['0', t('main.src.noAudio')]], (v) => upd({ audio: v === '1' }, true), t('main.src.audioTitle'))),
+            ...trackSelect(s, upd),
             ...(!deck ? [
               sourceField(t('ui.transport'), select(set.transport, [['tcp', 'TCP'], ['udp', 'UDP']], (v) => upd({ transport: v as 'tcp' | 'udp' }, true), t('main.src.transportTitle'))),
               sourceField(t('ui.codec'), select(set.codec ?? 'raw', [['raw', t('main.src.raw')], ['h264', 'H.264 · 8 bit']], (v) => upd({ codec: v as 'raw' | 'h264' }, true), t('main.src.codecTitle'))),
@@ -1333,10 +1334,18 @@ function fileControls(s: Source, upd: (patch: Partial<SourceSettings>, reconnect
       (v) => { s.stop(); upd({ fileRoute: v as 'bridge' | 'video' }); }, t('main.src.fileRouteTitle'))));
   }
   if (isBridgeFile(s)) {
-    out.push(h('div', { class: 'source-grid' }, ...bridgeQualitySelects(s, upd)));
+    out.push(h('div', { class: 'source-grid' }, ...bridgeQualitySelects(s, upd), ...trackSelect(s, upd)));
     out.push(h('p', { class: 'hint' }, t('main.src.fileBridgeHint')));
   }
   return out;
+}
+
+/** Sound tracks of a file with more than one (#362): mono tracks as pairs, one group is measured at a time. */
+function trackSelect(s: Source, upd: (patch: Partial<SourceSettings>, reconnect?: boolean) => void): Node[] {
+  const a = s.url.startsWith('file:') ? (s.info?.audio as AudioStreamInfo | null | undefined) : null;
+  if (!a?.groups || a.groups.length < 2) return [];
+  return [sourceField(t('ui.track'), select(a.track ?? a.groups[0].id, a.groups.map((g) => [g.id, g.id === 'all' ? t('main.src.trackAll', { ch: g.channels }) : t('main.src.track', { id: g.id, ch: g.channels })] as [string, string]),
+    (v) => upd({ audioTrack: v }, true), t('main.src.trackTitle')))];
 }
 
 function sourceField(label: string, control: HTMLSelectElement) {

@@ -62,6 +62,8 @@ With `pack=v210` as well, a DeckLink/AJA helper source that delivers `v210` goes
 
 Opt-in via the request: `/stream?url=…&audio=1` (optionally `&video=0` for audio-only sources). Without `audio=1` everything stays as above; hosts that speak only protocol 1 keep working unchanged (the client recognises protocol 2 by `info.proto`).
 
+Files (`url=file:…`) with several sound tracks: `&track=1+2`, `&track=3` or `&track=all` chooses what is measured (write the `+` as `%2B`). Neighbouring mono tracks belong together as a pair; without `track`, or with an unknown value, the first group counts. `info.audio` then also carries `track` (the chosen group) and `groups` (`[{"id":"1+2","channels":2}, …]`).
+
 `info` gets two fields:
 
 ```json

@@ -57,6 +57,8 @@ Andere Hosts dürfen statt `ayuv64le` planar `yuv444p16le` erzeugen, müssen dan
 
 Opt-in über die Anfrage: `/stream?url=…&audio=1` (optional `&video=0` für reine Tonquellen). Ohne `audio=1` bleibt alles wie oben; Hosts, die nur Protokoll 1 sprechen, funktionieren unverändert weiter (der Client erkennt Protokoll 2 an `info.proto`).
 
+Dateien (`url=file:…`) mit mehreren Tonspuren: `&track=1+2`, `&track=3` oder `&track=all` wählt, was gemessen wird (das `+` als `%2B`). Benachbarte Mono-Spuren gehören als Paar zusammen; ohne `track` oder bei unbekanntem Wert gilt die erste Gruppe. `info.audio` nennt dann zusätzlich `track` (die gewählte Gruppe) und `groups` (`[{"id":"1+2","channels":2}, …]`).
+
 `info` bekommt zwei Felder:
 
 ```json

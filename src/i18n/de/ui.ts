@@ -7,6 +7,7 @@ export default {
   'ui.rate': 'Bildrate',
   'ui.depth': 'Vorschau',
   'ui.delay': 'Verzögerung',
+  'ui.track': 'Tonspur',
   'ui.sound': 'Tonmessung',
   'ui.transport': 'Transport',
   'ui.codec': 'Format',

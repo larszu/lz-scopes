@@ -121,9 +121,11 @@ const knobs = new Map<ControlId, Knob>();
 
 // ------------------------------------------------------------------ the room in 3D
 
-const VIEW_KEY = 'lz-scopes.simulator.view';
+const VIEW_KEY = 'lz-scopes.simulator.view', EYE_KEY = 'lz-scopes.simulator.eye';
 const wanted = () => { const q = new URLSearchParams(location.search).get('view'); if (q) return q; try { return localStorage.getItem(VIEW_KEY); } catch { return null; } };
 let world: World | null = null, in3d = wanted() !== '2d', worldFailed = false;
+const savedEye = (() => { try { return localStorage.getItem(EYE_KEY); } catch { return null; } })();
+let eyeMode: 'first' | 'third' = savedEye === 'third' ? 'third' : 'first';
 const roomCanvas = h('canvas', { class: 'world', tabindex: 0, role: 'application', 'aria-label': k('w.room') });
 const roomTip = h('div', { class: 'roomtip', 'aria-hidden': 'true', hidden: true }), roomHint = h('p', { class: 'roomhint' }), roomLoad = h('p', { class: 'roomload', role: 'status' }, k('w.loading'));
 const placeBar = h('div', { class: 'bar2 places' });
@@ -149,6 +151,7 @@ async function startWorld() {
     });
     if (import.meta.env.DEV || new URLSearchParams(location.search).has('probe')) Object.assign(window, { simWorld: world });
     layoutWorld();
+    world.setEye(eyeMode);
     await world.load();
     roomLoad.hidden = true;
     world.setUsable(ex.controls);
@@ -181,7 +184,16 @@ function hintSeen() { if (!hinted) { hinted = true; roomHint.hidden = true; } }
 const PLACE_KEYS: [string, Place][] = [['4', 'seat'], ['5', 'monitor'], ['6', 'scopes'], ['7', 'panel'], ['8', 'laptop'], ['9', 'room']];
 function renderPlaces() {
   keepFocus(placeBar, () => placeBar.replaceChildren(segmented(world?.place ?? 'seat', PLACE_KEYS.map(([key, p]) => [p, k(`w.p.${p}`), `${k(`w.p.${p}`)} (${key})`] as const), (p) => world?.go(p as Place), k('w.places')),
-    button(k('g.walk'), () => pilot.toggle(), { pressed: pilot.on, title: k('g.walkTitle'), attrs: { 'data-act': 'walk' } })));
+    button(k('g.walk'), () => pilot.toggle(), { pressed: pilot.on, title: k('g.walkTitle'), attrs: { 'data-act': 'walk' } }),
+    segmented(eyeMode, [['first', k('g.first'), k('g.firstTitle')], ['third', k('g.third'), k('g.thirdTitle')]], (m) => setEye(m as 'first' | 'third'), k('g.eye'))));
+}
+/** First person or over the shoulder; picking it starts walking, because that is where it shows. */
+function setEye(m: 'first' | 'third') {
+  eyeMode = m;
+  try { localStorage.setItem(EYE_KEY, m); } catch { /* private mode */ }
+  world?.setEye(m);
+  if (!pilot.on) pilot.start();
+  renderPlaces();
 }
 
 /** Walking with keyboard and mouse or a gamepad. */
@@ -192,6 +204,7 @@ const pilot = new Pilot(roomCanvas, {
   nextView: () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % 3]), setCam: (n) => setView(n === 1 ? 'cam1' : 'cam2'),
   nextScope: () => setScope(SCOPES[(SCOPES.indexOf(scope) + 1) % 3]), loupe: () => { loupe = !loupe; renderBars(); invalidate(); },
   check: () => actionRow.querySelector<HTMLButtonElement>('.btn-primary, .primary, [data-act="next"], [data-act="check"], [data-act="start"]')?.click(), hint: () => { if (ex.hints && !running()) showHint(); },
+  eye: (m) => { eyeMode = m; try { localStorage.setItem(EYE_KEY, m); } catch { /* private mode */ } renderPlaces(); },
   state: (on) => { cross.hidden = !on; pilotHelp.hidden = !on; roomHint.hidden = true; hinted = true; roomTip.hidden = true; room.classList.toggle('walking', on); renderPlaces(); layoutWorld(); },
   target: (a, held) => {
     const ids = held ? [held] : a?.use.length ? a.use : a?.ids ?? [], screen = !held && a?.screen;

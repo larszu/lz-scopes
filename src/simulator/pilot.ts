@@ -3,6 +3,7 @@
 // only turns input into it. The pure part (stick, speed, buttons) is tested in test/pilot.test.ts.
 
 import { RANGE, type ControlId, type Controls } from './camera';
+import type { EyeMode } from './player';
 import type { Aim, World } from './world';
 
 export interface PilotHost {
@@ -11,6 +12,8 @@ export interface PilotHost {
   usable(): readonly ControlId[];
   turn(c: ControlId, v: number): void;
   nextView(): void; setCam(n: 1 | 2): void; nextScope(): void; loupe(): void; check(): void; hint(): void;
+  /** the view switched between first and third person */
+  eye(mode: EyeMode): void;
   /** switched on or off; what is under the crosshair or in the hand */
   state(on: boolean): void;
   target(a: Aim | null, held: ControlId | null): void;
@@ -48,14 +51,14 @@ export class Turner {
   }
 }
 /** Buttons of the W3C standard gamepad. */
-export const PAD = { take: 0, seat: 1, view: 2, scope: 3, prev: 4, next: 5, less: 6, more: 7, hint: 8, check: 9, run: 10, up: 12, down: 13, left: 14, right: 15 } as const;
+export const PAD = { take: 0, seat: 1, view: 2, scope: 3, prev: 4, next: 5, less: 6, more: 7, hint: 8, check: 9, run: 10, eye: 11, up: 12, down: 13, left: 14, right: 15 } as const;
 /** Which buttons went down since the last look. */
 export function pressed(now: readonly boolean[], before: readonly boolean[]): number[] {
   return now.flatMap((b, i) => (b && !before[i] ? [i] : []));
 }
 
-const MOVE: Record<string, [number, number, number]> = {
-  KeyW: [1, 0, 0], KeyS: [-1, 0, 0], KeyA: [0, -1, 0], KeyD: [0, 1, 0], ArrowUp: [1, 0, 0], ArrowDown: [-1, 0, 0], ArrowLeft: [0, -1, 0], ArrowRight: [0, 1, 0], Space: [0, 0, 1], KeyC: [0, 0, -1],
+const MOVE: Record<string, [number, number]> = {
+  KeyW: [1, 0], KeyS: [-1, 0], KeyA: [0, -1], KeyD: [0, 1], ArrowUp: [1, 0], ArrowDown: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1],
 };
 
 export class Pilot {
@@ -91,7 +94,7 @@ export class Pilot {
 
   start() {
     if (!this.host.world()) return;
-    if (!this.on) { this.on = true; this.host.state(true); }
+    if (!this.on) { this.on = true; this.host.world()?.enterWalk(); this.host.state(true); }
     this.canvas.focus({ preventScroll: true });
     // a frame may refuse the pointer lock; walking and the gamepad work without it, looking then by dragging
     try { void Promise.resolve(this.canvas.requestPointerLock?.() as unknown).catch(() => undefined); } catch { /* refused */ }
@@ -100,6 +103,7 @@ export class Pilot {
   stop() {
     if (!this.on) return;
     this.on = false; this.keys.clear(); this.dragging = false; this.hold(null); this.wasLocked = false; this.seen = '';
+    this.host.world()?.leaveWalk();
     if (this.locked) document.exitPointerLock();
     this.host.target(null, null); this.host.state(false);
   }
@@ -125,12 +129,22 @@ export class Pilot {
     else if (a?.screen === 'laptop') this.host.loupe();
   }
   private seat() { this.hold(null); this.host.world()?.go('seat'); }
+  /** First person ↔ over the shoulder. */
+  flip() {
+    const w = this.host.world();
+    if (!w) return;
+    const m: EyeMode = w.eye === 'first' ? 'third' : 'first';
+    w.setEye(m); this.host.eye(m);
+  }
 
   // ---------------------------------------------------------------- keyboard and mouse
 
   private key(e: KeyboardEvent, down: boolean) {
     if (!this.on || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest?.('select, input, textarea')) return;
-    const act: Record<string, () => void> = { KeyE: () => this.use(), KeyQ: () => this.seat(), KeyF: () => this.stop(), Escape: () => this.stop(), Enter: () => this.host.check() };
+    const act: Record<string, () => void> = {
+      KeyE: () => this.use(), KeyQ: () => this.seat(), KeyF: () => this.stop(), Escape: () => this.stop(), Enter: () => this.host.check(), KeyV: () => this.flip(),
+    };
+    if (e.code === 'KeyC' || e.code === 'Space') { this.host.world()?.setCrouch(down && e.code === 'KeyC'); this.eat(e); return; }
     if (MOVE[e.code] || e.code.startsWith('Shift')) { if (down) this.keys.add(e.code); else this.keys.delete(e.code); if (MOVE[e.code]) this.eat(e); } else if (act[e.code]) { if (down && !e.repeat) act[e.code](); this.eat(e); }
   }
   private eat(e: Event) { e.preventDefault(); e.stopImmediatePropagation(); }
@@ -154,9 +168,9 @@ export class Pilot {
     this.last = now;
     if (p && w) this.play(p, dt);
     if (this.on && w) {
-      let f = 0, r = 0, u = 0;
-      for (const k of this.keys) { const m = MOVE[k]; if (m) { f += m[0]; r += m[1]; u += m[2]; } }
-      if (f || r || u) { const [a, b] = stride(Math.sign(f), Math.sign(r), this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'), dt); w.walk(a, b, Math.sign(u) * 60 * dt); }
+      let f = 0, r = 0;
+      for (const k of this.keys) { const m = MOVE[k]; if (m) { f += m[0]; r += m[1]; } }
+      if (f || r) { const [a, b] = stride(Math.sign(f), Math.sign(r), this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'), dt); w.walk(a, b); }
       this.aim = w.aim();
       const key = JSON.stringify([this.aim?.ids, this.aim?.screen, this.held, this.held && this.host.values()[this.held], this.aim?.use.map((c) => this.host.values()[c])]);
       if (key !== this.seen) { this.seen = key; this.host.target(this.aim, this.held); }
@@ -181,7 +195,7 @@ export class Pilot {
     const act: Partial<Record<number, () => void>> = {
       [PAD.take]: () => this.use(), [PAD.seat]: () => this.seat(), [PAD.view]: () => this.host.nextView(), [PAD.scope]: () => this.host.nextScope(),
       [PAD.prev]: () => this.hold(cycle(this.host.usable(), this.held, -1)), [PAD.next]: () => this.hold(cycle(this.host.usable(), this.held, 1)),
-      [PAD.check]: () => this.host.check(), [PAD.hint]: () => this.host.hint(),
+      [PAD.check]: () => this.host.check(), [PAD.hint]: () => this.host.hint(), [PAD.eye]: () => this.flip(),
     };
     for (const b of down) act[b]?.();
   }

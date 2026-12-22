@@ -153,5 +153,12 @@ test('Lampen angleichen: vom Pult gestartet, Kamera misst, nur die eigenen Leuch
     await page.keyboard.press('Escape');
     await expect(dlg).toHaveCount(0);
     await expect.poll(rests).toBe(true);
+
+    // dialog closed, another window in front: the button on the desk is enough
+    await cover(true);
+    fromDesk('/lz/match', '101 Thru 104');
+    await expect(status).toHaveText(/Angeglichen: Δu′v′/, { timeout: 90_000 });
+    expect(deltaOf(lamp.light(), simKey()).duv).toBeLessThanOrEqual(0.004);
+    expect(desk.touched(front)).toEqual([]);
   } finally { clearInterval(film); ma.close(); }
 });

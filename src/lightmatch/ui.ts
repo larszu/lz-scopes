@@ -16,7 +16,7 @@ import { simKey, SimLamp } from './sim';
 
 export interface LampMatchHost { sources: () => Source[]; active: () => Source | undefined; bridgeHttp: () => string }
 export interface LampMatchState { running: boolean; reference: string | null; fixtures: string; tries: number; duv: number | null; reached: boolean | null }
-interface Dialog { reference(): Promise<void>; match(fixtures?: string): void; stop(): void }
+interface Dialog { ready: Promise<void>; reference(): Promise<void>; match(fixtures?: string): void; stop(): void }
 
 const SIM = 'sim', METER = 'meter';
 const TOL = 0.002;
@@ -39,8 +39,12 @@ export const lampMatchState = (): LampMatchState => ({ ...state });
 export async function lampCommand(host: LampMatchHost, cmd: string, fixtures?: string): Promise<LampMatchState> {
   if (cmd === 'light.stop') { current?.stop(); return lampMatchState(); }
   if (!current) openLampMatch(host);
-  if (cmd === 'light.reference') await current!.reference();
-  else current!.match(fixtures);
+  // just opened, the dialog has yet to ask the bridge whether the desk is connected
+  const d = current!;
+  await d.ready;
+  if (current !== d) return lampMatchState();
+  if (cmd === 'light.reference') await d.reference();
+  else d.match(fixtures);
   return lampMatchState();
 }
 
@@ -331,10 +335,11 @@ export function openLampMatch(host: LampMatchHost) {
 
   function render() { renderOne(); renderTwo(); renderThree(); renderLog(); }
   render(); drawLive();
-  void refreshDesk();
+  const ready = refreshDesk();
   let tick = 0;
   const timer = setInterval(() => { drawView(); drawLive(); if (++tick % 4 === 0 && via !== SIM) void refreshDesk(); }, 500);
   current = {
+    ready,
     reference: () => takeReference(),
     match: (fixtures) => {
       if (fixtures) { cfg.fixtures = fixtures; save(); render(); }

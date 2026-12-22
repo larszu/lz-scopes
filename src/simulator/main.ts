@@ -20,6 +20,7 @@ import {
   type Criterion, type Exercise, type Grade, type LevelId, type ScopeKind,
 } from './levels';
 import { controlName, knobText, makeKnob, type Knob } from './knobs';
+import { Pilot } from './pilot';
 import { loadProgress, record, saveProgress } from './progress';
 import { PLATE_H as H, PLATE_W as W, REGIONS, makeScene, type Scene, type SceneId } from './scene';
 import { drawScope } from './scopes';
@@ -89,6 +90,7 @@ const roomCanvas = h('canvas', { class: 'world', tabindex: 0, role: 'application
 const roomTip = h('div', { class: 'roomtip', 'aria-hidden': 'true', hidden: true }), roomHint = h('p', { class: 'roomhint' }), roomLoad = h('p', { class: 'roomload', role: 'status' }, k('w.loading'));
 const placeBar = h('div', { class: 'bar2 places' });
 const roomBars = h('div', { class: 'roombars' });
+const cross = h('div', { class: 'cross', 'aria-hidden': 'true', hidden: true }), pilotHelp = h('p', { class: 'pilothelp', hidden: true });
 const room = h('section', { class: 'room', 'aria-label': k('w.room') });
 const stage = h('div', { class: 'stage' });
 
@@ -120,6 +122,7 @@ async function startWorld() {
   }
 }
 function set3d(on: boolean, keep = true) {
+  if (!on) pilot.stop();
   in3d = on;
   if (keep) try { localStorage.setItem(VIEW_KEY, on ? '3d' : '2d'); } catch { /* private mode */ }
   build(); renderAll();
@@ -133,13 +136,36 @@ function layoutWorld() {
   room.parentElement?.style.setProperty('--bars-h', `${bars}px`);
   const left = wide ? (document.querySelector('.side')?.getBoundingClientRect().right ?? 0) : 0;
   world.resize(r.width, r.height, left, wide ? Math.max(0, r.bottom - panel.getBoundingClientRect().top) : 0, bars);
+  cross.style.transform = `translate(${Math.round(world.centre.x)}px, ${Math.round(world.centre.y)}px)`;
 }
 let hinted = false;
 function hintSeen() { if (!hinted) { hinted = true; roomHint.hidden = true; } }
 const PLACE_KEYS: [string, Place][] = [['4', 'seat'], ['5', 'monitor'], ['6', 'scopes'], ['7', 'panel'], ['8', 'laptop'], ['9', 'room']];
 function renderPlaces() {
-  keepFocus(placeBar, () => placeBar.replaceChildren(segmented(world?.place ?? 'seat', PLACE_KEYS.map(([key, p]) => [p, k(`w.p.${p}`), `${k(`w.p.${p}`)} (${key})`] as const), (p) => world?.go(p as Place), k('w.places'))));
+  keepFocus(placeBar, () => placeBar.replaceChildren(segmented(world?.place ?? 'seat', PLACE_KEYS.map(([key, p]) => [p, k(`w.p.${p}`), `${k(`w.p.${p}`)} (${key})`] as const), (p) => world?.go(p as Place), k('w.places')),
+    button(k('g.walk'), () => pilot.toggle(), { pressed: pilot.on, title: k('g.walkTitle'), attrs: { 'data-act': 'walk' } })));
 }
+
+/** Walking with keyboard and mouse or a gamepad. */
+const VIEWS: View[] = ['cam1', 'cam2', 'split'], SCOPES: ScopeKind[] = ['wave', 'parade', 'vector'];
+const pilot = new Pilot(roomCanvas, {
+  world: () => (in3d && roomLoad.hidden ? world : null), values: () => controls, usable: () => ex.controls,
+  turn: (c, v) => { turn(c, v); syncKnobs(); },
+  nextView: () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % 3]), setCam: (n) => setView(n === 1 ? 'cam1' : 'cam2'),
+  nextScope: () => setScope(SCOPES[(SCOPES.indexOf(scope) + 1) % 3]), loupe: () => { loupe = !loupe; renderBars(); invalidate(); },
+  check: () => actionRow.querySelector<HTMLButtonElement>('.btn-primary, .primary, [data-act="next"], [data-act="check"], [data-act="start"]')?.click(), hint: () => { if (ex.hints && !running()) showHint(); },
+  state: (on) => { cross.hidden = !on; pilotHelp.hidden = !on; roomHint.hidden = true; hinted = true; roomTip.hidden = true; room.classList.toggle('walking', on); renderPlaces(); layoutWorld(); },
+  target: (a, held) => {
+    const ids = held ? [held] : a?.use.length ? a.use : a?.ids ?? [], screen = !held && a?.screen;
+    cross.classList.toggle('on', !!(held || a?.use.length)); cross.classList.toggle('held', !!held);
+    const what = screen === 'monitor' || screen === 'wave' || screen === 'vector' || screen === 'laptop' || screen === 'multiview' ? k(`g.${screen === 'vector' ? 'wave' : screen}`) : '';
+    roomTip.hidden = !ids.length && !what;
+    if (roomTip.hidden || !world) return;
+    roomTip.replaceChildren(...ids.map((c) => h('span', null, controlName(c), ' ', h('b', null, knobText(c, controls[c])))), ...(what ? [h('span', null, what)] : []),
+      ...(ids.length && !held && !a?.use.length ? [h('span', { class: 'off' }, k('w.unused'))] : []));
+    roomTip.style.transform = `translate(${Math.round(world.centre.x + 22)}px, ${Math.round(world.centre.y - 18)}px)`;
+  },
+});
 
 function build() {
   document.title = `${k('title')} · LZ Scopes`;
@@ -155,17 +181,18 @@ function build() {
     levelBar,
     h('main', null, h('section', { class: 'side' }, task, dock, in3d && help()), stage, h('div', { class: 'below' }, !in3d && explain, panel, !in3d && help())));
   document.getElementById('sim')!.classList.toggle('w3d', in3d);
-  roomHint.textContent = k('w.hint'); roomHint.hidden = hinted;
+  roomHint.textContent = k('w.hint'); roomHint.hidden = hinted || pilot.on;
+  pilotHelp.textContent = k('g.help');
   if (in3d) {
     roomBars.replaceChildren(placeBar, h('div', { class: 'views' }, viewBar, scopeBar));
-    room.replaceChildren(roomCanvas, roomBars, roomTip, roomHint, roomLoad);
+    room.replaceChildren(roomCanvas, roomBars, roomTip, roomHint, roomLoad, cross, pilotHelp);
     stage.replaceChildren(room, liveBar);
   } else stage.replaceChildren(h('section', { class: 'box', 'aria-label': k('view') }, viewBar, picBox), h('section', { class: 'box', 'aria-label': k('scope') }, scopeBar, scopeCanvas), liveBar);
   layoutWorld();
 }
 const help = () => h('details', { class: 'disclosure keys' }, h('summary', null, k('keys')),
   h('p', null, k('keysText')), h('p', null, KEYS.map(([key, c]) => [h('kbd', null, key.length > 1 ? `${k('shiftKey')} ${key.slice(1)}` : key), ` ${controlName(c)}  `])),
-  h('p', null, k('keysView')), in3d && h('p', null, k('w.keys')), h('p', null, k('centreHint')), h('p', { class: 'hint note' }, k('note')));
+  h('p', null, k('keysView')), in3d && h('p', null, k('w.keys')), in3d && h('p', null, k('g.keys')), in3d && h('p', null, k('g.pad')), h('p', null, k('centreHint')), h('p', { class: 'hint note' }, k('note')));
 
 /** Letters that pick a knob; '^X' = with Shift. */
 const KEYS: [string, ControlId][] = [
@@ -476,6 +503,7 @@ document.addEventListener('keydown', (e) => {
   const act: Record<string, () => void> = {
     1: () => setView('cam1'), 2: () => setView('cam2'), 3: () => setView('split'),
     W: () => setScope('wave'), P: () => setScope('parade'), V: () => setScope('vector'), Z: () => { loupe = !loupe; renderBars(); invalidate(); },
+    F: () => pilot.start(),
     ...Object.fromEntries(PLACE_KEYS.map(([n, p]) => [n, () => in3d && world?.go(p)])),
   };
   act[key]?.();

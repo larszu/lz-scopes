@@ -175,6 +175,42 @@ test('Bildregie in 3D: Standorte, seitlich am Hebel ist Schwarz, zurück zur ein
   await ctx.close();
 });
 
+test('Laufen wie im Spiel: gehen, Regler anvisieren und drehen, auch mit dem Gamepad', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 760 }, locale: 'de-DE' });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => {
+    const w = window as unknown as { pad: Gamepad | null };
+    w.pad = null; navigator.getGamepads = () => [w.pad, null, null, null];
+  });
+  await enterRoom(page, '#match');
+  type Walk = { simWorld: { goal: { p: { x: number; z: number }; yaw: number } } };
+  const at = () => page.evaluate(() => { const g = (window as unknown as Walk).simWorld.goal; return { x: g.p.x, z: g.p.z, yaw: g.yaw }; });
+  const value = async (c: string) => Number(await page.locator(`[data-ctl="${c}"] [role="slider"]`).getAttribute('aria-valuenow'));
+  // S is a step back here, not the saturation; W forward, not the waveform
+  const from = await at();
+  await page.keyboard.press('f');
+  await expect(page.locator('.cross')).toBeVisible();
+  await page.keyboard.down('s'); await expect.poll(async () => (await at()).z).toBeGreaterThan(from.z + 40); await page.keyboard.up('s');
+  await expect(page.locator('.bar2 button[aria-pressed="true"]', { hasText: 'RGB-Parade' })).toBeVisible();
+  await page.keyboard.press('q'); await still(page);
+  expect(await place(page)).toBe('seat');
+  await page.keyboard.press('f');
+  await expect(page.locator('.cross')).toBeHidden();
+  // the gamepad takes over with the first button: next control, trigger turns it, start checks
+  const pad = (buttons: Record<number, number>, axes = [0, 0, 0, 0]) => page.evaluate(([b, a]) => {
+    const on = b as Record<number, number>;
+    (window as unknown as { pad: unknown }).pad = { connected: true, mapping: 'standard', axes: a, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: (on[i] ?? 0) > 0.1, value: on[i] ?? 0 })) };
+    window.dispatchEvent(new Event('gamepadconnected'));
+  }, [buttons, axes] as const);
+  const iris = await value('iris');
+  await pad({ 5: 1 }); await expect(page.locator('.cross.held')).toBeVisible();
+  await pad({ 7: 1 }); await expect.poll(() => value('iris')).toBeGreaterThan(iris + 10);
+  await pad({}, [0, 0, 1, 0]); const yaw = (await at()).yaw; await expect.poll(async () => (await at()).yaw).toBeLessThan(yaw - 0.2);
+  await pad({ 9: 1 }); await expect(verdict(page)).toBeVisible();
+  await pad({ 1: 1 }); await expect(page.locator('.cross.held')).toHaveCount(0);
+  await ctx.close();
+});
+
 test('Bildregie in 3D auf dem Handy: Raum und Regler zusammen im Blick', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'de-DE' });
   const page = await ctx.newPage();

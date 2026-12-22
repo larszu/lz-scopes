@@ -322,6 +322,7 @@ test('Spiel: auf dem Laptop läuft das echte LZ Scopes mit dem geschalteten Sign
   await sit(page, 'shading'); await press(page, 'rcp/iris:cam4');
   await expect.poll(measured).toContain('4');
   await sit(page, 'laptop');
+  await expect(page.locator('.g3 .ttip.on')).toHaveCount(0);
   await page.screenshot({ path: join(SHOTS, 'game-laptop.png') });
   expect(errors).toEqual([]);
   await ctx.close();

@@ -54,9 +54,19 @@ let mainWindow = null;
 let origin = '';
 
 async function createWindow() {
-  const { startBridge, ffmpegCandidates, addWatchDir, addRecordDir, addMediaFile, stopStreamProcesses } = await import(pathToFileURL(path.join(__dirname, '..', 'server', 'index.mjs')).href);
+  const { startBridge, ffmpegCandidates, addWatchDir, addRecordDir, addMediaFile, stopStreamProcesses, releaseLamps } = await import(pathToFileURL(path.join(__dirname, '..', 'server', 'index.mjs')).href);
   // the bridge's ffmpeg processes end with the app (an input without data would keep its own alive)
-  app.on('will-quit', () => stopStreamProcesses());
+  let released = false;
+  app.on('will-quit', (e) => {
+    stopStreamProcesses();
+    // a lamp match that is still running gives the lamps back first (server/lightdesk.mjs)
+    const lamps = released ? null : releaseLamps();
+    if (!lamps) return;
+    released = true;
+    e.preventDefault();
+    // not before this event is over: Electron ignores a quit inside will-quit, and the app would hang
+    void Promise.race([lamps, new Promise((ok) => setTimeout(ok, 1000))]).then(() => setTimeout(() => app.quit(), 0));
+  });
   // Fixed port 4192 when free, so Bitfocus Companion finds the control API. Not 4190:
   // that is on the Fetch "bad ports" list (sieve), Chrome and Node's fetch refuse it.
   // (LZS_PORT, LZS_HOST, LZS_CONTROL_TOKEN override); otherwise any free port.
@@ -87,6 +97,9 @@ async function createWindow() {
     width: 1512, height: 900, minWidth: 900, minHeight: 560,
     // menu bar visible on Windows/Linux (app menu, #53); macOS shows it in the system bar
     title: 'LZ Scopes', backgroundColor: '#262626', autoHideMenuBar: false, show: !HIDDEN,
+    // Linux carries the window/taskbar icon in the window itself (macOS and Windows take it from
+    // the bundle). dist/icons/icon-512.png comes from public/icons and is inside the package.
+    ...(process.platform === 'linux' ? { icon: path.join(dist, 'icons', 'icon-512.png') } : {}),
     webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.cjs') },
   });
   // renderer crash: ask to reload or quit instead of leaving an empty window (electron/crash.cjs)
@@ -147,7 +160,7 @@ async function createWindow() {
     const r = await dialog.showOpenDialog(mainWindow, {
       title: text('mediaFile'),
       properties: ['openFile'],
-      filters: [{ name: text('mediaFilter'), extensions: ['mov', 'mp4', 'm4v', 'mxf', 'mkv', 'avi', 'webm', 'ts', 'm2ts', 'mts', 'y4m', 'yuv', 'braw', 'r3d', 'tif', 'tiff', 'dpx', 'exr', 'png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
+      filters: [{ name: text('mediaFilter'), extensions: ['mov', 'mp4', 'm4v', 'mxf', 'mkv', 'avi', 'webm', 'ts', 'm2ts', 'mts', 'y4m', 'yuv', 'braw', 'r3d', 'wav', 'bwf', 'w64', 'rf64', 'tif', 'tiff', 'dpx', 'exr', 'png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
     });
     if (r.canceled || !r.filePaths[0]) return null;
     try { return addMediaFile(r.filePaths[0]); } catch { return null; }

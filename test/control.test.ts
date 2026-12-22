@@ -130,6 +130,9 @@ describe('controlAccess', () => {
   it('refuses foreign web pages', () => {
     expect(controlAccess({ remote: '127.0.0.1', origin: 'https://evil.example', host: '127.0.0.1:4190' })?.status).toBe(403);
     expect(controlAccess({ remote: '127.0.0.1', origin: 'http://127.0.0.1:4190', host: '127.0.0.1:4190' })).toBeNull();
+    // its own name pointed at this computer: Origin and Host match, but it is not this computer's name
+    expect(controlAccess({ remote: '127.0.0.1', origin: 'http://evil.example:4190', host: 'evil.example:4190' })?.status).toBe(403);
+    for (const host of ['localhost:4190', '[::1]:4190', '127.0.0.1']) expect(controlAccess({ remote: '127.0.0.1', origin: `http://${host}`, host })).toBeNull();
   });
 });
 

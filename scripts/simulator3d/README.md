@@ -1,7 +1,8 @@
-# 3D control room and camera pictures of the shading simulator
+# Pictures and people of the shading simulator
 
-The files in `src/simulator/assets` are generated with Blender 5.2 from the two scenes of the tutorial
-films, `Bildregie.blend` and `Lichtstudio.blend`. The scenes are not in this repository. Work on copies.
+The files in `src/simulator/assets` are generated with Blender 5.2 from `Lichtstudio.blend`, a scene of the
+tutorial films. The scene is not in this repository. Work on a copy. Building, set and devices of the game are
+not made here: they are drawn in code (`src/simulator/kit.ts`).
 
 ```sh
 # camera pictures: presenter, board and card (about a minute each)
@@ -16,13 +17,24 @@ blender -b -P scripts/simulator3d/buehne.py -- out/stage dress human_base_meshes
 blender -b Lichtstudio.blend -P scripts/simulator3d/buehne.py -- out/stage stage 320
 blender -b Lichtstudio.blend -P scripts/simulator3d/buehne.py -- out/stage poses 256 0 42
 blender -b -P scripts/simulator3d/buehne.py -- out/stage pack src/simulator/assets
-
-# room: split off the moving parts, bake the light, pack for the browser (needs cwebp)
-blender -b Bildregie.blend -P scripts/simulator3d/regie.py -- out/room 64 2048
-blender -b out/room/regie-gebacken.blend -P scripts/simulator3d/export.py -- out/room src/simulator/assets
 ```
 
 `plates.json` holds the places of the chart, the card and the window in the picture (`out/feed/*.json`).
+
+## People (`people-files.py`, `people.py`, `people-textures.py`)
+
+Avatars and animations come from the Microsoft Rocketbox library (MIT). `people-files.py` lists the files to
+download, then:
+
+```sh
+blender -b -P scripts/simulator3d/people.py -- <source> src/simulator/people/assets
+python3 scripts/simulator3d/people-textures.py <source> src/simulator/people/assets   # needs Pillow
+```
+
+## Film on the outside line
+
+`src/simulator/line/assets/tears-of-steel.webm` holds five shots of *Tears of Steel* (CC BY 3.0) without people:
+city, domes, robot, view through a spyglass, light grid; middle of the picture 16:9, 960 × 540, 25 fps, VP9.
 
 ## Concert stage (`buehne.py`, `src/simulator/stage.ts`)
 

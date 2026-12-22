@@ -24,7 +24,8 @@ const PARAM = 'simfeed';
 /** Set by the single-file build, whose frame has no address. */
 type Marked = Window & { __lzSimFeed?: boolean };
 export const inSimulator = (w: Window = window): boolean => w.parent !== w && (!!(w as Marked).__lzSimFeed || new URLSearchParams(w.location.search).has(PARAM));
-export const SIM_QUERY = `?${PARAM}=1`;
+/** The laptop has a name of its own on the bridge: commands from Companion or a lighting desk are for the main window. */
+export const SIM_QUERY = `?${PARAM}=1&window=simulator`;
 
 /** What the laptop may read from the real app: language, licence and its preview switch, saved layouts. */
 const SHARED = new Set(['lz-scopes.lang', 'lzs.lizenz', 'lzs.lizenzpflicht', 'lz-scopes.layouts']);

@@ -13,7 +13,7 @@ Die Reihenfolge Schwarz → Black Balance → Graukeil → Weiß → Knie → Ma
 - Messrahmen (ohne Rahmen: mittleres Drittel, wie Rauschmessung und Fokus): Mittel von R′, G′, B′ und Y′ (BT.709-Gewichte bzw. die des Farbraums der Quelle).
 - Dieselbe Abweichung zusätzlich als Cb/Cr (ITU-R BT.709-6 Punkt 3.3, bzw. die Matrix des Farbraums der Quelle) für ein Line-up an der Y′CbCr-Parade: neutral heißt Cb = Cr = 0 (#211).
 - Knie: ganzes Bild, jeder n-te Pixel (höchstens ~250 000 Werte), höchster Kanalwert und Anteil der Werte mit einem Kanal ≥ 100 %.
-- Flare: Differenz offen − zu des Messrahmens auf einem schwarzen Objekt, als ΔY′ und Verschiebung in Cb/Cr nach ITU-R BT.709-6 Punkt 3.3; Winkel wie am Vectorscope (0° = +Cb). Der Gedanke „Schwarz-Schwerpunkt bei zu und offen vergleichen“ stammt aus [1qtm2oq](https://www.reddit.com/r/VIDEOENGINEERING/comments/1qtm2oq/black_shading_question/); eine Primärquelle mit Zahlen gibt es dafür nicht.
+- Flare: Differenz offen − zu des Messrahmens auf einem schwarzen Objekt, als ΔY′ und Verschiebung in Cb/Cr nach ITU-R BT.709-6 Punkt 3.3; Winkel wie am Vectorscope (0° = +Cb). Der Gedanke „Schwarz-Schwerpunkt bei zu und offen vergleichen“ stammt aus [1qtm2oq](https://www.reddit.com/r/VIDEOENGINEERING/comments/1qtm2oq/black_shading_question/); eine Primärquelle mit Zahlen gibt es dafür nicht. Den Regler beschreibt das Handbuch der [Sony RCP-1500, S. 56](https://www.manualslib.com/manual/859983/Sony-Rcp-1500.html?page=56): Flare in Plus-Richtung senkt den Schwarzpegel der Farbe „in accordance with the brightness of the subject“, Black stellt den Pegel „for when the lens is closed“. Der Assistent riet bis Dezember 2026 zu Master Black; das zog Schwarz bei geschlossener Blende wieder unter die Toleranz und führte im Kreis.
 
 ## Gewählte Toleranzen
 
@@ -22,7 +22,7 @@ Die Reihenfolge Schwarz → Black Balance → Graukeil → Weiß → Knie → Ma
 | Auto-Setup an der CCU | von Hand abhaken | Auto Black / Auto White auslösen |
 | Schwarz, Blende zu | 0,5 % ≤ Y′ ≤ 3,5 % | Master Black ↑/↓ |
 | Black Balance | \|R′−G′\|, \|B′−G′\| ≤ 0,5 % | Black R/B gegen G |
-| Flare | \|ΔY′\| und Farbverschiebung ≤ 0,3 % | Master Black ↓ bei Anhebung |
+| Flare | \|ΔY′\| und Farbverschiebung ≤ 0,3 % | Regler FLARE am Kamerapult, je Kanal; Master Black bleibt stehen |
 | Graukeil | \|R′−G′\|, \|B′−G′\| ≤ 1 % | keiner – der Bus hat kein Gamma je Kanal |
 | Weiß | Y′ 90 % ± 3 %, Kanäle ± 1 % | erst Blende, dann White R/B |
 | Knie | ≤ 0,2 % geclippt, Spitze ≤ 105 % | Kniepunkt/White Clip an der Kamera |

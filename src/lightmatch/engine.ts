@@ -184,6 +184,11 @@ function swing(l: Xyz[]): number {
   const slope = m.map((v, k) => l.reduce((s, c, i) => s + (i - mid) * (c[k] - v), 0) / q);
   return Math.max(0.0015, 2 * Math.max(...l.map((c, i) => moved(c, m.map((v, k) => v + slope[k] * (i - mid)) as Xyz))));
 }
+/** the same for the colour alone, as Δu′v′: a camera that regulates its exposure must not pass for colour noise */
+function hueSwing(l: Xyz[]): number {
+  const q = l.map(uv), m = [0, 1].map((k) => q.reduce((s, c) => s + c[k], 0) / q.length);
+  return 2 * Math.max(...q.map((c) => Math.hypot(c[0] - m[0], c[1] - m[1])));
+}
 const clipped = (e: unknown) => e instanceof LampError && e.code === 'clipped';
 const NO_DELTA: Delta = { duv: NaN, du: NaN, dv: NaN, ev: NaN };
 
@@ -193,11 +198,12 @@ interface Try { x: number[]; c: Xyz; d: Delta }
 export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
   const clock = o.clock ?? realClock, tol = o.tol ?? 0.002, tolEv = o.tolEv ?? 0.1, slow = o.settleMs;
   const ids = o.lamp.params, n = ids.length, master = ids.indexOf(o.lamp.master ?? '');
-  /** the master dimmer once it has shown that it does something, else −1 */
-  let dims = -1;
-  /** 0 % is dark; false: the desk counts in CMY */
+  /** the master dimmer once it has shown that it does something, else −1; `dimmed`: it has switched the lamp off */
+  let dims = -1, dimmed = false;
+  /** 0 % is dark; false: the desk counts the colours in CMY. The dimmer always counts upwards. */
   let up = true;
-  const toValues = (x: number[]): LampValues => Object.fromEntries(ids.map((id, i) => [id, up ? x[i] : round(100 - x[i])]));
+  const flip = (x: number[]) => x.map((v, k) => (k === master ? v : round(100 - v)));
+  const toValues = (x: number[]): LampValues => { const v = up ? x : flip(x); return Object.fromEntries(ids.map((id, i) => [id, v[i]])); };
   const check = () => { if (o.signal?.aborted) throw new Stopped(); };
   // Stop takes effect at once, also in the middle of a long reading of a meter
   const halt = new Promise<never>((_, no) => { o.signal?.addEventListener('abort', () => no(new Stopped()), { once: true }); });
@@ -220,7 +226,7 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
   const top = HEADROOM * Math.max(...o.target.map((v, i) => v / WHITE[i]));
   const over = (c: Xyz) => (slow === undefined ? Math.max(...c.map((v, i) => v / WHITE[i])) / top : 0);
 
-  let latency: number | null = null, settle = 0, hold = slow ?? 0, noise = 0.002, count = 0, written: number[] | null = null;
+  let latency: number | null = null, settle = 0, hold = slow ?? 0, noise = 0.002, hue = 0, count = 0, written: number[] | null = null;
   let best: Try | null = null, before: Delta | null = null;
   /** the picture without the lamp */
   let night: Xyz | null = null;
@@ -231,10 +237,12 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
   const alone = (c: Xyz, dark = night) => (dark ? c.map((v, i) => Math.max(1e-6, v - dark[i])) as Xyz : c);
   const gap = (c: Xyz) => deltaOf(alone(c), alone(o.target));
   const start = ids.map((id) => round(clamp(o.start[id] ?? 70))), black = ids.map(() => 0), dead: string[] = [];
+  /** Off, by the dimmer if there is one: with CMY and a fade the colours at 0 % would open before it is closed. */
+  const off = () => (master < 0 ? black : x.map((v, k) => (k === master ? 0 : v)));
   /** smallest change between two means that is more than noise: relative, and as Δu′v′ */
-  const seen = () => Math.max(0.004, 0.5 * noise), same = () => Math.max(0.003, 0.08 * noise);
+  const seen = () => Math.max(0.004, 0.5 * noise), same = () => Math.max(0.003, Math.min(0.006, 0.4 * hue));
   /** what the lamp gets back when the run ends now: never dark, never a probe step */
-  const keep = () => (best as Try | null)?.x ?? (up ? start : start.map((v) => round(100 - v)));
+  const keep = () => (best as Try | null)?.x ?? (up ? start : flip(start));
   const write = async (x: number[]) => { check(); written = x; await o.lamp.set(toValues(x), toValues(keep())); };
 
   /**
@@ -255,18 +263,20 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
   /**
    * Sends `x` and watches the picture through its first reaction until it stands still: gives the
    * delay and the fade time of the whole chain. Null when nothing happens; after half of the time
-   * the values are sent once more, UDP can lose a packet.
+   * the values are sent once more, UDP can lose a packet. A fade from far too bright stays white for
+   * a while, so there it gets twice the time. `brighter`: only more light is a reaction, less is the
+   * end of the fade before.
    */
-  const watch = async (x: number[], from: Xyz): Promise<Xyz | null> => {
+  const watch = async (x: number[], from: Xyz, brighter = false): Promise<Xyz | null> => {
     await write(x);
-    const t0 = clock.now();
+    const t0 = clock.now(), limit = Math.max(over(from) > 1 ? 2 * REACT_MS : REACT_MS, 1.5 * (latency ?? 0));
     let again = false;
     const waited = async (t: number) => { if (!again && t > REACT_MS / 2) { again = true; await write(x); } };
     if (slow !== undefined) {
       for (;;) {
         await nap(slow);
         let at = clock.now() - t0, c = await read(true);
-        if (switched(c, from) <= REACTS) {
+        if (switched(c, from) <= REACTS || (brighter && c[1] < from[1])) {
           if (again && clock.now() - t0 > REACT_MS) return null;
           await waited(Math.max(at, REACT_MS / 2 + 1));
           continue;
@@ -284,8 +294,8 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
     for (;;) {
       const c = await read(true), t = clock.now() - t0;
       if (react === null) {
-        if (switched(c, from) <= Math.max(REACTS, 2 * noise)) {
-          if (t > REACT_MS) return null;
+        if (switched(c, from) <= Math.max(REACTS, 2 * noise) || (brighter && c[1] < from[1])) {
+          if (t > limit) return null;
           await waited(t);
           continue;
         }
@@ -312,7 +322,7 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
       const l: Xyz[] = [];
       for (const t0 = clock.now(); l.length < (slow === undefined ? pictures : 1) || clock.now() - t0 < ms;) l.push(await read(true));
       const c = mean(l), s = c[1] > DARK ? swing(l) : noise;
-      if (s < RESTLESS) { noise = s; return c; }
+      if (s < RESTLESS) { noise = s; if (c[1] > DARK && l.length > 2) hue = hueSwing(l); return c; }
       if (clock.now() - t1 > 10_000) throw new LampError('unsteady');
     }
   };
@@ -374,30 +384,51 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
    * the desk, how long that takes, how much other light there is and which way is up – with a desk
    * that counts in CMY, 0 % is the bright end. A lamp that was dark before cannot go dark, so it is
    * switched on first. Gives the picture with the start values.
+   *
+   * With a dimmer among the channels this says nothing about the colours: learn() finds out.
    */
   const meet = async (now: Xyz): Promise<Xyz> => {
     let base = now;
     for (let turn = 0; ; turn++) {
       let heard = false;
-      if (turn || slow !== undefined || base[1] > DARK) { const b = await watch(black, base); heard = !!b; base = b ?? await read(true); note('dark', black, base); }
-      const lit = await watch(x, base);
-      if (!lit || (turn && !heard)) throw new LampError('no-response');
+      const was = base;
+      if (turn || slow !== undefined || base[1] > DARK) {
+        let b = await watch(up ? off() : black, base);
+        dimmed = !!b && up && master >= 0;
+        // a dimmer that does nothing: everything at 0 %
+        if (!b && up && master >= 0) b = await watch(black, base);
+        // colours that open while the dimmer closes are a flash, not the dark picture yet
+        else if (dimmed && b![1] > base[1]) { await listen(5, 3000); b = await listen(5, 0); }
+        heard = !!b; base = b ?? await read(true);
+        note('dark', written!, base);
+      }
+      const lit = await watch(x, base, heard && base[1] < was[1]);
+      if (!lit || (turn && !heard)) {
+        // overexposed at 0 % and at the start values: perhaps CMY and a very bright lamp. Then the other end is dark.
+        if (!up || !await blinded()) throw new LampError('no-response');
+        up = false; x = flip(start); base = await read(true);
+        continue;
+      }
       // no answer to "off", and now it gets darker: CMY and the lamp was open – or the picture is so
       // late that this is the answer to "off". Then it changes once more.
       if (!heard && slow === undefined && lit[1] < base[1]) for (const t0 = clock.now(); clock.now() - t0 < REACT_MS + 1000;) if (switched(await read(true), lit) > Math.max(REACTS, 2 * noise)) throw new LampError('unsteady');
       if (heard || slow !== undefined) {
-        up = base[1] <= lit[1];
-        if (up) { others(base, lit); return lit; }
+        if (base[1] <= lit[1]) { others(base, lit); return lit; }
+        if (!up) throw new LampError('unsteady');
+        up = false;
         // CMY: start from the open side, unless these values come from an earlier match and are close
-        if (gap(lit).duv <= KEPT) { x = start.map((v) => round(100 - v)); return lit; }
+        if (gap(lit).duv <= KEPT) { x = flip(start); return lit; }
         return await watch(x = [...start], lit) ?? lit;
       }
       base = lit;
     }
   };
 
+  /** nothing but white in the picture: no change of the lamp would show */
+  const blinded = async () => { try { await read(); } catch (e) { if (clipped(e)) return true; if (!(e instanceof LampError)) throw e; } return false; };
+
   /** Colour of the start values, effect of every channel, and the proof that the camera holds still. */
-  const learn = async () => {
+  const learn = async (): Promise<void> => {
     await read();
     if (slow === undefined) await listen(6, 500);
     c = last = await rest();
@@ -413,7 +444,8 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
       let shows = false;
       for (const by of x[k] >= 12 ? [-Math.min(15, 0.75 * x[k])] : [x[k] >= 1 ? -0.75 * x[k] : 1, 4, 15]) {
         y[k] = round(x[k] + by);
-        last = await go(y, last, 0, true);
+        // the dimmer changes the share of other light, and with it the colour, any way it likes
+        last = await go(y, last, 0, k !== master);
         // the change against the start values, not against the probe before
         if ((shows = moved(last, c) > seen())) break;
       }
@@ -424,6 +456,15 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
       note('probe', y, last);
     }
     if (dead.length === n) throw new LampError('no-response');
+    // Less of the colours gave more light: CMY, which the dimmer has hidden so far. These probes went
+    // brighter, perhaps into the knee of the camera, so once more the other way.
+    if (up && master >= 0 && probes.reduce((s, p, k) => s + (p && k !== master ? (p.c[1] - c[1]) * Math.sign(x[k] - p.v) : 0), 0) > 0) {
+      const was = x, b = best as Try | null;
+      up = false; x = flip(x);
+      if (b) best = { ...b, x: b.x === was ? x : flip(b.x) };
+      last = await go(x, last, moved(last, c));
+      return learn();
+    }
     // brighter or darker, but always the same colour: the camera makes up for it
     if (most.duv < 0.003) throw new LampError('unsteady');
 
@@ -502,28 +543,28 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
   };
 
   /**
-   * With brightness: another brightness for three seconds. An automatic exposure takes that back.
-   * Brighter if there is any room for it: with a weak lamp such a camera is at its highest gain, and
-   * from there it does not regulate when it gets darker.
+   * Another brightness for three seconds, as different as possible: an automatic exposure takes that
+   * back. Brighter if there is any room at all: with a weak lamp such a camera has opened up all the
+   * way, and from that end stop it only regulates brighter light.
    */
   const follows = async () => {
-    const all = x.map((v, k) => (dims < 0 || k === dims ? light(v, k) : 0)), room = Math.min(1.15, 100 / Math.max(...all));
-    const by = (f: number) => { by.size = Math.abs(1 - f) / Math.max(1, f); return x.map((v, k) => (all[k] ? value(all[k] * f, k) : v)); };
-    by.size = 0;
+    const all = x.map((v, k) => (dims < 0 || k === dims ? light(v, k) : 0)), room = Math.min(1.6, 100 / Math.max(...all), 0.9 / Math.max(...c.map((v, i) => v / WHITE[i])));
+    let size = 0;
+    const by = (f: number) => { size = Math.abs(1 - f) / Math.max(1, f); return x.map((v, k) => (all[k] ? value(all[k] * f, k) : v)); };
     let shown: Xyz;
-    try { shown = await go(by(room - 1 > Math.max(0.04, 8 * seen()) ? room : 1 / 1.15), last, 0.04); }
-    catch (e) { if (!clipped(e)) throw e; shown = await go(by(1 / 1.15), await read(true), 0.04); }
+    try { shown = await go(by(room - 1 > Math.max(0.04, 8 * seen()) ? room : 1 / 1.6), last, 0.04); }
+    catch (e) { if (!clipped(e)) throw e; shown = await go(by(1 / 1.6), await read(true), 0.04); }
     last = await linger();
     const back = await go(x, last, moved(last, c));
-    if (switched(shown, c) < by.size / 2 || switched(last, shown) > by.size / 3 || switched(back, c) > by.size / 3) throw new LampError('unsteady');
+    if (switched(shown, c) < size / 2 || switched(last, shown) > size / 4 || switched(back, c) > size / 4) throw new LampError('unsteady');
     c = last = back;
   };
 
   /** Off once more: is the other light still what it was? What counts is what it does to the lamp. */
   const recheck = async () => {
-    const first = alone(c), dark = await watch(black, c);
-    if (dark) note('dark', black, dark);
-    if (!dark || !await watch(x, dark)) throw new LampError('no-response');
+    const first = alone(c), dark = await watch(dims < 0 ? black : off(), c);
+    if (dark) note('dark', written!, dark);
+    if (!dark || !await watch(x, dark, true)) throw new LampError('no-response');
     if (deltaOf(alone(c, dark), first).duv > tol || (o.level && Math.abs(Math.log2(alone(c, dark)[1] / first[1])) > tolEv)) throw new LampError('unsteady');
     night = dark;
     c = last = await rest();
@@ -531,28 +572,36 @@ export async function matchLamp(o: LampMatchOptions): Promise<LampMatchResult> {
 
   try {
     // nothing is sent before there is a picture that moves and stands still
-    let lit = await meet(await listen(5, 0));
+    const now = await listen(5, 0);
+    let lit = await meet(now).catch(async (e) => {
+      // A slow fade can look as if it stood still half-way, and all that follows is taken for something
+      // else. So whoever has reacted at all gets a second chance, after a pause.
+      if (!(e instanceof LampError) || latency === null) throw e;
+      up = true; x = start; latency = null; settle = 0;
+      await listen(5, 3000);
+      // nothing now, but something before: what moves in the picture does not follow the desk
+      return meet(await listen(5, 0)).catch((q) => { throw q instanceof LampError && q.code === 'no-response' ? e : q; });
+    });
     // A coloured lamp overexposes one channel of the camera long before it is too bright, blue LEDs
     // on a camera balanced on tungsten for example: darker, and once more from there.
     for (let i = 0, stuck = 0; ; i++) {
       let by = 0.7;
       try { if (over(lit) > 1) throw new LampError('clipped', over(lit)); await learn(); break; }
       // dimming did not show: nothing but white in the picture, so nobody knows how much is too much
-      catch (e) { if (!clipped(e) || i >= 14 || stuck > 4) throw e; by = stuck++ ? 0.5 : Math.max(0.5, Math.min(0.9, 1 / ((e as LampError).value ?? 1 / 0.7))); }
-      const lost = await read(true), was = x;
-      for (let turn = 0; turn < 3; turn++) {
-        // the colour channels; the dimmer only when these do not dim
-        x = was.map((v, k) => (k === master && turn < 2 ? v : round(v * by)));
-        await write(x);
-        await nap(wait());
-        if (switched(lit = await read(true), lost) > 0.05) { stuck = 0; break; }
-      }
+      catch (e) { if (!clipped(e) || i >= 14 || stuck > 4) throw e; by = stuck ? 0.5 : Math.max(0.5, Math.min(0.9, 1 / ((e as LampError).value ?? 1 / 0.7))); }
+      const lost = await read(true);
+      // with a dimmer that works the colours stay as far open as they are
+      x = x.map((v, k) => (dimmed && k !== master ? v : round(v * by)));
+      await write(x);
+      await nap(wait());
+      stuck = switched(lit = await read(true), lost) > 0.05 ? 0 : stuck + 1;
     }
     note('start', x, c);
     let d = await approach(o.maxTries ?? 12);
     others(night!, c, false);
     if (slow === undefined && good(d)) {
-      if (o.level) await follows();
+      // for the colour alone the exposure only matters when it takes other light off correctly
+      if (o.level || Math.max(deltaOf(alone(c), c).duv, deltaOf(alone(o.target), o.target).duv) > tol / 2) await follows();
       await recheck();
       d = note('final', x, c);
       if (!good(d)) d = await approach(6);

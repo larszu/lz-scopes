@@ -4,6 +4,7 @@
 
 export const DESKS = ['ma3', 'eos'];
 const MAX_EXPAND = 200;
+const ECHO_MAX = 200;
 const ATTR = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 /**
  * Own user on an Eos. Without a number a command goes to the operator's user and into whatever mode
@@ -15,31 +16,35 @@ const EOS_USER = 98;
 export const fault = (code, message, status) => Object.assign(new Error(message), { code, ...(status ? { status } : {}) });
 
 /**
- * Fixture selection: numbers and ranges joined by "+" or ",": "101 Thru 104 + 110".
- * Returns ranges [from, to] of whole fixture numbers, or null when it is anything else.
+ * Fixture selection: numbers and ranges joined by "+" or ",": "101 Thru 104 + 110". On a grandMA3 a
+ * dot at the end takes the subfixtures along, the single cells of a lamp: "101 Thru 104."
+ * (operate_select_fixtures.html). An Eos has nothing like it.
+ * Returns ranges [from, to] of whole fixture numbers, with the dot [from, to, true], or null when it
+ * is anything else.
  * @param {unknown} text
- * @returns {[number, number][] | null}
+ * @param {string} [desk]
+ * @returns {[number, number, true?][] | null}
  */
-export function parseFixtures(text) {
+export function parseFixtures(text, desk) {
   if (typeof text !== 'string' || !text.trim() || text.length > 200) return null;
-  /** @type {[number, number][]} */
+  /** @type {[number, number, true?][]} */
   const out = [];
   for (const part of text.split(/[+,]/)) {
-    const m = /^\s*(\d{1,6})(?:\s*(?:thru|-|–)\s*(\d{1,6}))?\s*$/i.exec(part);
-    if (!m) return null;
+    const m = /^\s*(\d{1,6})(?:\s*(?:thru|-|–)\s*(\d{1,6}))?(\.?)\s*$/i.exec(part);
+    if (!m || (m[3] && desk === 'eos')) return null;
     const a = Number(m[1]), b = m[2] === undefined ? a : Number(m[2]);
     if (a < 1 || b < 1) return null;
-    out.push([Math.min(a, b), Math.max(a, b)]);
+    out.push([Math.min(a, b), Math.max(a, b), ...(m[3] ? /** @type {[true]} */ ([true]) : [])]);
   }
   return out;
 }
 
-export const fixturesText = (ranges) => ranges.map(([a, b]) => (a === b ? `${a}` : `${a} Thru ${b}`)).join(' + ');
+export const fixturesText = (ranges) => ranges.map(([a, b, cells]) => `${a === b ? a : `${a} Thru ${b}`}${cells ? '.' : ''}`).join(' + ');
 export const overlaps = (a, b) => a.some(([p, q]) => b.some(([r, s]) => p <= s && r <= q));
 
 /** The OSC messages that set `values` (percent) on `fixtures`. Shared with the UI for the preview. */
 export function setMessages(desk, fixtures, values, prefix = '') {
-  const ranges = parseFixtures(fixtures);
+  const ranges = parseFixtures(fixtures, desk);
   if (!ranges) throw new Error('fixtures: numbers and ranges, e.g. 101 Thru 104 + 110');
   const list = Object.entries(values ?? {});
   if (!list.length || list.length > 12) throw new Error('values: 1 … 12 attributes');
@@ -71,12 +76,14 @@ export function releaseMessages(desk, fixtures, attributes, prefix = '') {
 /**
  * A line for the Command Line History of a grandMA3 (Echo, 2.0 or newer): the result shows where the
  * macro was pressed. Nothing but letters, digits and . , : + ( ) % - gets through, so it stays a text.
+ * A long one ends with a whole sentence.
  */
 export function echoMessages(desk, text, prefix = '') {
   if (desk !== 'ma3') return [];
   const plain = String(text).replace(/[äöüÄÖÜß→–]/g, (c) => ({ ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss', '→': '-', '–': '-' })[c]).replaceAll('Δu′v′', 'duv')
-    .replace(/[^A-Za-z0-9 .,:+()%-]/g, ' ').replace(/ +/g, ' ').trim().slice(0, 200);
-  return plain ? [{ address: address(prefix), args: [`Echo "LZ Scopes: ${plain}"`] }] : [];
+    .replace(/[^A-Za-z0-9 .,:+()%-]/g, ' ').replace(/ +/g, ' ').trim();
+  const short = plain.length <= ECHO_MAX ? plain : /^.{20,}\.(?= )/.exec(plain.slice(0, ECHO_MAX + 1))?.[0] ?? plain.slice(0, ECHO_MAX);
+  return short ? [{ address: address(prefix), args: [`Echo "LZ Scopes: ${short}"`] }] : [];
 }
 
 /**

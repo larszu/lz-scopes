@@ -4,6 +4,7 @@
 
 import { GAMUTS, isGamma, mul3, rgbToXyzMatrix, signalToLinear } from '../color';
 import type { Space } from '../deltae';
+import type { CameraSource } from '../derived';
 import type { Source } from '../sources';
 import { spaceOf } from '../match/panel';
 import { type Clock, realClock } from '../colormatch/engine';
@@ -35,6 +36,12 @@ export function readingOf(rgb: ArrayLike<number>, space: Space): PatchReading {
 export function neutralXyz(space: Space, y = isGamma(space.transfer) ? 0.5 : 0.8): Xyz {
   const w = mul3(rgbToXyzMatrix(GAMUTS[space.gamut]), [1, 1, 1]);
   return w.map((v) => (v / w[1]) * y) as Xyz;
+}
+
+/** What a measurement belongs to: this camera, read in this way. Changed, the numbers mean something else. */
+export function stampOf(s: Source): string {
+  const { parent, inset } = s as Partial<CameraSource>, q = s.settings;
+  return JSON.stringify([spaceOf(s), s.colorspace, q.decodeMatrix, q.decodeRange, q.deckLinkInput, q.ajaInput, s.url, s.deviceId, ...(parent ? [stampOf(parent), s.crop, inset] : [])]);
 }
 
 /** Patch in source pixels [x0, y0, x1, y1). */

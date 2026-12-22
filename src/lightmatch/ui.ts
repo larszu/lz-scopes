@@ -12,7 +12,7 @@ import { t, type Key } from '../i18n';
 import { fixturesText, messageText, parseFixtures, setMessages } from '../../server/lightcmd.mjs';
 import { CHANNEL_SETS, channelsOf, connectionOf, DeskLamp, deskApi, DIMMER, loadSettings, saveSettings, type DeskId, type DeskStatus } from './desk';
 import { deltaOf, LampError, matchLamp, type Attempt, type Delta, type Lamp, type LampValues, type Xyz } from './engine';
-import { DEFAULT_PATCH, neutralXyz, nextPicture, readSource, samplePatch, steadyMean, type Patch } from './measure';
+import { DEFAULT_PATCH, neutralXyz, nextPicture, readSource, samplePatch, stampOf, steadyMean, type Patch } from './measure';
 import { ALMOST, errorText, num, outcome, TOL } from './report';
 import { simKey, SimLamp } from './sim';
 
@@ -37,7 +37,7 @@ const tone = (duv: number): 'ok' | 'warn' | 'bad' => (duv <= TOL ? 'ok' : duv <=
 /** `white`: the white of the camera, not measured. `colourOnly`: says nothing about brightness. `target`: for sentences. */
 interface Ref { xyz: Xyz; name: string; target: string; white?: boolean; colourOnly?: boolean }
 /** kept while the app runs: the camera's white balance and iris belong to it */
-let via = '', viaName = '', ref: (Ref & { via: string }) | null = null;
+let via = '', viaName = '', ref: (Ref & { via: string; stamp: string }) | null = null;
 const patches = new Map<string, Patch>();
 /** last good values per channel set: the next lamp of the same type starts there */
 const lastGood = new Map<string, LampValues>();
@@ -72,19 +72,25 @@ export function openLampMatch(host: LampMatchHost) {
   const srcById = (id: string) => host.sources().find((s) => s.id === id);
   const meter = () => { const s = lightStore(); return s.meters.get(s.active) ?? s.connected[0]?.[1]; };
   const ways = (): [string, string][] => [
-    ...host.sources().filter((s) => s.kind !== 'audio').map((s): [string, string] => [s.id, s.name]),
+    // a test pattern shows no lamp
+    ...host.sources().filter((s) => s.kind !== 'audio' && s.kind !== 'pattern').map((s): [string, string] => [s.id, s.name]),
     ...(lightStore().connected.length ? [[METER, t('lm.meter')] as [string, string]] : []),
     [SIM, t('lm.sim')],
   ];
   const known = (id: string | undefined) => ways().find(([v]) => v === id);
-  /** The simulation is for trying: a camera that is there by now goes first. */
-  const camera = () => known(host.active()?.id)?.[0] ?? ways()[0][0];
+  /** The picture being worked with, else any camera that runs; the simulation is for trying. */
+  const camera = () => {
+    const films = (s?: Source) => !!s && ['stream', 'webcam', 'camera'].includes(s.kind) && s.ready, now = host.active();
+    return known((films(now) ? now : host.sources().find(films) ?? now)?.id)?.[0] ?? ways()[0][0];
+  };
   function setVia(v: string) {
     via = v; viaName = known(v)?.[1] ?? '';
     if (ref?.via !== v) setRef(null);
   }
+  /** The reference is of this camera, and that is still read as it was then. */
+  const fits = () => { const s = srcById(via); return !!ref && ref.via === via && (!s || !!ref.white || ref.stamp === stampOf(s)); };
   /** what the lamps are matched to, in numbers */
-  const target = (): Xyz | null => { const s = srcById(via); return !ref || ref.via !== via ? null : ref.white && s ? neutralXyz(spaceOf(s)) : ref.xyz; };
+  const target = (): Xyz | null => { const s = srcById(via); return !fits() ? null : ref!.white && s ? neutralXyz(spaceOf(s)) : ref!.xyz; };
   /**
    * A camera that was white-balanced on the front light knows the target: its white. That is the
    * reference as long as nobody measured one. Who did is asked to do it again after a restart or
@@ -93,8 +99,8 @@ export function openLampMatch(host: LampMatchHost) {
   function setRef(r: Ref | null) {
     const s = srcById(via);
     const next = r ?? (s && !cfg.measured ? { xyz: neutralXyz(spaceOf(s)), name: t('lm.neutralName'), target: t('lm.neutralName'), white: true, colourOnly: true } : null);
-    ref = next && { ...next, via };
-    Object.assign(state, { reference: ref?.name ?? null, tries: 0, duv: null, reached: null });
+    ref = next && { ...next, via, stamp: s ? stampOf(s) : '' };
+    Object.assign(state, { tries: 0, duv: null, reached: null });
   }
 
   const patch = (): Patch => {
@@ -231,12 +237,13 @@ export function openLampMatch(host: LampMatchHost) {
     const s = srcById(via), goal = via === METER ? lightStore().target : null, dis = !!busy, options = ways();
     // the source in use may be gone: say so instead of showing another one that is not in use
     if (!known(via)) options.push([via, t('lm.gone', { name: viaName })]);
+    state.reference = fits() ? ref!.name : null;
     one.replaceChildren(
       h('h3', { class: 'kicker' }, t('lm.step1')),
       h('label', { class: 'field' }, t('lm.via'), select(via, options, (v) => { setVia(v); render(); drawView(); drawLive(); }, t('lm.via'), dis ? { disabled: true } : {})),
       view, live,
       hint(t(via === SIM ? 'lm.simHint' : via === METER ? 'lm.meterHint' : 'lm.refHint')),
-      ref ? chip(t('lm.refIs', { name: ref.name }), { tone: 'ok' }) : '',
+      ref ? chip(t('lm.refIs', { name: ref.name }), fits() ? { tone: 'ok' } : { tone: 'warn', title: t('lm.refOld') }) : '',
       h('div', { class: 'cm-actions' },
         s && !ref?.white ? button(t('lm.neutral'), () => chooseRef(null, false), { variant: 'ghost', title: t('lm.neutralTitle'), disabled: dis }) : '',
         goal ? button(t('lm.useTarget', { name: goal.label }), () => chooseRef({ xyz: [goal.reading.X, goal.reading.Y, goal.reading.Z], name: goal.label, target: goal.label, colourOnly: !(goal.reading.lux > 0) }, false), { variant: 'ghost', disabled: dis }) : '',
@@ -282,11 +289,11 @@ export function openLampMatch(host: LampMatchHost) {
     const on = connected(), lock = on ? { disabled: true } : {}, ma = cfg.desk === 'ma3';
     two.replaceChildren(
       h('h3', { class: 'kicker' }, t('lm.step2')),
-      h('label', { class: 'field' }, t('lm.desk'), select(cfg.desk, [['ma3', 'grandMA3'], ['eos', 'ETC Eos']], (v) => { cfg.desk = v as DeskId; if (cfg.set !== 'custom') cfg.set = 'rgb'; save(); render(); }, t('lm.desk'), lock)),
+      h('label', { class: 'field' }, t('lm.desk'), select(cfg.desk, [['ma3', 'grandMA3'], ['eos', 'ETC Eos']], (v) => { cfg.desk = v as DeskId; cfg.set = 'rgb'; save(); render(); }, t('lm.desk'), lock)),
       h('label', { class: 'field' }, t('lm.host'), textInput(cfg.host, (v) => { cfg.host = v; save(); }, { placeholder: '192.168.0.10', mono: true, attrs: lock })),
       h('label', { class: 'field' }, t('lm.port'), numberInput(cfg.port, (v) => { cfg.port = v; save(); }, { min: 1, max: 65535, step: 1, size: 'xl', attrs: lock })),
       ma ? h('label', { class: 'field' }, t('lm.prefix'), textInput(cfg.prefix, (v) => { cfg.prefix = v; save(); }, { placeholder: 'gma3', mono: true, attrs: lock })) : '',
-      h('label', { class: 'field' }, t('lm.protect'), textInput(cfg.protect, (v) => { cfg.protect = v; save(); }, { placeholder: '1 Thru 8', mono: true, title: t('lm.protectTitle'), attrs: lock })),
+      h('label', { class: 'field' }, t('lm.protect'), textInput(cfg.protect, (v) => { cfg.protect = v; save(); }, { placeholder: t('lm.none'), mono: true, title: t('lm.protectTitle'), attrs: lock })),
       disclosure(t('lm.setup'), [hint(t(ma ? 'lm.setupMa' : 'lm.setupEos'))], { open: isOpen(two, 'lm.setup') }),
       disclosure(t('lm.trigger'), [
         hint(t(ma ? 'lm.triggerHintMa' : 'lm.triggerHintEos')),
@@ -299,6 +306,7 @@ export function openLampMatch(host: LampMatchHost) {
       on ? hint(t('lm.locked')) : '',
       h('div', { class: 'cm-actions' },
         on ? chip(t('lm.isConnected', { host: desk?.host ?? '' }), { tone: 'ok', title: t('lm.udpTitle') }) : '',
+        on ? chip(desk?.protect ? t('lm.isProtected', { fixtures: desk.protect }) : t('lm.noProtected'), { ...(desk?.protect ? {} : { tone: 'warn' as const }), title: t('lm.protectTitle') }) : '',
         on && desk?.listening ? chip(t('lm.isListening', { port: desk.listenPort ?? 0 })) : '',
         on && desk?.listenError ? chip(t('lm.notListening', { port: desk.listenPort ?? 0 }), { tone: 'warn', title: t('lm.listenFail', { port: desk.listenPort ?? 0 }) }) : '',
         on ? button(t('lm.disconnect'), () => { void deskApi(host.bridgeHttp(), 'disconnect').then((d) => { desk = d; render(); }, (e) => say(why(e))); }, { variant: 'ghost', disabled: !!busy })
@@ -312,7 +320,8 @@ export function openLampMatch(host: LampMatchHost) {
   const level = () => cfg.level && !ref?.colourOnly;
   const channels = () => channelsOf(via === SIM ? { ...cfg, desk: 'ma3', set: 'rgb', level: level() } : { ...cfg, level: level() });
   const startValues = (): LampValues => { const ids = channels(), g = lastGood.get(`${via}|${ids.join()}`); return Object.fromEntries(ids.map((k) => [k, g?.[k] ?? 70])); };
-  const blocked = (): string => (!target() ? t(srcById(via) ? 'lm.needRef' : 'lm.needFront') : via !== SIM && !connected() ? t('lm.needDesk') : via !== SIM && !parseFixtures(cfg.fixtures) ? t('lm.needFixtures') : channels().length < 2 ? t('lm.needChannels') : '');
+  const lamps = () => parseFixtures(cfg.fixtures, cfg.desk);
+  const blocked = (): string => (!target() ? t(ref ? 'lm.refOld' : srcById(via) ? 'lm.needRef' : 'lm.needFront') : via !== SIM && !connected() ? t('lm.needDesk') : via !== SIM && !lamps() ? t('lm.needFixtures') : channels().length < 2 ? t('lm.needChannels') : '');
 
   function release(g: { fixtures: string; attributes: string[] }) {
     deskApi(host.bridgeHttp(), 'release', g).then(() => { say(t('lm.released', { fixtures: g.fixtures })); return refreshDesk(); }).catch((e) => say(why(e)));
@@ -323,7 +332,7 @@ export function openLampMatch(host: LampMatchHost) {
   function drawFoot() {
     const no = blocked(), held = via !== SIM && !busy && cfg.desk === 'ma3' ? desk?.held ?? [] : [];
     let preview = '';
-    if (via !== SIM && parseFixtures(cfg.fixtures) && channels().length) {
+    if (via !== SIM && lamps() && channels().length) {
       try {
         // the lamp goes dark, then the start values
         const v = startValues(), m = [Object.fromEntries(Object.keys(v).map((k) => [k, 0])), v].map((x) => setMessages(cfg.desk, cfg.fixtures, x, cfg.desk === 'ma3' ? cfg.prefix : ''));
@@ -345,7 +354,7 @@ export function openLampMatch(host: LampMatchHost) {
     three.replaceChildren(
       h('h3', { class: 'kicker' }, t('lm.step3')),
       ...(via === SIM ? [] : [
-        h('label', { class: 'field' }, t('lm.fixtures'), textInput(cfg.fixtures, (v) => { cfg.fixtures = v; save(); drawFoot(); drawMacros(); }, { placeholder: '101 Thru 104', mono: true, live: true, attrs: dis })),
+        h('label', { class: 'field' }, t('lm.fixtures'), textInput(cfg.fixtures, (v) => { cfg.fixtures = v; save(); drawFoot(); drawMacros(); }, { placeholder: '101 Thru 104', mono: true, live: true, ...(cfg.desk === 'ma3' ? { title: t('lm.fixturesTitle') } : {}), attrs: dis })),
         h('label', { class: 'field' }, t('lm.channels'), select(cfg.set, [...sets.map((c): [string, string] => [c.id, `${c.label} · ${c.names.join(', ')}`]), ['custom', t('lm.custom')]], (v) => { cfg.set = v; if (v === 'custom' && !cfg.custom) cfg.custom = sets[0].names.join(', '); save(); render(); }, t('lm.channels'), dis)),
         cfg.set === 'custom' ? textInput(cfg.custom, (v) => { cfg.custom = v; save(); drawFoot(); }, { mono: true, live: true, title: t('lm.customTitle'), attrs: { 'aria-label': t('lm.custom'), ...dis } }) : '',
       ]),
@@ -365,7 +374,7 @@ export function openLampMatch(host: LampMatchHost) {
     if (busy) throw new Error(t('lm.busy'));
     // the status may be two seconds old
     if (via !== SIM && !connected()) await refreshDesk();
-    if (closed || stops !== n) throw new Error(t('lm.stopped'));
+    if (closed || stops !== n) throw new Error(t('lm.halted'));
     if (busy) throw new Error(t('lm.busy'));
     if (fixtures) { cfg.fixtures = fixtures; Object.assign(cfg, cfg.groups[groupOf(fixtures)]); save(); render(); }
     const no = blocked(), goal = target();
@@ -377,6 +386,8 @@ export function openLampMatch(host: LampMatchHost) {
     const ids = channels(), key = `${via}|${ids.join()}`, fixtures = via === SIM ? t('lm.sim') : cfg.fixtures, withLevel = level(), to = ref!.target;
     const lamp: Lamp = via === SIM ? { params: ids, master: 'Dimmer', set: (v) => simLamp.set(ids.includes('Dimmer') ? v : { ...v, Dimmer: 100 }) } : new DeskLamp(host.bridgeHttp, cfg.desk, cfg.fixtures, ids);
     if (via !== SIM) { cfg.groups = { ...cfg.groups, [groupOf(cfg.fixtures)]: { set: cfg.set, custom: cfg.custom } }; save(); }
+    /** no result, but values on the desk: that comes as a surprise when the look is back or Blind is left */
+    const left = () => (lamp instanceof DeskLamp && lamp.sent ? ` ${t(cfg.desk === 'ma3' ? 'lm.leftMa' : 'lm.leftEos', { fixtures })}` : '');
     attempts = [];
     colourOnly = !!ref!.colourOnly;
     Object.assign(state, { fixtures, tries: 0, duv: null, reached: null });
@@ -392,10 +403,10 @@ export function openLampMatch(host: LampMatchHost) {
       if (r.reached) lastGood.set(key, r.values);
       state.duv = Number.isFinite(r.delta.duv) ? r.delta.duv : null; state.reached = r.reached;
       drawTries(r.delta);
-      text = outcome(r, { fixtures, target: to, level: withLevel, dimmer: ids.includes(DIMMER[cfg.desk]), desk: via === SIM ? null : cfg.desk });
+      text = outcome(r, { fixtures, target: to, level: withLevel, dimmer: ids.includes(DIMMER[cfg.desk]), desk: via === SIM ? null : cfg.desk }) + (r.stopped && !attempts.some((a) => a.best) ? left() : '');
     } catch (e) {
       state.reached = false;
-      text = why(e);
+      text = why(e) + left();
     }
     say(text);
     if (command) tellDesk(text);
@@ -438,11 +449,12 @@ export function openLampMatch(host: LampMatchHost) {
   setVia(via === SIM || !known(via) ? camera() : via);
   render(); drawLive();
   const ready = refreshDesk();
-  let tick = 0, offered = ways().join();
+  const facing = () => `${ways().join()} ${fits()}`;
+  let tick = 0, offered = facing();
   const timer = setInterval(() => {
     drawView(); drawLive();
     if (++tick % 4 === 0 && via !== SIM) void refreshDesk();
-    if (!busy && offered !== (offered = ways().join())) render();
+    if (!busy && offered !== (offered = facing())) render();
   }, 500);
   /** from the desk there is nothing to try with the simulation */
   const real = () => { if (via !== SIM || busy) return; setVia(camera()); render(); if (via === SIM) throw new Error(t('lm.simOnly')); };

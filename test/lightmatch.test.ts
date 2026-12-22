@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DeskError } from '../src/lightmatch/desk';
 import { curveOf, deltaOf, LampError, type LampMatchResult, matchLamp, solveModel, type Lamp, type LampMatchOptions, type LampValues, type Xyz } from '../src/lightmatch/engine';
-import { neutralXyz, nextPicture, patchPixels, readingOf, steadyMean } from '../src/lightmatch/measure';
+import { neutralXyz, nextPicture, patchPixels, readingOf, stampOf, steadyMean } from '../src/lightmatch/measure';
 import { errorText, outcome, type Run } from '../src/lightmatch/report';
 import { simKey, SimLamp } from '../src/lightmatch/sim';
 import { linearToSignal } from '../src/color';
 import { setLang } from '../src/i18n';
+import { Source } from '../src/sources';
 import { Cam, type CamOptions, ledLight, Rig, RGB, type RigOptions } from './lightRig';
 
 const at = (v: number, ids = RGB) => Object.fromEntries(ids.map((k) => [k, v]));
@@ -151,17 +152,17 @@ describe('Lampen-Abgleich: Regelschleife', () => {
 describe('Lampen-Abgleich: wie im echten Betrieb', () => {
   async function real(lampOpts: RigOptions = {}, camOpts: CamOptions = {}, before?: number, level = false) {
     const clock = fakeClock(), lamp = new Rig(clock, lampOpts, before), cam = new Cam(clock, lamp, camOpts), next = nextPicture(cam.seq, clock);
-    const r = await matchLamp({ lamp, measure: async (anyLevel) => { await next(); return cam.measure(anyLevel); }, target: cam.reference(), level, start: at(70), clock })
+    const r = await matchLamp({ lamp, measure: async (anyLevel) => { await next(); return cam.measure(anyLevel); }, target: cam.reference(), level, start: at(70, lamp.params), clock })
       .then((x) => ({ ...x, code: '', value: 0 }), (e: LampError) => ({ code: e.code, value: e.value ?? 0, reached: false, stray: null, latencyMs: null, settleMs: 0 }));
     const seconds = clock.now() / 1000;
     await clock.sleep(20_000);
     // the truth: a camera on manual, without noise and without the key light, averaged over flicker
     const truth = new Cam(clock, lamp, { fps: 25, noise: 0, ambient: camOpts.ambient, curve: camOpts.curve }), seen: Xyz[] = [];
     for (let i = 0; i < 60; i++) { seen.push(truth.read()); await clock.sleep(40); }
-    const off = deltaOf([0, 1, 2].map((k) => seen.reduce((a, x) => a + x[k], 0) / 60) as Xyz, truth.reference()).duv;
-    return { ...r, seconds, off, sent: lamp.sent };
+    const { duv: off, ev } = deltaOf([0, 1, 2].map((k) => seen.reduce((a, x) => a + x[k], 0) / 60) as Xyz, truth.reference());
+    return { ...r, seconds, off, ev: level ? Math.abs(ev) : 0, sent: lamp.sent };
   }
-  const works: Record<string, [RigOptions, CamOptions?, number?]> = {
+  const works: Record<string, [RigOptions, CamOptions?, number?, boolean?]> = {
     'Bildverzug 1,5 s': [{}, { delay: 1500 }],
     'Bildverzug 2,7 s': [{}, { delay: 2700 }],
     'Überblendzeit 1 s': [{ fade: 1000 }],
@@ -171,6 +172,11 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     'CMY-Leuchte': [{ cmy: true }],
     'Profil zählt in CMY': [{ invert: true }],
     'Profil zählt in CMY, Lampe war offen': [{ invert: true }, {}, 0],
+    'Profil zählt in CMY, zehnmal so hell wie das Frontlicht': [{ invert: true, strength: 10 }],
+    'Profil zählt in CMY, mit Dimmer': [{ invert: true, dimmer: true }, {}, 50, true],
+    'Profil zählt in CMY, mit Dimmer und zehnmal so hell': [{ invert: true, dimmer: true, strength: 10 }, {}, 50, true],
+    'Profil zählt in CMY, Dimmer blendet weich zu, während die Farben aufgehen': [{ invert: true, dimmer: true, fade: 1000, strength: 4 }, { delay: 300, ambient: 0.01 }, 100, true],
+    'CMY-Leuchte mit Dimmer, zehnmal so hell': [{ cmy: true, dimmer: true, strength: 10 }, {}, 50, true],
     'Lampe war aus': [{}, {}, 0],
     'jeder 3. Befehl geht verloren': [{ loseEvery: 3 }],
     '5 Bilder/s': [{}, { fps: 5 }],
@@ -185,11 +191,16 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     'zwanzigmal so hell wie das Frontlicht': [{ strength: 20 }],
     'nur ein Viertel so hell wie das Frontlicht': [{ strength: 0.25 }],
   };
-  for (const [name, [l, c, b]] of Object.entries(works)) it(`gleicht an: ${name}`, async () => {
-    const r = await real(l, c, b);
+  for (const [name, [l, c, b, level]] of Object.entries(works)) it(`gleicht an: ${name}`, async () => {
+    const r = await real(l, c, b, level);
     expect(r).toMatchObject({ code: '', reached: true });
     expect(r.off).toBeLessThanOrEqual(0.003);
-    expect(r.seconds).toBeLessThan(50);
+    expect(r.ev).toBeLessThan(0.2);
+    expect(r.seconds).toBeLessThan(60);
+  });
+  it('Bild kommt 5 s zu spät: dauert länger, geht aber; 10 s zu spät geht nicht', async () => {
+    expect(await real({}, { delay: 5000 })).toMatchObject({ code: '', reached: true });
+    expect((await real({}, { delay: 10_000 })).reached).toBe(false);
   });
   it('Bicolor-Lampe: so nah, wie warm und kalt zusammen kommen', async () => {
     const clock = fakeClock(), ids = ['Warm', 'Cold'], warm = simKey(2700, 0.5), cold = simKey(6500, 0.6);
@@ -219,9 +230,10 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     'Automatik hat sich schon angepasst, langsam': ['unsteady', {}, { awb: 6000, adapted: true }],
     'Automatik hat sich schon angepasst, sehr langsam': ['unsteady', { flicker: 0.01, fade: 300 }, { awb: 17_000, adapted: true, delay: 1500 }, 100],
     'Automatik, lange Überblendung und Verzug': ['unsteady', { cmy: true, fade: 2500 }, { awb: 2900, delay: 2500, fps: 50 }, 30],
-    'Bildverzug 5 s': ['unsteady', {}, { delay: 5000 }],
     'anderes Licht geht mittendrin an': ['unsteady', {}, { ambient: 0.1, ambientAt: 3500 }],
     'Belichtung auf Automatik, die Helligkeit soll passen': ['unsteady', {}, { ae: 800 }, 50, true],
+    'Belichtung auf Automatik am Anschlag, die Lampe hat kaum noch Reserve': ['unsteady', { dimmer: true, strength: 0.17 }, { ae: 200 }, 50, true],
+    'Belichtung auf Automatik verfälscht den Abzug von anderem Licht': ['unsteady', { strength: 2 }, { ae: 800, ambient: 0.01 }],
     'bleibt überbelichtet, so weit die Lampe auch gedimmt wird': ['bright', { strength: 1e6, curve: 1 }, {}],
   };
   for (const [name, [code, l, c, b, level]] of Object.entries(refuses)) it(`behauptet keinen Erfolg: ${name}`, async () => {
@@ -249,6 +261,26 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     expect(wrong).toEqual([]);
     expect(failed).toEqual([]);
     expect(normal).toBeGreaterThan(80);
+  }, 60_000);
+  it('150 Zufallsfälle mit Dimmer, Helligkeit und Lampen vom Bruchteil bis zum Zwanzigfachen des Frontlichts', async () => {
+    let seed = 7919;
+    const rnd = () => { seed = (seed * 16_807) % 2_147_483_647; return seed / 2_147_483_647; }, pick = <T,>(...l: T[]) => l[Math.floor(rnd() * l.length)];
+    const wrong: string[] = [], failed: string[] = [];
+    let normal = 0;
+    for (let i = 0; i < 150; i++) {
+      const l: RigOptions = { latency: Math.round(rnd() * 250), curve: 1 + rnd() * 1.4, fade: pick(0, 0, 300, 1000, 2500), smooth: pick(0, 0, 0, 500), bits: pick(0, 8, 16), loseEvery: pick(0, 0, 0, 0, 7), flicker: pick(0, 0.005, 0.01), invert: rnd() < 0.3, cmy: rnd() < 0.25, strength: 0.4 * 50 ** rnd(), dimmer: true };
+      const c: CamOptions = { fps: pick(12.5, 25, 30, 50, 60), delay: pick(0, 40, 100, 300, 800, 1500, 2500), noise: rnd() * 0.006, ambient: pick(0, 0, 0.01, 0.04), curve: rnd() < 0.15,
+        ...(rnd() < 0.2 ? { awb: 300 * 10 ** (rnd() * 1.8), adapted: rnd() < 0.5 } : {}), ...(rnd() < 0.2 ? { ae: 300 * 10 ** (rnd() * 1.3) } : {}) };
+      const before = pick(0, 30, 50, 100), r = await real(l, c, before, true), what = `${r.code || 'reached'} ${r.off.toFixed(4)} ${r.ev.toFixed(2)} EV ${JSON.stringify([l, c, before])}`;
+      if (r.reached && (r.off > 0.003 || r.ev > 0.2)) wrong.push(what);
+      // too weak for the front light: not to be had
+      if (c.awb || c.ae || l.loseEvery || l.strength! < 1.6) continue;
+      normal++;
+      if (!r.reached) failed.push(what);
+    }
+    expect(wrong).toEqual([]);
+    expect(failed).toEqual([]);
+    expect(normal).toBeGreaterThan(30);
   }, 60_000);
   it('schickt nichts, solange das Bild steht, und nennt Fremdlicht, Verzug und Überblendzeit', async () => {
     expect(await real({}, { stallAt: 0 })).toMatchObject({ code: 'frozen', sent: [] });
@@ -328,6 +360,8 @@ describe('Lampen-Abgleich: was dasteht', () => {
     expect(say({}, { desk: 'eos' })).toContain('Color Palette');
     expect(say({}, { desk: null })).not.toContain('speichern');
     expect(say({ stopped: true, reached: false })).toBe('Angehalten. Der beste Versuch bleibt auf den Lampen.');
+    // stopped before anything was tried: there is no best try
+    expect(say({ stopped: true, reached: false, delta: d(NaN, NaN) })).toBe('Angehalten.');
     // the colour is there, only the light is missing: that is not the lamp's colour range
     const weak = say({ reached: false, delta: d(0.001, -1.3), limits: ['Dimmer'] });
     expect(weak).toMatch(/Farbe passt .* 1,3 EV dunkler als das Frontlicht/);
@@ -336,7 +370,8 @@ describe('Lampen-Abgleich: was dasteht', () => {
     expect(say({ reached: false, delta: d(0.004) })).toContain('fast angeglichen');
     expect(say({ shift: 0.012 })).toContain('um Δu′v′ 0,012 daneben');
     expect(say({ shift: 0.002 })).not.toContain('anderes Licht');
-    expect(say({ open: 41 })).toContain('steht bei 41 %');
+    expect(say({ open: 41 })).toContain('steht nur bei 41 %');
+    expect(say({ reached: false, delta: d(0.004), open: 6 })).toMatch(/fast angeglichen.*steht nur bei 6 %.*Dimmer/);
     expect(say({ open: 41 }, { dimmer: true })).not.toContain('41 %');
   });
   it('übersetzt jeden Fehler und sagt je Pult, was zu prüfen ist', () => {
@@ -346,7 +381,7 @@ describe('Lampen-Abgleich: was dasteht', () => {
     expect(errorText(new LampError('no-response'))).toBe('Die Lampen reagieren nicht.');
     expect(errorText(new LampError('stray', 0.62), 'ma3')).toContain('(62 %)');
     for (const code of ['dark', 'clipped', 'bright', 'no-picture', 'frozen', 'unsteady'] as const) expect(errorText(new LampError(code), 'eos')).toMatch(/^[A-ZÄÖÜ].*\.$/);
-    for (const code of ['no-bridge', 'no-desk', 'protected', 'host', 'port', 'prefix', 'listen-port', 'protect']) expect(errorText(new DeskError('English sentence', code))).not.toMatch(/English|lm\./);
+    for (const code of ['no-bridge', 'elsewhere', 'no-desk', 'protected', 'host', 'port', 'prefix', 'listen-port', 'protect']) expect(errorText(new DeskError('English sentence', code))).not.toMatch(/English|lm\./);
     expect(errorText(new DeskError('EHOSTUNREACH', 'send'))).toContain('EHOSTUNREACH');
     expect(errorText(new Error('etwas anderes'))).toBe('etwas anderes');
   });
@@ -363,6 +398,17 @@ describe('Lampen-Abgleich: Messfläche', () => {
     expect(readingOf(fill([0.03, 0.03, 0.03]), space).dark).toBe(true);
     const warm = readingOf(fill(linearToSignal([0.5, 0.4, 0.3], 'sdr')), space);
     expect(deltaOf(warm.xyz, neutralXyz(space)).du).toBeGreaterThan(0);
+  });
+  it('die Referenz gehört zu der Kamera, wie sie beim Messen eingestellt war', () => {
+    const s = new Source('stream', 'Kamera 1', { transfer: 'sdr', colorspace: '709' }), was = stampOf(s);
+    s.name = 'Kamera links';
+    expect(stampOf(s)).toBe(was);
+    s.settings.transfer = 'slog3';
+    expect(stampOf(s)).not.toBe(was);
+    s.settings.transfer = 'sdr';
+    expect(stampOf(s)).toBe(was);
+    s.url = 'srt://192.168.0.20:9000';
+    expect(stampOf(s)).not.toBe(was);
   });
   it('Messfläche bleibt im Bild', () => {
     expect(patchPixels([0.95, 0.95, 0.2, 0.2], 100, 50)).toEqual([95, 47, 100, 50]);

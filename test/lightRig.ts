@@ -7,7 +7,7 @@ import { GAMUTS, inv3, mul3, rgbToXyzMatrix } from '../src/color';
 import { type Lamp, LampError, type LampValues, type Xyz } from '../src/lightmatch/engine';
 import { simKey } from '../src/lightmatch/sim';
 
-export const RGB = ['ColorRGB_R', 'ColorRGB_G', 'ColorRGB_B'];
+export const RGB = ['ColorRGB_R', 'ColorRGB_G', 'ColorRGB_B'], RGBD = [...RGB, 'Dimmer'];
 interface Now { now(): number }
 const xyY = (x: number, y: number, Y: number): Xyz => [(x / y) * Y, Y, ((1 - x - y) / y) * Y];
 const LED: Xyz[] = [xyY(0.69, 0.305, 0.24), xyY(0.19, 0.71, 0.55), xyY(0.145, 0.05, 0.07)];
@@ -24,14 +24,18 @@ export class FakeMa3 {
   programmer = new Map<number, LampValues>();
   errors: string[] = [];
   history: string[] = [];
-  constructor(private patched: number[]) {}
+  /** `cells`: fixtures whose colour is in their subfixtures, `Fixture 101` alone does not reach it */
+  constructor(private patched: number[], private cells: number[] = []) {}
   exec(line: string) {
     for (const c of line.split(';').map((s) => s.trim())) {
       const fix = /^Fixture (.+)$/i.exec(c), at = /^Attribute "(\w+)" At Absolute PercentFine (\d+(?:\.\d+)?)$/i.exec(c), off = /^Off Absolute Attribute "(\w+)"$/i.exec(c), echo = /^Echo "([^"]*)"$/i.exec(c);
       if (/^ClearSelection$/i.test(c)) this.selection = [];
       else if (echo) this.history.push(echo[1]);
       else if (fix) {
-        const list = fix[1].split('+').flatMap((p) => { const [a, b] = p.split(/thru/i).map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); }).filter((n) => this.patched.includes(n));
+        const list = fix[1].split('+').flatMap((p) => {
+          const all = /\.\s*$/.test(p), [a, b] = p.replace(/\.\s*$/, '').split(/thru/i).map(Number);
+          return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i).filter((n) => this.patched.includes(n) && (all || !this.cells.includes(n)));
+        });
         if (list.length) this.selection = list; else this.errors.push(c);
       } else if (at) for (const n of this.selection) this.programmer.set(n, { ...this.programmer.get(n), [at[1]]: Number(at[2]) });
       else if (off) for (const n of this.selection) { const v = { ...this.programmer.get(n) }; delete v[off[1]]; this.programmer.set(n, v); }
@@ -50,6 +54,8 @@ export interface RigOptions {
   strength?: number;
   /** the user profile counts in CMY: 0 % = open */
   invert?: boolean;
+  /** with a dimmer of its own, which always counts upwards */
+  dimmer?: boolean;
   /** white source with cyan, magenta and yellow flags instead of LEDs */
   cmy?: boolean;
   /** nothing arrives, or every n-th command is lost */
@@ -57,10 +63,16 @@ export interface RigOptions {
 }
 /** Lamp behind a desk; can be asked for any moment. */
 export class Rig implements Lamp {
-  params = RGB;
+  readonly params: string[];
+  readonly master?: string;
   sent: LampValues[] = [];
   private seg: { t0: number; from: number[]; to: number[] }[];
-  constructor(private clock: Now, private o: RigOptions = {}, before = 50) { this.seg = [{ t0: -1e9, from: RGB.map(() => before), to: RGB.map(() => before) }]; }
+  constructor(private clock: Now, private o: RigOptions = {}, before = 50) {
+    this.params = o.dimmer ? RGBD : RGB;
+    if (o.dimmer) this.master = 'Dimmer';
+    const v = this.params.map(() => before);
+    this.seg = [{ t0: -1e9, from: v, to: v }];
+  }
   private at(t: number): number[] {
     const s = [...this.seg].reverse().find((q) => q.t0 <= t)!, dt = t - s.t0;
     const k = this.o.smooth ? 1 - Math.exp(-dt / this.o.smooth) : this.o.fade ? Math.min(1, dt / this.o.fade) : 1;
@@ -70,13 +82,14 @@ export class Rig implements Lamp {
     this.sent.push({ ...v });
     if (this.o.deaf || (this.o.loseEvery && this.sent.length % this.o.loseEvery === 0)) return;
     const t0 = this.clock.now() + (this.o.latency ?? 60), q = this.o.bits ? 2 ** this.o.bits - 1 : 0;
-    this.seg.push({ t0, from: this.at(t0), to: RGB.map((p) => (q ? (Math.round((v[p] / 100) * q) / q) * 100 : v[p])) });
+    this.seg.push({ t0, from: this.at(t0), to: this.params.map((p) => (q ? (Math.round((v[p] / 100) * q) / q) * 100 : v[p])) });
   }
   light(t = this.clock.now()): Xyz {
-    let g = this.at(t).map((v) => v / 100);
+    const all = this.at(t).map((v) => v / 100), dim = this.o.dimmer ? all[3] ** (this.o.curve ?? 1.6) : 1;
+    let g = all.slice(0, 3);
     if (this.o.invert) g = g.map((v) => 1 - v);
     if (this.o.flicker) g = g.map((v, i) => v * (1 + this.o.flicker! * Math.sin(2 * Math.PI * (2.7 + i * 0.6) * t / 1000)));
-    return (this.o.cmy ? flagLight(g) : ledLight(g, this.o.curve)).map((v) => (v - 0.002) * (this.o.strength ?? 1) + 0.002) as Xyz;
+    return (this.o.cmy ? flagLight(g) : ledLight(g, this.o.curve)).map((v) => (v - 0.002) * (this.o.strength ?? 1) * dim + 0.002) as Xyz;
   }
 }
 /** light of a three-colour LED on the white surface, channels 0…1 */
@@ -106,7 +119,8 @@ export interface CamOptions {
 export class Cam {
   private gain = [1, 1, 1];
   private iris = 1;
-  private k = -1;
+  /** the last picture both automatics have seen */
+  private k: number | null = null;
   constructor(private clock: Now, private lamp: { light(t: number): Xyz }, private o: CamOptions = {}) {}
   /** number of the picture that has arrived */
   seq = (): number => {
@@ -130,15 +144,13 @@ export class Cam {
   read = (): Xyz => {
     const k = this.seq(), key = simKey();
     const scene = (i: number): Xyz => { const l = this.lamp.light(i * this.dt); return this.o.key ? add(l, key) : this.o.ambient && i * this.dt >= (this.o.ambientAt ?? -Infinity) ? add(l, simKey(6500, this.o.ambient)) : l; };
-    if (this.o.ae) {
-      if (this.k < 0) this.k = k;
-      for (; this.k < k; this.k++) this.iris += (Math.max(0.25, Math.min(4, key[1] / Math.max(1e-3, scene(this.k)[1]))) - this.iris) * Math.min(1, this.dt / this.o.ae);
-    }
-    if (this.o.awb) {
-      const ideal = (l: Xyz) => l.map((v, j) => (key[j] / key[1]) / (v / l[1]));
-      if (this.k < 0) { this.k = k; if (this.o.adapted) this.gain = ideal(scene(k)); }
+    const { ae, awb } = this.o, ideal = (l: Xyz) => l.map((v, j) => (key[j] / key[1]) / (v / l[1]));
+    if (this.k === null) { this.k = k; if (this.o.adapted) this.gain = ideal(scene(k)); }
+    if (ae || awb) for (; this.k < k; this.k++) {
+      const s = scene(this.k);
+      if (ae) this.iris += (Math.max(0.25, Math.min(4, key[1] / Math.max(1e-3, s[1]))) - this.iris) * Math.min(1, this.dt / ae);
       // held in the dark, as cameras do
-      for (; this.k < k; this.k++) { const s = scene(this.k); if (s[1] > 0.02) this.gain = ideal(s).map((g, j) => this.gain[j] + (g - this.gain[j]) * (this.dt / this.o.awb!)); }
+      if (awb && s[1] > 0.02) this.gain = ideal(s).map((g, j) => this.gain[j] + (g - this.gain[j]) * Math.min(1, this.dt / awb));
     }
     const rnd = (j: number) => { const x = Math.sin(k * 12.9898 + j * 78.233) * 43758.5453; return x - Math.floor(x) - 0.5; };
     return this.shown(scene(k).map((v, j) => v * this.gain[j] * this.iris) as Xyz).map((v, j) => v * (1 + 2 * (this.o.noise ?? 0.002) * rnd(j))) as Xyz;

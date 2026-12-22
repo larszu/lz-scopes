@@ -50,6 +50,16 @@ export function channelsOf(s: LampSettings): string[] {
 
 export class DeskError extends Error { constructor(message: string, public code = '') { super(message); } }
 
+/**
+ * Why there was no answer. To a page from elsewhere (the phone app, the web version) the bridge
+ * refuses the desk, and the browser hides that: then its public status does answer.
+ */
+async function silence(base: string): Promise<DeskError> {
+  const elsewhere = !!base && new URL(base, location.href).origin !== location.origin;
+  const up = elsewhere && await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false);
+  return new DeskError('', up ? 'elsewhere' : 'no-bridge');
+}
+
 /** One call to /api/lightdesk; throws with the server's sentence. */
 export async function deskApi(base: string, op: '' | 'connect' | 'disconnect' | 'set' | 'release' | 'say', body?: object): Promise<DeskStatus & { sent?: string[] }> {
   let r: Response;
@@ -57,7 +67,7 @@ export async function deskApi(base: string, op: '' | 'connect' | 'disconnect' | 
     r = await fetch(`${base}/api/lightdesk${op ? `/${op}` : ''}`, {
       ...(op ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) } : {}), signal: AbortSignal.timeout(4000),
     });
-  } catch { throw new DeskError('', 'no-bridge'); }
+  } catch { throw op ? await silence(base) : new DeskError('', 'no-bridge'); }
   const j = await r.json().catch(() => null) as (DeskStatus & { ok: boolean; error?: string; code?: string }) | null;
   if (!j) throw new DeskError('', 'no-bridge');
   if (!j.ok) throw new DeskError(j.error ?? `HTTP ${r.status}`, j.code);
@@ -68,6 +78,8 @@ export const connectionOf = (s: LampSettings): DeskConfig => ({ desk: s.desk, ho
 
 export class DeskLamp implements Lamp {
   readonly master?: string;
+  /** something has gone to the desk */
+  sent = false;
   constructor(private base: () => string, desk: DeskId, private fixtures: string, public params: string[]) { this.master = params.find((p) => p === DIMMER[desk]); }
-  async set(v: LampValues, keep: LampValues) { await deskApi(this.base(), 'set', { fixtures: this.fixtures, values: v, keep }); }
+  async set(v: LampValues, keep: LampValues) { await deskApi(this.base(), 'set', { fixtures: this.fixtures, values: v, keep }); this.sent = true; }
 }

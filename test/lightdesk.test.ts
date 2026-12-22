@@ -26,6 +26,18 @@ describe('Lichtpult: Befehle', () => {
     expect(overlaps(parseFixtures('1 Thru 8')!, parseFixtures('8 Thru 9')!)).toBe(true);
     expect(overlaps(parseFixtures('1 Thru 8')!, parseFixtures('9')!)).toBe(false);
   });
+  it('ein Punkt nimmt die einzelnen LED-Zellen mit, nur beim grandMA3', () => {
+    expect(parseFixtures('101 thru 104. + 7')).toEqual([[101, 104, true], [7, 7]]);
+    expect(fixturesText(parseFixtures('104.-101')! ?? parseFixtures('104-101.')!)).toBe('101 Thru 104.');
+    expect(parseFixtures('101.', 'eos')).toBeNull();
+    for (const bad of ['101..', '.101', '1.5', '101.2 Thru 3']) expect(parseFixtures(bad)).toBeNull();
+    // protected is the whole lamp, with or without the dot
+    expect(overlaps(parseFixtures('3.')!, parseFixtures('1 Thru 8')!)).toBe(true);
+    const send = (fixtures: string) => { const d = new FakeMa3([5, 101, 102], [101, 102]); d.exec('Fixture 5'); d.exec(String(setMessages('ma3', fixtures, at(70))[0].args[0])); return d; };
+    expect(send('101 Thru 102.').touched([101, 102])).toEqual([101, 102]);
+    expect(send('101 Thru 102').touched([5, 101, 102])).toEqual([]);
+    expect(releaseMessages('ma3', '101.', ['ColorRGB_R'])[0].args[0]).toContain('; Fixture 101.; ');
+  });
   it('grandMA3 und Eos', () => {
     expect(setMessages('ma3', '101 thru 104', { ColorRGB_R: 50.349, ColorRGB_G: 7 }, 'gma3')).toEqual([
       { address: '/gma3/cmd', args: ['ClearSelection; Fixture 101 Thru 104; Attribute "ColorRGB_R" At Absolute PercentFine 50.35; Attribute "ColorRGB_G" At Absolute PercentFine 7.00'] },
@@ -70,6 +82,10 @@ describe('Lichtpult: Befehle', () => {
     d.exec(String(m.args[0]));
     expect([d.errors, d.history.length]).toEqual([[], 1]);
     expect(echoMessages('ma3', '"";')).toEqual([]);
+    // too long for the line: whole sentences, nothing cut off in the middle
+    const long = String(echoMessages('ma3', `Die Lampen reagieren nicht. ${'Leuchtennummern prüfen. '.repeat(5)}${'Und noch viel mehr, was hier nicht mehr hinpasst '.repeat(5)}.`)[0].args[0]);
+    expect(long).toMatch(/^Echo "LZ Scopes: Die Lampen reagieren nicht\. .*Leuchtennummern pruefen\."$/);
+    expect(long.length).toBeLessThan(230);
     expect(echoMessages('eos', 'Hallo')).toEqual([]);
   });
   it('OSC hin und zurück', () => {

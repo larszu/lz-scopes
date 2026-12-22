@@ -115,6 +115,7 @@ test('Lampen angleichen: vom Pult gestartet, Kamera misst, nur die eigenen Leuch
     await dlg.getByLabel(/Empfangsport/).fill(String(listen));
     await dlg.getByRole('button', { name: 'Verbinden' }).click();
     await expect(dlg.getByText('Sendet an 127.0.0.1')).toBeVisible();
+    await expect(dlg.getByText('Geschützt: 1 Thru 8')).toBeVisible();
     await expect(dlg.getByText(`Empfängt auf Port ${listen}`)).toBeVisible();
 
     fromDesk('/lz/reference');

@@ -126,6 +126,61 @@ test('Verfolger: das Messfeld geht mit der Person, die Vorführung hält das Ges
   await ctx.close();
 });
 
+test('Showfile: MVR und Kameraliste laden, Lampen und Namen wirken, zurück zur eingebauten Bühne', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'de-DE' });
+  const page = await ctx.newPage();
+  const errors: string[] = [], sent: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('request', (r) => { if (r.method() !== 'GET') sent.push(r.url()); });
+  await page.goto(`${base}simulator.html?view=2d#follow`);
+  const panel = page.locator('.showfile'), file = page.locator('input[data-show="file"]');
+  const picture = () => page.evaluate(() => { const c = document.querySelector<HTMLCanvasElement>('.picbox canvas')!, d = c.getContext('2d')!.getImageData(280, 60, 80, 200).data; let s = 0; for (let i = 0; i < d.length; i++) s += d[i]; return s; });
+  await expect(panel).toBeVisible();
+  await expect.poll(picture).toBeGreaterThan(80 * 200 * 255 * 1.05);
+  const before = await picture();
+  // the show files of the programs themselves: only a hint how to export
+  await file.setInputFiles({ name: 'tour.c2p', mimeType: '', buffer: Buffer.from('x') });
+  await expect(panel.locator('.shownote')).toContainText('My Virtual Rig');
+  await file.setInputFiles({ name: 'kaputt.mvr', mimeType: '', buffer: Buffer.from('PK') });
+  await expect(panel.locator('.shownote')).toContainText('beschädigt');
+  await expect(panel.locator('[data-act="show-reset"]')).toHaveCount(0);
+
+  await file.setInputFiles(join(ROOT, 'test', 'fixtures', 'light-planner.mvr'));
+  await expect(panel.locator('[data-show="rig"]')).toContainText('12 Lampen gelesen');
+  await expect(panel).toContainText('10 leuchten auf die Person'); await expect(panel).toContainText('S1 Verfolger 1200');
+  await expect(panel.locator('.shownote')).toHaveCount(0);
+  await expect(panel.locator('circle')).toHaveCount(12);
+  await expect.poll(picture).not.toBe(before);
+
+  // dropping works on every exercise and leads to the stage
+  await page.locator('.levels [data-level="iris"]').click();
+  const list = JSON.stringify({ kind: 'camera-list', formatVersion: 3, cameras: [{ id: '1', label: 'Totale' }, { id: '2', label: 'Schulter' }, { id: '3', label: 'Kran' }] });
+  const data = await page.evaluateHandle((s) => { const d = new DataTransfer(); d.items.add(new File([s], 'kameras.json')); return d; }, list);
+  await page.locator('main').dispatchEvent('dragover', { dataTransfer: data });
+  await expect(page.locator('.drophere')).toBeVisible();
+  await page.locator('main').dispatchEvent('drop', { dataTransfer: data });
+  await expect(page.locator('.drophere')).toBeHidden();
+  await expect(page.locator('.task h2')).toHaveText('Verfolger');
+  await expect(panel).toContainText('12 Lampen gelesen');
+  await expect(page.locator('.tag2 b')).toHaveText('Kamera 2 · Schulter');
+  await panel.locator('select[data-pick="2"]').selectOption('2');
+  await expect(page.locator('.tag2 b')).toHaveText('Kamera 2 · Kran');
+  await page.screenshot({ path: join(SHOTS, 'showfile.png') });
+
+  // the run counts under this light: the demonstration keeps the face on target
+  await act(page, 'solve');
+  await expect(page.locator('.ltime')).toHaveText('noch 41 s', { timeout: 30_000 });
+  await expect(page.locator('.lstate')).toHaveText('Passt');
+  await act(page, 'stop');
+
+  await act(page, 'show-reset');
+  await expect(panel.locator('[data-show="rig"]')).toHaveCount(0);
+  await expect(page.locator('.tag2 b')).toHaveText('Kamera 2');
+  await expect.poll(picture).toBe(before);
+  expect(errors).toEqual([]); expect(sent).toEqual([]);
+  await ctx.close();
+});
+
 /** Opens the 3D room and waits until the camera stands still. */
 async function enterRoom(page: Page, hash: string) {
   await page.goto(`${base}simulator.html?view=3d&probe${hash}`);

@@ -34,7 +34,7 @@ const CAM = table.camera, PANO = table.pano, PPM = table.pxPerMetre, DIST = -CAM
 const PPR = PPM * DIST;
 const SPRITE = table.sprite, FACE = table.face, SKIN = table.skin as number[][][], CLIPS = table.clips as unknown as Record<'idle' | 'right' | 'left' | 'turnRight' | 'turnLeft', [number, number]>;
 /** Height of the face and of the middle of the followspot above the floor. */
-const FACE_Z = 1.59, SPOT_Z = 1.45;
+export const FACE_Z = 1.59, SPOT_Z = 1.45;
 
 // ------------------------------------------------------------------ light
 
@@ -80,7 +80,6 @@ export function lightAt(x: number, spotX: number, lamps: readonly Lamp[] = LAMPS
   }
   return sum;
 }
-const FOLLOW = LAMPS.find((l) => l.use === 'followspot');
 
 // ------------------------------------------------------------------ the way across the stage
 
@@ -157,8 +156,8 @@ export function faceRect(t: number): Rect {
   return [(r[0] + m) / PLATE_W, r[1] / PLATE_H, (r[2] + m) / PLATE_W, r[3] / PLATE_H];
 }
 /** Light the camera gets from this face (linear, before the iris). */
-export function skinAt(t: number): Light {
-  const pose = poseAt(t), face = faceOf(pose), x = artistAt(t), light = lightAt(x, spotAt(t), LAMPS, x + (face[0] + face[2]) / 2 / PPM), out: [number, number, number] = [0, 0, 0];
+export function skinAt(t: number, lamps: readonly Lamp[] = LAMPS): Light {
+  const pose = poseAt(t), face = faceOf(pose), x = artistAt(t), light = lightAt(x, spotAt(t), lamps, x + (face[0] + face[2]) / 2 / PPM), out: [number, number, number] = [0, 0, 0];
   for (const [p, f] of pose) for (let b = 0; b < light.length; b++) for (let c = 0; c < 3; c++) out[c] += f * light[b][c] * SKIN[p][b][c];
   return out;
 }
@@ -199,11 +198,14 @@ let cover = new Float32Array(0);
 /** Codes of one channel under a light: linear value for every code. */
 const lit = (light: number) => PLATE_LIN.map((v) => v * light);
 
-/** The picture of the stage at time `t`, written into `out` (640 × 360, or smaller by a whole step). */
-export function mixStage(p: StagePictures, t: number, out: Scene): Scene {
-  const step = PLATE_W / out.w, d = out.data, w = out.w, x = artistAt(t), spotX = spotAt(t), light = lightAt(x, spotX), cam = pan(read(track.cam, t));
+/**
+ * The picture of the stage at time `t`, written into `out` (640 × 360, or smaller by a whole step). The lamps
+ * light the artist; what the panorama shows stays as it was rendered.
+ */
+export function mixStage(p: StagePictures, t: number, out: Scene, lamps: readonly Lamp[] = LAMPS): Scene {
+  const step = PLATE_W / out.w, d = out.data, w = out.w, x = artistAt(t), spotX = spotAt(t), light = lightAt(x, spotX, lamps), cam = pan(read(track.cam, t));
   // circle of the followspot: share of its light by the squared distance from its middle
-  const sp = FOLLOW, edge = new Float32Array(EDGE + 1);
+  const sp = lamps.find((l) => l.use === 'followspot'), edge = new Float32Array(EDGE + 1);
   if (sp) { const throwM = len(sub([spotX, 0, SPOT_Z], sp.pos)); for (let i = 0; i < EDGE; i++) edge[i] = falloff(Math.atan(Math.sqrt((i * REACH) / EDGE) / throwM) * DEG, sp.beam, sp.field); }
   // its place in the picture is taken from the artist, so that it falls on the body where it does on the stage
   const at = middleAt(t), toIndex = EDGE / REACH / PPM ** 2, spotPx = at + (spotX - x) * PPM, spotPy = PLATE_H / 2 - (SPOT_Z - CAM.centre) * PPM;

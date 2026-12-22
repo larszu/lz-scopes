@@ -13,7 +13,7 @@ import {
   DAY, MATRIX, NEUTRAL, RANGE, REF_BLACK, clampControl, effectivePaint, exposure, type Bias, type CameraId, type CameraSetup, type ControlId, type Controls, type Light,
 } from './camera';
 import { REGIONS, patchRect, type Rect, type RegionId, type SceneId } from './scene';
-import { SKIN_WHITE, STAGE_TIME, faceRect, skinAt } from './stage';
+import { LAMPS, SKIN_WHITE, STAGE_TIME, faceRect, skinAt, type Lamp } from './stage';
 
 export type ScopeKind = 'wave' | 'parade' | 'vector';
 
@@ -305,12 +305,14 @@ const SKIN_GOAL = (() => {
 })();
 const skinColour = (r: number, g: number, b: number) => cbcr({ r, g, b, y: KR * r + (1 - KR - KB) * g + KB * b } as FrameStats);
 
+/** Code value 0 … 1 of one channel of the face behind camera 2. */
+const faceCode = (light: number, c: Controls, i: 0 | 1 | 2) => applyChannel(bt709Oetf(light * exposure(c.iris)), channelPaint(effectivePaint(c, offBy({})), (['r', 'g', 'b'] as const)[i]));
 /** Knobs that bring the face to the wanted level and colour at time t. */
-export function followIdeal(t: number, from: Controls): Controls {
-  const skin = skinAt(t), c = { ...from };
+export function followIdeal(t: number, from: Controls, lamps: readonly Lamp[] = LAMPS): Controls {
+  const skin = skinAt(t, lamps), c = { ...from };
   const search = (id: ControlId, i: 0 | 1 | 2) => {
     let lo = RANGE[id].min, hi = RANGE[id].max;
-    const value = (v: number) => applyChannel(bt709Oetf(skin[i] * exposure(id === 'iris' ? v : c.iris)), channelPaint(effectivePaint({ ...c, [id]: v }, offBy({})), (['r', 'g', 'b'] as const)[i]));
+    const value = (v: number) => faceCode(skin[i], { ...c, [id]: v }, i);
     while (hi - lo > 1) { const m = Math.round((lo + hi) / 2); if (value(m) < SKIN_GOAL[i]) lo = m; else hi = m; }
     c[id] = Math.abs(value(lo) - SKIN_GOAL[i]) < Math.abs(value(hi) - SKIN_GOAL[i]) ? lo : hi;
   };
@@ -322,6 +324,35 @@ export function followOk(s: FrameStats): { level: boolean; neutral: boolean } {
   return { level: Math.abs(pc(s.y) - FOLLOW.skin) <= FOLLOW.level, neutral: pc(Math.hypot(cb - gb, cr - gr) / 0.5) <= FOLLOW.tone };
 }
 
+/**
+ * Share of the time a player keeps the face in range, calculated from the light alone without a picture:
+ * `play` gets the right knobs of this moment and the ones it had half a second ago.
+ */
+export function followShare(lamps: readonly Lamp[], start: Controls, play: (ideal: Controls, now: Controls) => Controls): number {
+  let now = { ...start }, ok = 0, n = 0;
+  for (let t = 0; t < FOLLOW.duration; t += 0.5, n++) {
+    now = play(followIdeal(t, start, lamps), now);
+    const skin = skinAt(t, lamps), [r, g, b] = ([0, 1, 2] as const).map((i) => faceCode(skin[i], now, i));
+    const s = followOk({ r, g, b, y: KR * r + (1 - KR - KB) * g + KB * b } as FrameStats);
+    if (s.level && s.neutral) ok++;
+  }
+  return ok / n;
+}
+/** A calm player: half a second late, one knob at a time, 12 steps per half second. */
+export function calmPlayer(start: Controls): (ideal: Controls, now: Controls) => Controls {
+  let late = { ...start };
+  return (ideal, now) => {
+    const target = late; late = ideal;
+    const c = (['iris', 'whiteR', 'whiteB'] as const).reduce((a, b) => (Math.abs(target[b] - now[b]) > Math.abs(target[a] - now[a]) ? b : a));
+    return { ...now, [c]: now[c] + Math.max(-12, Math.min(12, target[c] - now[c])) };
+  };
+}
+/** Whether the exercise is worth points under this light: the knobs reach it, a calm player passes, doing nothing does not. */
+export function followFair(lamps: readonly Lamp[]): boolean {
+  const { start } = levelById('follow')!;
+  return followShare(lamps, start, (ideal) => ideal) >= 0.95 && followShare(lamps, start, calmPlayer(start)) >= LIVE.pass && followShare(lamps, start, (_ideal, now) => now) < LIVE.pass;
+}
+
 /** What differs between the two exercises on air. */
 export interface Run {
   duration: number;
@@ -331,7 +362,11 @@ export interface Run {
   /** measuring area that moves with the time */
   focus?: (t: number) => Rect;
 }
+/** The run on the stage under these lamps. */
+export function followRun(lamps: readonly Lamp[]): Run {
+  return { duration: FOLLOW.duration, light: () => DAY, ideal: (t, from) => followIdeal(t, from, lamps), ok: (px, w, h, _c, t) => followOk(measureRect(px, w, h, faceRect(t))), focus: faceRect };
+}
 export const RUNS: Partial<Record<Exercise['id'], Run>> = {
   live: { duration: LIVE.duration, light: liveLight, ideal: liveIdeal, ok: (px, w, h, c) => liveOk(measure(px, w, h, c.iris)) },
-  follow: { duration: FOLLOW.duration, light: () => DAY, ideal: followIdeal, ok: (px, w, h, _c, t) => followOk(measureRect(px, w, h, faceRect(t))), focus: faceRect },
+  follow: followRun(LAMPS),
 };

@@ -196,10 +196,13 @@ export function runOutputView() {
     editor?.draw();
     renderer.endFrame();
   };
+  // A window nobody sees (iPad, #355) draws once per picture it sends and not for the screen as well:
+  // without a graphics card the extra drawing left no time to encode the pictures.
+  const unseen = q.get('hidden') === '1';
   const frame = () => { requestAnimationFrame(frame); draw(); };
-  requestAnimationFrame(frame);
+  if (!unseen) requestAnimationFrame(frame);
   /** A covered or minimised window gets no animation frames. A stream then draws for itself: rather a slow picture than an old one that looks live. */
-  const keepFresh = () => { if (performance.now() - drawnAt > 200) draw(); };
+  const keepFresh = () => { if (unseen || performance.now() - drawnAt > 200) draw(); };
 
   const hud = h('div', { style: 'position:fixed;left:10px;bottom:10px;padding:4px 8px;transition:opacity .5s;pointer-events:none' });
   Object.assign(hud.style, { font: HUD_STYLE.font, color: HUD_STYLE.fg, background: HUD_STYLE.bg, borderRadius: HUD_STYLE.radius });

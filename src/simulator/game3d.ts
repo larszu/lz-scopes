@@ -29,12 +29,12 @@ function load(): Saved {
   try { const j = JSON.parse(localStorage.getItem(SAVE) ?? '{}'); for (const c of cards({})) { const d = j.done?.[c.id]; if (d && [1, 2, 3].includes(d.stars)) s.done[c.id] = { stars: d.stars, score: Number(d.score) || 0 }; } s.female = !!j.female; s.muted = !!j.muted; s.third = j.third !== false; } catch { /* damaged or no storage: start again */ }
   return s;
 }
-export interface GameOptions { app: LaptopOptions['app']; appUrl: string; flat: () => void; footage?: () => Promise<Footage | null>; concert?: () => Promise<Concert | null> }
+export interface GameOptions { app: LaptopOptions['app']; appUrl: string; flat: () => void; footage?: () => Promise<Footage | null>; concert?: () => Promise<Concert | null>; /** without a graphics chip: coarser and without shadows */ light?: boolean }
 
 export async function startGame(host: HTMLElement, opt: GameOptions) {
   const saved = load(), save = () => { try { localStorage.setItem(SAVE, JSON.stringify(saved)); } catch { /* private mode */ } };
-  const canvas = h('canvas', { class: 'view', tabindex: 0, role: 'application', 'aria-label': k('title') }), renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.toneMapping = NeutralToneMapping; renderer.shadowMap.enabled = true; renderer.setClearColor(0x000000, 1); renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+  const canvas = h('canvas', { class: 'view', tabindex: 0, role: 'application', 'aria-label': k('title') }), renderer = new WebGLRenderer({ canvas, antialias: !opt.light, alpha: true, powerPreference: 'high-performance' });
+  renderer.toneMapping = NeutralToneMapping; renderer.shadowMap.enabled = !opt.light; renderer.setClearColor(0x000000, 1); const SHARP = opt.light ? 0.6 : Math.min(devicePixelRatio, 1.5); renderer.setPixelRatio(SHARP);
   const scene = new Scene(), cam = new PerspectiveCamera(58, 1, 3, 3200), env = new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.background = new Color(0x020203); cam.layers.enable(LAYER.studio);
   const sound = createSound(); sound.muted = saved.muted; const s = newGame(), store: Store = { s, changed: (what, detail) => changed(what, detail) };
   const laptop = createLaptop({ app: opt.app, env }), hud = createHud(canvas, laptop.layer, {
@@ -49,7 +49,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const devices = await createDevices(store, env), amb = new HemisphereLight(0xffffff, 0x8a8f98, 0.35); amb.layers.enable(LAYER.studio); scene.add(regie.root, studio.root, devices.root, laptop.root, amb);
   const footage = await (opt.footage?.() ?? Promise.resolve(null)).catch(() => null); let concert: Concert | null = null;
   const hall: Concert = { w: PLATE_W, h: PLATE_H, frame: (at) => concert?.frame(at) ?? null }; // it arrives later, the show starts without it
-  const feeds = createFeeds({ renderer, scene, cams: studio.cams, footage, concert: hall }); hud.loading(0.9);
+  const feeds = createFeeds({ renderer, scene, cams: studio.cams, footage, concert: hall, light: opt.light }); hud.loading(0.9);
   void opt.concert?.().then((c) => { concert = c; }).catch(() => undefined);
   const blocks: readonly Block[] = [...regie.blocks, ...studio.blocks, ...devices.blocks, ...laptop.blocks];
   const show = (o: Object3D | undefined, level2: number) => { const m = screenMaterial(null, level2); if (o) (o as Mesh).material = m; return m; };
@@ -206,10 +206,10 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     if (!station) hud.map(w.x, w.z, yaw, blocks, to ? [to[0], to[2]] : null);
   }
   // fewer pixels where the graphics cannot keep up, back again when they can
-  const SHARP = Math.min(devicePixelRatio, 1.5); let ratio = SHARP, slow = 0;
+  let ratio = SHARP, slow = 0;
   function pace(dt: number) {
     slow += ((dt > 0.03 ? 1 : dt < 0.019 ? -0.5 : 0) - slow * 0.02) * Math.min(1, dt * 30);
-    const to = slow > 25 ? Math.max(0.7, ratio - 0.25) : slow < -20 ? Math.min(SHARP, ratio + 0.25) : ratio; if (Math.abs(slow) > 25 || to !== ratio) slow = 0; if (to !== ratio) { ratio = to; renderer.setPixelRatio(ratio); size(); }
+    const to = slow > 25 ? Math.max(Math.min(0.7, SHARP), ratio - 0.25) : slow < -20 ? Math.min(SHARP, ratio + 0.25) : ratio; if (Math.abs(slow) > 25 || to !== ratio) slow = 0; if (to !== ratio) { ratio = to; renderer.setPixelRatio(ratio); size(); }
   }
   const seen = new Set<Parameters<typeof feeds.texture>[0]>(); let last = 0;
   function frame(ms: number) {

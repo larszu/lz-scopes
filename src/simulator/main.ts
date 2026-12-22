@@ -25,7 +25,7 @@ import { ShowfileError, readShowfile, type ShowRig } from './showfile';
 import { showPanel, type LoadedCameras, type LoadedRig, type Note } from './showpanel';
 import { cutPoses, mixStage, type StagePictures } from './stage';
 import { say, type TalkEvent } from './talk';
-import { APP_URL, switchView } from './view';
+import { APP_URL, graphics, switchView } from './view';
 import plateStudio from './assets/plate-studio.png?url';
 import plateWindow from './assets/plate-window.png?url';
 import stagePano from './assets/stage.webp?url';
@@ -115,7 +115,7 @@ const stage = h('div', { class: 'stage' });
 
 /** Back to the game, language and the way to the app. */
 const settingsRow = (): Kid => [
-  button(k('w.to3d'), () => switchView('3d'), { attrs: { 'data-act': 'to3d' } }),
+  graphics() !== 'none' && button(k('w.to3d'), () => switchView('3d'), { attrs: { 'data-act': 'to3d' } }),
   segmented(lang(), LANGS.map((l) => [l, l.toUpperCase(), LANG_NAMES[l]] as const), (l) => setLangPref(l as Lang), k('lang')),
   h('a', { class: 'toapp', href: APP_URL }, k('toApp')),
 ];

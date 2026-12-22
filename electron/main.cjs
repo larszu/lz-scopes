@@ -87,7 +87,7 @@ async function createWindow() {
 
   const ses = session.defaultSession;
   // Camera and screen capture only for our own page.
-  // pointerLock: the shading simulator takes the mouse for looking around while walking (src/simulator/pilot.ts)
+  // pointerLock: the shading simulator takes the mouse for looking around while walking (src/simulator/game3d.ts)
   ses.setPermissionRequestHandler((wc, permission, cb) => cb(localPage(wc.getURL()) && ['media', 'display-capture', 'fullscreen', 'pointerLock'].includes(permission)));
   ses.setDisplayMediaRequestHandler((_req, cb) => {
     desktopCapturer.getSources({ types: ['screen', 'window'] }).then((sources) => cb({ video: sources[0] })).catch(() => cb({}));

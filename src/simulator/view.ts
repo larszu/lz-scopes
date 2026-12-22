@@ -15,6 +15,18 @@ export function wantedView(url: Pick<Location, 'search' | 'hash'> = location, sa
   if (saved === undefined) try { saved = localStorage.getItem(KEY); } catch { saved = null; }
   return saved === '2d' ? '2d' : '3d';
 }
+/** What draws in 3D here: nothing, the processor (remote desktop, virtual machine) or a graphics chip. */
+export function graphics(): 'none' | 'soft' | 'chip' {
+  try {
+    const g = document.createElement('canvas').getContext('webgl2'); if (!g) return 'none';
+    const info = g.getExtension('WEBGL_debug_renderer_info'), name = String(g.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : g.RENDERER));
+    g.getExtension('WEBGL_lose_context')?.loseContext();
+    return drawsSlowly(name) ? 'soft' : 'chip';
+  } catch { return 'none'; }
+}
+export const drawsSlowly = (renderer: string): boolean => /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer);
+/** Somebody asked for the game, now or the last time. */
+export function asked3d(): boolean { try { return new URLSearchParams(location.search).get('view') === '3d' || localStorage.getItem(KEY) === '3d'; } catch { return false; } }
 /** Remembers the choice and starts the page again with it. */
 export function switchView(v: SimView) {
   try { localStorage.setItem(KEY, v); } catch { /* private mode: the address carries it */ }

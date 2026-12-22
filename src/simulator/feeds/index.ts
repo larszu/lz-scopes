@@ -21,6 +21,8 @@ export interface FeedsOptions {
   footage?: Footage | null; concert?: Concert | null;
   /** 0 = no noise, for the comparison with camera.ts */
   noise?: number;
+  /** for a computer without a graphics chip: smaller camera pictures, fewer of them, everything sharp */
+  light?: boolean;
 }
 type Uniforms = Record<string, IUniform>;
 /** Picture rate of the signals and the slower one of pictures that are only small on a wall. */
@@ -36,7 +38,7 @@ export function ccuUniforms(u: Pick<Ccu, 'controls' | 'bias' | 'make' | 'cap'>, 
 }
 const CLEAN: Ccu = { controls: { ...NEUTRAL }, bias: { masterBlack: REF_BLACK }, make: 'A', cap: false, dead: false };
 
-export function createFeeds({ renderer, scene, cams, footage = null, concert = null, noise = 1.6 }: FeedsOptions): Feeds & { /** for tests: the picture of a source, rows from the top */ read(id: SourceId | BusId | InputId): Promise<Uint8Array>; hdr(cam: CamId): WebGLRenderTarget } {
+export function createFeeds({ renderer, scene, cams, footage = null, concert = null, noise = 1.6, light = false }: FeedsOptions): Feeds & { /** for tests: the picture of a source, rows from the top */ read(id: SourceId | BusId | InputId): Promise<Uint8Array>; hdr(cam: CamId): WebGLRenderTarget } {
   const flat = new OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new Mesh(new PlaneGeometry(2, 2)), stage = new Scene(); quad.frustumCulled = false; stage.add(quad);
   const make = (fragmentShader: string, uniforms: Uniforms) => new ShaderMaterial({ vertexShader: VERT, fragmentShader, uniforms, depthTest: false, depthWrite: false, blending: NoBlending, toneMapped: false });
   const coded = (w = FEED_W, h = FEED_H, mips = true) => { const t = new WebGLRenderTarget(w, h, { type: UnsignedByteType, format: RGBAFormat, depthBuffer: false, generateMipmaps: mips, minFilter: mips ? LinearMipmapLinearFilter : LinearFilter, magFilter: LinearFilter }); t.texture.anisotropy = mips ? 4 : 1; return t; };
@@ -44,7 +46,7 @@ export function createFeeds({ renderer, scene, cams, footage = null, concert = n
   const ccuMat = make(CCU, { uScene: val(null), uCode: val(new Vector2()), uFilter: val(new Matrix3()), uLight: val(new Vector3(1, 1, 1)), uLift: val(new Vector3()), uGain: val(new Vector3()), uExp: val(1), uIris: val(1), uKnee: val(0), uNoise: val(noise), uSeed: val(0), uCap: val(1), uChroma: val(new Vector2(1, 0)), uSize: val(new Vector2(FEED_W, FEED_H)) });
   const mixMat = make(MIX, { uA: val(null), uB: val(null), uKey: val(null), uLogo: val(null), uPos: val(0), uStyle: val(0), uKeyOn: val(0), uLogoOn: val(0), uBlack: val(0) });
   const splitMat = make(SPLIT, { uA: val(null), uB: val(null), uAt: val(0.5) }), copyMat = make(COPY, { uA: val(null), uFlip: val(0) }), lensMat = make(LENS, { uA: val(null), uDepth: val(null), uLens: val(new Vector4()), uClip: val(new Vector2()), uSize: val(new Vector2(FEED_W, FEED_H)) }), tileMat = make(TILE, { uA: val(null), uText: val(null), uFrame: val(new Vector3()), uPx: val(new Vector2()) });
-  const film = new WebGLRenderTarget(FEED_W, FEED_H, { type: HalfFloatType, samples: 4, depthTexture: new DepthTexture(FEED_W, FEED_H, FloatType) }), soft = new WebGLRenderTarget(FEED_W, FEED_H, { type: HalfFloatType, depthBuffer: false }), hdr = {} as Record<CamId, WebGLRenderTarget>, out = new Map<string, WebGLRenderTarget>();
+  const film = light ? new WebGLRenderTarget(FEED_W / 2, FEED_H / 2, { type: HalfFloatType }) : new WebGLRenderTarget(FEED_W, FEED_H, { type: HalfFloatType, samples: 4, depthTexture: new DepthTexture(FEED_W, FEED_H, FloatType) }), soft = new WebGLRenderTarget(FEED_W, FEED_H, { type: HalfFloatType, depthBuffer: false }), hdr = {} as Record<CamId, WebGLRenderTarget>, out = new Map<string, WebGLRenderTarget>();
   for (const c of CAMS) { hdr[c] = film; out.set(c, coded()); }
   for (const b of ['line1', 'line2', 'pgm', 'pvw', 'clean', 'split', 'gfxOnly'] as const) out.set(b, coded());
   const canvas = (draw: (c: CanvasRenderingContext2D) => void, w = FEED_W * 2, h = FEED_H * 2) => { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d')!; draw(x); const t = new CanvasTexture(cv); t.premultiplyAlpha = false; t.anisotropy = 4; return t; };
@@ -81,6 +83,7 @@ export function createFeeds({ renderer, scene, cams, footage = null, concert = n
     const c = cams[id].camera as PerspectiveCamera, was = scene.background;
     lens.copy(c, false); lens.matrixWorld.copy(c.matrixWorld); lens.matrixWorldInverse.copy(c.matrixWorldInverse); lens.matrixAutoUpdate = lens.matrixWorldAutoUpdate = false; lens.layers.set(LAYER.studio);
     scene.background = sky; renderer.setRenderTarget(film); renderer.clear(); renderer.render(scene, lens); scene.background = was;
+    if (light) return ccu(u, film.texture, to);
     // a lens draws only one distance sharp: the longer it is and the wider its iris, the more so
     const n = lensMat.uniforms, { mm, focus } = cams[id].lens; n.uA.value = film.texture; n.uDepth.value = film.depthTexture; (n.uLens.value as Vector4).set(mm / 10, focus, stopOf(u.controls.iris), FEED_W / (CHIP_W / 10)); (n.uClip.value as Vector2).set(c.near, c.far); pass(lensMat, soft);
     ccu(u, soft.texture, to);
@@ -141,8 +144,8 @@ export function createFeeds({ renderer, scene, cams, footage = null, concert = n
       if (need.has('aux')) pull(aux);
       if (need.has('split')) { pull(s.split.a); pull(s.split.b); }
       // at most one or two cameras per frame, the one that has waited longest first
-      const waiting = CAMS.map((c) => ({ c, late: now - (drawn.get(c) ?? -1) - (need.has(c) ? RATE : SLOW * 1.5) })).filter((x) => x.late > -0.004).sort((a, b) => b.late - a.late);
-      waiting.slice(0, 2).forEach(({ c }, i) => { drawn.set(c, now); renderer.shadowMap.autoUpdate = i === 0 && keep.shadows; shoot(c, s, now); });
+      const waiting = CAMS.map((c) => ({ c, late: now - (drawn.get(c) ?? -1) - (need.has(c) ? RATE : SLOW * 1.5) * (light ? 6 : 1) })).filter((x) => x.late > -0.004).sort((a, b) => b.late - a.late);
+      waiting.slice(0, light ? 1 : 2).forEach(({ c }, i) => { drawn.set(c, now); renderer.shadowMap.autoUpdate = i === 0 && keep.shadows; shoot(c, s, now); });
       renderer.shadowMap.autoUpdate = keep.shadows;
       // the wall shows both lines all the time, only slower while they are not switched anywhere
       if (footage && due('line1', now, need.has('line1') ? RATE : 0.2)) { footage.update(now); ccu(CLEAN, footage.texture, out.get('line1')!, filmCode()); }

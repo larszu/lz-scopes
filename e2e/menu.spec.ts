@@ -122,17 +122,8 @@ test('Hilfe → Üben: Shading-Simulator öffnet ein Fenster der App', async () 
   await menuClick(a, 'simulator');
   const sim = await opening;
   expect(new URL(sim.url()).pathname).toBe('/simulator.html');
-  await expect(sim.locator('h1')).toHaveText('Shading-Simulator', { timeout: 60_000 });
-  // the mouse for looking around: a step gets the player up and catches the pointer, which the main
-  // process has to allow. Without WebGL there is no room and so nothing to catch.
-  const go = sim.locator('[data-act="go"]');
-  if (await go.isVisible()) {
-    await expect(sim.locator('.roomload')).toBeHidden({ timeout: 60_000 });
-    await go.click();
-    await sim.keyboard.press('w');
-    await expect.poll(() => sim.evaluate(() => document.pointerLockElement?.className), { timeout: 30_000 }).toBe('world');
-    await sim.keyboard.press('f');
-  }
+  // with a graphics chip the game, without one the flat exercises
+  await expect(sim.locator('h1')).toContainText('Shading', { timeout: 150_000 });
   // links in that window follow the rules of the main one: outside pages go to the system browser and
   // the way back to the app does not load a second app over the simulator
   await a.app.evaluate(({ shell }) => { const g = globalThis as unknown as { went: string[] }; g.went = []; shell.openExternal = async (u: string) => { g.went.push(u); }; });

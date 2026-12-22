@@ -234,7 +234,7 @@ test('Bildregie in 3D: Standorte, seitlich am Hebel ist Schwarz, zurück zur ein
   await enterRoom(page, '#match');
   await page.keyboard.press('7'); await still(page);
   expect(await place(page)).toBe('panel');
-  await expect(page.locator('.places button[aria-pressed="true"]')).toHaveText('Bedienfeld');
+  await expect(page.locator('.places button[aria-pressed="true"]').first()).toHaveText('Bedienfeld');
   await drag(page, 'masterBlack', 40, 0);
   const black = page.locator('[data-ctl="masterBlack"] .kn-dial'), whiteR = page.locator('[data-ctl="whiteR"] .kn-dial');
   expect(Number(await black.getAttribute('aria-valuenow'))).toBeGreaterThan(Number(await page.locator('[data-ctl="blackR"] .kn-dial').getAttribute('aria-valuenow')) + 10);
@@ -259,8 +259,9 @@ test('Laufen wie im Spiel: gehen, Regler anvisieren und drehen, auch mit dem Gam
     w.pad = null; navigator.getGamepads = () => [w.pad, null, null, null];
   });
   await enterRoom(page, '#match');
-  type Walk = { simWorld: { goal: { p: { x: number; z: number }; yaw: number } } };
+  type Walk = { simWorld: { goal: { p: { x: number; z: number }; yaw: number }; stance: { x: number; z: number; eye: string; seated: boolean; crouch: number }; avatar: { group: { visible: boolean } } | null } };
   const at = () => page.evaluate(() => { const g = (window as unknown as Walk).simWorld.goal; return { x: g.p.x, z: g.p.z, yaw: g.yaw }; });
+  const stance = () => page.evaluate(() => (window as unknown as Walk).simWorld.stance);
   const value = async (c: string) => Number(await page.locator(`[data-ctl="${c}"] [role="slider"]`).getAttribute('aria-valuenow'));
   // S is a step back here, not the saturation; W forward, not the waveform
   const from = await at();
@@ -268,6 +269,20 @@ test('Laufen wie im Spiel: gehen, Regler anvisieren und drehen, auch mit dem Gam
   await expect(page.locator('.cross')).toBeVisible();
   await page.keyboard.down('s'); await expect.poll(async () => (await at()).z).toBeGreaterThan(from.z + 40); await page.keyboard.up('s');
   await expect(page.locator('.bar2 button[aria-pressed="true"]', { hasText: 'RGB-Parade' })).toBeVisible();
+  // standing up: no longer on the chair, and V shows the operator from behind
+  expect((await stance()).seated).toBe(false);
+  await page.keyboard.press('v');
+  await expect(page.locator('.places button[aria-pressed="true"]', { hasText: '3. Person' })).toBeVisible();
+  const third = await stance();
+  expect(third.eye).toBe('third');
+  // in the middle of the room the figure is far enough from the camera to be drawn
+  await page.evaluate(() => { const w = (window as unknown as { simWorld: { body: { x: number; z: number }; wake(): void } }).simWorld; w.body.x = -4; w.body.z = 150; w.wake(); });
+  await expect.poll(async () => page.evaluate(() => (window as unknown as Walk).simWorld.avatar?.group.visible)).toBe(true);
+  await page.keyboard.down('c'); await expect.poll(async () => (await stance()).crouch).toBe(1); await page.keyboard.up('c');
+  await expect.poll(async () => (await stance()).crouch).toBe(0);
+  await page.screenshot({ path: join(SHOTS, 'third-person.png') });
+  await page.keyboard.press('v');
+  await expect.poll(async () => (await stance()).eye).toBe('first');
   await page.keyboard.press('q'); await still(page);
   expect(await place(page)).toBe('seat');
   await page.keyboard.press('f');

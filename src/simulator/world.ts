@@ -11,6 +11,8 @@ import {
 } from 'three';
 import { RANGE, clampControl, type ControlId, type Controls } from './camera';
 import { SCREENS, type ScreenId } from './screens';
+import { addAvatar, type Avatar } from './avatar';
+import { BLOCKS, SEE_FIGURE, STAND, bodyAt, move, shot, step, type Body, type EyeMode } from './player';
 import roomBin from './assets/room.bin?url';
 import texRoom from './assets/room-room.webp?url';
 import texRack from './assets/room-rack.webp?url';
@@ -93,6 +95,13 @@ export class World {
   private values: Partial<Controls> = {};
   private cur = { p: new Vector3(), yaw: 0, pitch: 0, w: 50, h: 50 };
   private goal = { p: new Vector3(), yaw: 0, pitch: 0, w: 50, h: 50 };
+  /** Where the player stands. In 'walk' the camera comes from the body, otherwise from the place. */
+  private body: Body = bodyAt(STAND.seat.x, STAND.seat.z);
+  private mode: 'place' | 'walk' = 'place';
+  private eyeMode: EyeMode = 'first';
+  private avatar: Avatar | null = null;
+  /** Distance walked, for the legs; and whether a step was taken in this frame. */
+  private way = 0; private stepping = false;
   private size = { w: 1, h: 1, left: 0, bottom: 0, top: 0 };
   private frame = 0; private last = 0; private dirty = true;
   private wiping = false;
@@ -137,6 +146,7 @@ export class World {
     const sign = new PlaneGeometry(33, 11);
     sign.rotateY(Math.PI); sign.translate(-45, 85, 294.5);
     this.addScreen('sign', sign);
+    this.avatar = addAvatar(this.scene);
     this.scene.updateMatrixWorld();
     this.wake();
   }
@@ -214,9 +224,47 @@ export class World {
   go(p: Place) {
     this.place = p;
     const { eye, at, w, h } = PLACE[p], d = new Vector3(...at).sub(new Vector3(...eye));
+    const stand = STAND[p];
+    if (stand) { this.body.x = stand.x; this.body.z = stand.z; this.body.yaw = stand.yaw; this.body.seated = p === 'seat'; this.body.crouch = 0; }
     this.goal.p.set(...eye); this.goal.yaw = Math.atan2(-d.x, -d.z); this.goal.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z)); this.goal.w = w; this.goal.h = h;
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) this.settle();
     this.on.place(p); this.wake();
+  }
+
+  // ---------------------------------------------------------------- the player
+
+  /** Stand up and take the camera to the body (the walking mode of pilot.ts). */
+  enterWalk() {
+    if (this.mode === 'walk') return;
+    this.mode = 'walk';
+    this.body.seated = false;
+    // keep looking where the place looked
+    this.body.yaw = this.goal.yaw;
+    // the seat looks down at the desk; standing up levels the head
+    for (const v of [this.cur, this.goal]) v.pitch = Math.max(-0.12, Math.min(0.12, v.pitch));
+    this.view3rd();
+    this.wake();
+  }
+  /** Back to the seat view of the current place. */
+  leaveWalk() {
+    if (this.mode !== 'walk') return;
+    this.mode = 'place';
+    this.avatar?.visible(false);
+    this.go(this.place);
+  }
+  get walking(): boolean { return this.mode === 'walk'; }
+  get eye(): EyeMode { return this.eyeMode; }
+  setEye(m: EyeMode) { this.eyeMode = m; if (this.mode === 'walk') this.view3rd(); this.wake(); }
+  /** Over the shoulder needs a wider lens: the room is small and the figure fills it otherwise. */
+  private view3rd() {
+    const wide = this.eyeMode === 'third';
+    this.goal.w = wide ? 78 : 58; this.goal.h = wide ? 62 : 46;
+  }
+  /** Crouch down (behind the desk, under the rack) and up again. */
+  setCrouch(on: boolean) {
+    const want = on ? 1 : 0;
+    if (this.body.crouch === want) return;
+    this.body.crouch = want; this.wake();
   }
   private jump(p: Place) { this.go(p); this.settle(); }
   private settle() { const { cur: c, goal: g } = this; c.p.copy(g.p); c.yaw = g.yaw; c.pitch = g.pitch; c.w = g.w; c.h = g.h; }
@@ -243,6 +291,18 @@ export class World {
   }
   /** Steps in centimetres: forward along the view direction on the floor, right, up. */
   walk(forward: number, right: number, up = 0) {
+    if (this.mode === 'walk') {
+      const b = this.body;
+      b.seated = false;
+      const { dx, dz } = move(this.goal.yaw, forward, right);
+      const to = step(b, dx, dz, BLOCKS);
+      const went = Math.hypot(to.x - b.x, to.z - b.z);
+      b.x = to.x; b.z = to.z; this.way += went; this.stepping = went > 0.05;
+      // the body turns towards where the head looks as soon as it moves
+      if (this.stepping) b.yaw = this.goal.yaw;
+      this.wake();
+      return;
+    }
     const { p, yaw } = this.goal, s = Math.sin(yaw), c = Math.cos(yaw);
     p.x += -s * forward + c * right; p.z += -c * forward - s * right; p.y += up;
     this.limit(); this.wake();
@@ -362,7 +422,18 @@ export class World {
   }
   private tick(now: number) {
     this.frame = 0;
-    const ms = this.last ? now - this.last : 16, dt = Math.min(0.2, ms / 1000), { cur: c, goal: g } = this, k = 1 - Math.exp(-dt * 6.5);
+    const ms = this.last ? now - this.last : 16, dt = Math.min(0.2, ms / 1000), { cur: c, goal: g } = this;
+    // walking follows the body at once in the first person and a little later over the shoulder
+    const k = this.mode === 'walk' ? (this.eyeMode === 'first' ? 1 : 1 - Math.exp(-dt * 11)) : 1 - Math.exp(-dt * 6.5);
+    if (this.mode === 'walk') {
+      const s = shot(this.body, g.yaw, g.pitch, this.eyeMode, BLOCKS);
+      g.p.set(s.x, s.y, s.z);
+      // right at a wall the camera sits in the neck; the figure would only be in the way
+      this.avatar?.visible(this.eyeMode === 'third' && s.far >= SEE_FIGURE);
+      this.avatar?.pose(this.body, this.way, this.stepping);
+      this.stepping = false;
+      this.dirty = true;
+    }
     // a device that cannot keep up (no graphics chip, old phone) gets fewer pixels instead of jerks
     this.slow = ms > 70 ? this.slow + 1 : ms < 40 ? 0 : this.slow;
     if (this.slow > 3 && this.sharp > 0.45) { this.sharp *= 0.7; this.slow = 0; this.renderer.setPixelRatio(this.ratio()); }
@@ -384,6 +455,11 @@ export class World {
     cam.position.copy(this.cur.p); cam.rotation.set(this.cur.pitch, this.cur.yaw, 0, 'YXZ'); cam.updateMatrixWorld();
     this.renderer.render(this.scene, cam);
   }
+  /** Where the player stands and looks (tests, saved places). */
+  get stance(): { x: number; z: number; yaw: number; crouch: number; seated: boolean; eye: EyeMode; walking: boolean } {
+    return { x: this.body.x, z: this.body.z, yaw: this.body.yaw, crouch: this.body.crouch, seated: this.body.seated, eye: this.eyeMode, walking: this.mode === 'walk' };
+  }
+
   /** Where a control is on the canvas, in CSS pixels (tests, labels). */
   locate(c: ControlId): { x: number; y: number } | null {
     const g = this.knobs.get(c === 'iris' || c === 'masterBlack' ? 'lever' : KNOB_MESH[c] ?? '');
@@ -397,6 +473,7 @@ export class World {
 
   dispose() {
     this.alive = false; cancelAnimationFrame(this.frame);
+    this.avatar?.dispose(); this.avatar = null;
     this.scene.traverse((o) => { if (o instanceof Mesh) { o.geometry.dispose(); (o.material as MeshBasicMaterial).map?.dispose(); (o.material as MeshBasicMaterial).dispose(); } });
     this.renderer.dispose();
   }

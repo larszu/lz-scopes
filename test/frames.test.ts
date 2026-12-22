@@ -11,6 +11,18 @@ import { persistDecay } from '../src/crt';
 describe('whole-frame assembly (server/frames.mjs)', () => {
   const frameBytes = 4 * 6 * 4; // 6×4 RGBA
   const frame = (n: number) => Buffer.alloc(frameBytes, n);
+  it('reserves an independent packet header for each split or merged frame', () => {
+    const out: Buffer[] = [];
+    const a = new FrameAssembler(frameBytes, (b: Buffer) => out.push(b), 16);
+    const input = Buffer.concat([frame(7), frame(11)]);
+    a.push(input.subarray(0, 3));
+    a.push(input.subarray(3));
+    input.fill(0);
+    out[0].writeUInt32LE(42, 0);
+    expect(out[0].subarray(16)).toEqual(frame(7));
+    expect(out[1]).toEqual(Buffer.concat([Buffer.alloc(16), frame(11)]));
+    expect(a.partial).toBe(0);
+  });
   it('emits complete frames in order for any chunking, each byte from exactly one frame', () => {
     for (const chunkSize of [1, 3, 17, frameBytes - 1, frameBytes, frameBytes + 5, 1000]) {
       const out: Buffer[] = [];

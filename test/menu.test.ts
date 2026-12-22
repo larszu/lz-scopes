@@ -8,7 +8,7 @@ import { setLang } from '../src/i18n';
 setLang('de');
 
 const state: MenuState = {
-  sidebar: true, frozen: false, layout: 'lc', layouts: [['1', '1'], ['lc', 'Colorist']], theme: 'neutral', themes: [['neutral', 'Neutral'], ['lzm', 'LZM']],
+  sidebar: true, frozen: false, layout: 'lc', layouts: [['1', '1'], ['lc', 'Colorist']],
   stage: 'signal', stages: [['signal', 'Signal'], ['cst', 'nach CST']], scopes: [['wf-luma', 'Waveform Luma'], ['hist', 'Histogramm']], hasPattern: true,
 };
 

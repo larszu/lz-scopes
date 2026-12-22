@@ -2,8 +2,12 @@ Notes for the next release (not published; copy to `docs/releases/<tag>.md` when
 
 ## English
 
-- **Opple Light Master removed.** The connection to the Opple Light Master (Bluetooth protocol, colour matrices, flicker constants, reference data) is gone, because the numbers came from a decompiled vendor app. The light meter dialog, light scopes, grid, comparison and target keep working with ArgyllCMS instruments and spectrum files. The LED-wall light-meter check measures with the active meter; the flicker measurement of the Light Master is gone. Saved Opple devices are dropped from the device list. Releases up to and including v1.19.0 still contain the old code (they are not changed).
+- **The window no longer stands still when the first picture appears on slow graphics.** Without a graphics card (remote desktop, virtual machine) the picture view took up to 18 seconds to prepare on one processor core, and the whole window waited for it. It now takes about one second.
+- **Scopes come back after a graphics driver reset.** They used to stay black until the app was restarted.
+- **Licence window:** “Buy Pro” appears only once the shop is open. Until then all functions stay unlocked.
 
 ## Deutsch
 
-- **Opple Light Master entfernt.** Die Anbindung des Opple Light Master (Bluetooth-Protokoll, Farbmatrizen, Flimmer-Konstanten, Referenzdaten) ist entfernt, weil die Zahlen aus einer dekompilierten Hersteller-App stammten. Lichtmesser-Fenster, Licht-Ansichten, Raster, Vergleich und Ziel funktionieren weiter mit ArgyllCMS-Geräten und Spektrumdateien. Die Lichtmesser-Prüfung der LED-Wand misst mit dem aktiven Gerät; die Flimmermessung des Light Master entfällt. Gemerkte Opple-Geräte verschwinden aus der Geräteliste. Releases bis einschließlich v1.19.0 enthalten den alten Code noch (sie bleiben unverändert).
+- **Das Fenster steht beim ersten Bild auf langsamer Grafik nicht mehr still.** Ohne Grafikkarte (Fernzugriff, virtuelle Maschine) brauchte die Bildansicht auf einem Prozessorkern bis zu 18 Sekunden Vorbereitung, und das ganze Fenster wartete darauf. Jetzt ist es rund eine Sekunde.
+- **Die Scopes kommen nach einem Reset des Grafiktreibers zurück.** Bisher blieben sie schwarz, bis die App neu gestartet wurde.
+- **Lizenzfenster:** „Pro kaufen“ erscheint erst, wenn der Shop geöffnet ist. Bis dahin bleiben alle Funktionen frei.

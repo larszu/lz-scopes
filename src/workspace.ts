@@ -199,7 +199,11 @@ export function widgetUrl(base: string, p: Partial<WidgetParams> & { scopes: rea
   const u = new URL(base);
   u.search = ''; u.hash = '';
   u.searchParams.set('widget', p.scopes.join(','));
-  if (p.src) u.searchParams.set('src', p.src);
+  if (p.src) {
+    // Sender credentials belong to the local input only, never to an iframe or a share link.
+    const src = /^(rist|srt):/i.test(p.src) ? p.src.split(/[?#]/,1)[0].replace(/^(.*?:\/\/)[^/@]*@/,'$1@') : p.src;
+    u.searchParams.set('src', src);
+  }
   if (p.frames) u.searchParams.set('frames', p.frames);
   if (p.bridge) u.searchParams.set('bridge', p.bridge);
   if (p.unit) u.searchParams.set('unit', p.unit);

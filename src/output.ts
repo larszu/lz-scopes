@@ -8,7 +8,7 @@ import { PATTERNS, drawCaptions, drawLabel, patternById, renderPattern } from '.
 import { deepContext, isCodec10, pipelineText, pixelsToFrame10, putRaster, rasterToFrame10, readPixels, remapToCodes, startStream10, type LevelMode } from './deep';
 import { drawPatch, listenPatches, type PatchFrame } from './patchSequencer';
 import { avCalibration } from './audio/avcal';
-import { HUD_STYLE, onThemeChange, storedTheme } from './theme';
+import { HUD_STYLE } from './theme';
 import { num, t } from './i18n';
 // DOM helper only: the pattern window loads none of the app styles
 import { h as make } from './ui/dom';
@@ -30,10 +30,8 @@ export function runOutputWindow() {
   document.body.dataset.pipeline = dc.colorType;
   let streamMsg = '';
   const hud = make('div');
-  // chrome follows the UI skin; the pattern and the black surround never do
-  const skinHud = () => { const s = HUD_STYLE[storedTheme()]; Object.assign(hud.style, { font: s.font, color: s.fg, background: s.bg, borderRadius: s.radius }); };
   hud.style.cssText = 'position:fixed;left:12px;bottom:12px;padding:4px 8px;transition:opacity .4s';
-  skinHud(); onThemeChange(skinHud);
+  Object.assign(hud.style, { font: HUD_STYLE.font, color: HUD_STYLE.fg, background: HUD_STYLE.bg, borderRadius: HUD_STYLE.radius });
   document.body.append(hud);
   let hudTimer = 0;
   // Measurement patches from the main window (calibration, LED wall) replace the pattern.

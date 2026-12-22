@@ -3,13 +3,15 @@ import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module
-import { defaultFieldOrder, interlaceInfo, interlaceOptions, interlacePlan, probeFieldOrder } from '../server/interlace.mjs';
+import { defaultFieldOrder, interlaceInfo, interlaceOptions, interlacePlan, probeFieldOrder, scanRates } from '../server/interlace.mjs';
 // @ts-expect-error plain JS module
 import { startHelperStream } from '../server/helper-input.mjs';
 // @ts-expect-error plain JS module
 import { applyDecodeOverride, deviceOptions } from '../server/devices.mjs';
 // @ts-expect-error plain JS module
 import { decodeParams, ffmpegCandidates, outputSize } from '../server/index.mjs';
+// @ts-expect-error plain JS module
+import { segmentOutputArgs } from '../server/record.mjs';
 import { bridgeInputParams, DEFAULT_SETTINGS } from '../src/sources';
 
 // #219: field order and de-interlacing per bridge source (server/interlace.mjs).
@@ -27,8 +29,9 @@ describe('field order', () => {
     expect(defaultFieldOrder(576)).toBe('tff');
     expect(defaultFieldOrder(1080)).toBe('tff');
   });
-  it('query parameters: unknown values fall back to auto, deint only with 1', () => {
+  it('query parameters: unknown values fall back to auto, deint selects frames or fields', () => {
     expect(interlaceOptions(new URLSearchParams('field=bff&deint=1'))).toEqual({ field: 'bff', deint: true });
+    expect(interlaceOptions(new URLSearchParams('deint=2'))).toEqual({ field: 'auto', deint: 'fields' });
     expect(interlaceOptions(new URLSearchParams('field=evil&deint=yes'))).toEqual({ field: 'auto', deint: false });
     expect(interlaceOptions(new URLSearchParams(''))).toEqual({ field: 'auto', deint: false });
   });
@@ -58,6 +61,18 @@ describe('interlacePlan', () => {
     expect(interlaceInfo(r)).toEqual({ sourceFields: 'tff', fieldsForced: true });
     // forcing what the source already reports is no override
     expect(interlacePlan('tff', { field: 'tff', deint: false }).forced).toBe(false);
+  });
+  it('the preview cap does not affect the recording cadence or the hardware filter chain', () => {
+    const plan = interlacePlan('bff', { deint: 'fields' });
+    expect(scanRates(plan, 25, 30)).toEqual({ sourceFps: 25, full: 50, preview: 30 });
+    expect(scanRates(interlacePlan(null, { deint: 'fields' }), 25)).toEqual({ sourceFps: 25, full: 25, preview: 25 });
+    for (const wrap of [0, 8]) {
+      const args = segmentOutputArgs({ mode: 'encode', codec: 'hevc', encoder: 'hevc_vaapi', wrap,
+        fps: 50, filter: plan.filter, list: 'segments.csv', pattern: '%04d.mkv' });
+      expect(args.filter((a: string) => a === '-vf')).toHaveLength(1);
+      expect(args[args.indexOf('-vf') + 1]).toBe('bwdif=mode=send_field:parity=bff:deint=all,format=p010le,hwupload');
+      expect(args[args.indexOf('-fps_mode') + 1]).toBe('passthrough');
+    }
   });
   it('source card settings become bridge parameters', () => {
     expect(bridgeInputParams('rtsp://cam/x', { ...DEFAULT_SETTINGS, fieldOrder: 'bff', deinterlace: true })).toMatchObject({ field: 'bff', deint: '1' });
@@ -99,13 +114,18 @@ describe('interlace in ffmpeg', () => {
 
 describe('interlace in the helper path (DeckLink INFO with fieldOrder)', () => {
   const fake = fileURLToPath(new URL('./fixtures/fake-helper.mjs', import.meta.url));
-  const runHelper = (query: string, ffmpeg: string) => new Promise<{ msgs: Record<string, unknown>[]; frames: number }>((done) => {
+  const runHelper = (query: string, ffmpeg: string) => new Promise<{ msgs: Record<string, unknown>[]; frames: number; times: number[] }>((done) => {
+    const times: number[] = [];
     const msgs: Record<string, unknown>[] = [];
     let frames = 0;
     const ws = Object.assign(new EventEmitter(), {
       OPEN: 1, readyState: 1, bufferedAmount: 0,
-      send(d: Buffer | string) { if (typeof d === 'string') msgs.push(JSON.parse(d)); else frames++; },
-      close() { ws.readyState = 3; ws.emit('close'); done({ msgs, frames }); },
+      send(d: Buffer | string) {
+        if (typeof d === 'string') return msgs.push(JSON.parse(d));
+        if (d.toString('ascii', 0, 4) === 'LZV1') times.push(d.readDoubleLE(8));
+        frames++;
+      },
+      close() { ws.readyState = 3; ws.emit('close'); done({ msgs, frames, times }); },
     });
     startHelperStream(ws, {
       bin: process.execPath, args: [fake, '--interlaced', '940', '6'], label: 'DeckLink', params: new URLSearchParams(query),
@@ -117,6 +137,12 @@ describe('interlace in the helper path (DeckLink INFO with fieldOrder)', () => {
     expect(msgs.find((m) => m.type === 'info')).toMatchObject({ pack: 'v210', interlaced: true, fields: 'bff', sourceFields: 'bff' });
   });
   const ff0 = ffmpegCandidates()[0];
+  it.skipIf(!ff0)('1080i50 delivers 20 ms field steps on the 25 Hz capture timebase', async () => {
+    const { msgs, times } = await runHelper('depth=16&width=0&deint=2&latency=fixed&pts=1', ff0);
+    expect(msgs.find((m) => m.type === 'info')).toMatchObject({ fps: 50, sourceFps: 25, perField: true, fields: 'bff' });
+    expect(times.length).toBeGreaterThanOrEqual(6);
+    times.forEach((time, n) => expect(time).toBeCloseTo(n / 50, 8));
+  });
   it.skipIf(!ff0)('de-interlacing needs ffmpeg: no passthrough, info says deinterlaced, pictures arrive', async () => {
     const { msgs, frames } = await runHelper('depth=16&format=yuv&pack=v210&width=0&deint=1&latency=fixed', ff0);
     expect(msgs.find((m) => m.type === 'fail')).toBeUndefined();

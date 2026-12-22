@@ -21,6 +21,7 @@ test('Companion-Modul laden, Shading-Parameter zuordnen, Rückmeldung in der Lei
   const { page } = a;
   await menuClick(a, 'shading');
   if (!(await page.locator('.shading-bar').isVisible())) await menuClick(a, 'shading');
+  await page.locator('.shading-more summary').click();
   await page.selectOption('[data-shading-bridge]', 'companion');
   const setup = page.locator('[data-shading-setup]');
   await expect(setup).toBeVisible();

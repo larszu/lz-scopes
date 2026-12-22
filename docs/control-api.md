@@ -240,3 +240,19 @@ COMPANION_DEV_MODULES=~/companion-dev npm run sync   # copy into Companion's fol
 In Companion, enter the folder (`~/companion-dev`) under *Settings → Developer modules path*, then add the connection “LZ Scopes”.
 
 **Separate repo?** Not for your own use: Companion loads the module from the developer folder. For Bitfocus's official module list it needs its own repo in the Bitfocus organisation (`companion-module-<manufacturer>-<product>`, free licence, package via `@companion-module/tools`). The `companion/` folder is structured so it can be split out for that unchanged.
+
+## Measuring points and NDI® outputs
+
+Send one command per request. Add points 1 through 9 in order in a picture panel. Coordinates run from 0 to 1 from the top left. Use names up to 24 characters. Deleting a point renumbers later points. Results include RGB, Y′ and alpha, each `null` if no frame is available.
+
+`ndi.start` starts or reconnects a saved output. Use `clean` for the source and `scopes` for the layout or solo panel. Loading the layout alone does not start transmission.
+
+```jsonl
+{"cmd":"probe.set","panel":1,"point":1,"x":0.5,"y":0.5,"name":"Grey"}
+{"cmd":"probe.list","panel":1}
+{"cmd":"probe.delete","panel":1,"point":1}
+{"cmd":"ndi.start","slot":"clean"}
+{"cmd":"ndi.start","slot":"scopes"}
+{"cmd":"ndi.stop","slot":"clean"}
+{"cmd":"ndi.stop","slot":"scopes"}
+```

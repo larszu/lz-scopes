@@ -181,3 +181,9 @@ describe('camera strip (#217) and source level (#262)', () => {
     expect(err({ cmd: 'sources.level', level: 'x' })).toMatch(/level/);
   });
 });
+it('limits named probes to nine, normalized coordinates and a picture reference', () => {
+  const command = {cmd:'probe.set',panel:1,x:.5,y:1,point:9,name:'Grey card'};
+  expect(ok(command)).toEqual(command);
+  for (const patch of [{point:10},{point:1.5},{name:'a'.repeat(25)},{x:-1},{y:NaN},{panel:null}])
+    expect(validateCommand({...command,...patch}).ok).toBe(false);
+});

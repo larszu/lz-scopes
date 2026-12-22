@@ -1,0 +1,12 @@
+<evaluation>
+  <qa_pair><question>Prüfe über Status und Bildmessung, dass beide dasselbe Ziel melden. Wie lautet dessen Kennung?</question><answer>sim</answer></qa_pair>
+  <qa_pair><question>Welchen booleschen Wert zeigt writable im Status und nach zwei Bildmessungen bei ausgeschalteter KI-Steuerung?</question><answer>false</answer></qa_pair>
+  <qa_pair><question>Wie viele verschiedene Regler nennt supported sowohl im Status als auch in der Messung ohne Gesichtserkennung?</question><answer>10</answer></qa_pair>
+  <qa_pair><question>Wie viele der in Status und Bildmessung gemeinsam aufgeführten Regler haben den Wert 128?</question><answer>9</answer></qa_pair>
+  <qa_pair><question>Welcher Regler hat vor und nach einer Messung als einziger den Wert null Grad? Antworte mit dem Feldnamen.</question><answer>hue</answer></qa_pair>
+  <qa_pair><question>Wie groß ist die Summe der drei white-Kanäle im Status, wenn sie bei der folgenden Messung unverändert sind?</question><answer>384</answer></qa_pair>
+  <qa_pair><question>Miss einmal mit und einmal ohne JPEG. Welche Bildgröße melden beide Messungen als Breite x Höhe ohne Leerzeichen?</question><answer>960x540</answer></qa_pair>
+  <qa_pair><question>Welche Anzahl frame.n ergibt sich pro Bild mit aktivierter und deaktivierter Tafelsuche?</question><answer>129600</answer></qa_pair>
+  <qa_pair><question>Ermittle die Bildfläche aus einer Messung und teile sie durch frame.n einer zweiten Messung ohne Gesichtserkennung. Welcher Quotient ergibt sich?</question><answer>4</answer></qa_pair>
+  <qa_pair><question>Miss zweimal ohne JPEG und addiere die beiden Stichprobenumfänge frame.n. Wie viele Stichproben wurden insgesamt erfasst?</question><answer>259200</answer></qa_pair>
+</evaluation>

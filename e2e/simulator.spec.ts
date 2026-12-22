@@ -113,7 +113,8 @@ async function enterRoom(page: Page, hash: string) {
   await still(page);
 }
 type Probe = { simWorld: { moving: boolean; place: string; locate(c: string): { x: number; y: number }; screens: Map<string, HTMLCanvasElement> } };
-const still = (page: Page) => page.waitForFunction(() => !(window as unknown as Probe).simWorld.moving);
+/** The loading note can be hidden before the room exists: wait for the room itself. */
+const still = (page: Page) => page.waitForFunction(() => (window as unknown as Partial<Probe>).simWorld?.moving === false);
 const place = (page: Page) => page.evaluate(() => (window as unknown as Probe).simWorld.place);
 /** Drags a control of the 3D panel by some pixels. */
 async function drag(page: Page, control: string, dx: number, dy: number) {

@@ -37,7 +37,9 @@ node -e '
   if (bad.length) { console.error(bad.join("; ")); process.exit(1); }
   console.log(`ok: ffmpeg ${f.version || "?"} (${f.origin}, ${f.license})`);
 ' "$health"
-curl -fsS "http://127.0.0.1:$port/" | grep -qi '<html' || { echo "UI nicht ausgeliefert"; exit 1; }
+# erst ganz laden, dann suchen: grep -q bricht die Pipe ab, sobald index.html über 4096 Byte liegt (pipefail)
+ui=$(curl -fsS "http://127.0.0.1:$port/") || { echo "UI nicht erreichbar"; exit 1; }
+grep -qi '<html' <<<"$ui" || { echo "UI nicht ausgeliefert"; exit 1; }
 # ALSA (#121): where the machine has a capture device (CI: snd-aloop), the bridge must offer it
 if grep -q 'capture' /proc/asound/pcm 2>/dev/null; then
   devices="$(curl -fsS "http://127.0.0.1:$port/api/devices")"

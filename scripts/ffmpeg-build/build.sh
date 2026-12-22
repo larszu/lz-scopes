@@ -230,7 +230,8 @@ fi
 if [[ $TARGET == win32-x64 ]]; then
   d=$(unpack AMF-headers)
   cp -R "$WORK/build/$d/AMF" "$PREFIX/include/"
-  FF_ARGS+=(--enable-amf --enable-mediafoundation)
+  # mfenc and AMF need the D3D11 hardware context (ffmpeg 9.0 no longer builds h264_mf without it)
+  FF_ARGS+=(--enable-d3d11va --enable-dxva2 --enable-amf --enable-mediafoundation)
 fi
 fi
 

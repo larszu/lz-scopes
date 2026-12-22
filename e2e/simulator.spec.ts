@@ -136,6 +136,7 @@ test('Bühne lädt noch: der Monitor bleibt schwarz und zeigt nicht das Bild der
   const picture = () => page.evaluate(() => { const c = document.querySelector<HTMLCanvasElement>('.picbox canvas')!, d = c.getContext('2d')!.getImageData(280, 60, 80, 200).data; let s = 0; for (let i = 0; i < d.length; i++) s += d[i]; return s; });
   const black = 80 * 200 * 255;
   await page.goto(`${base}simulator.html?view=2d#iris`);
+  await expect(page.locator('.picbox canvas')).toBeVisible();
   await expect.poll(picture).toBeGreaterThan(black * 1.05);
   await page.locator('.levels [data-level="follow"]').click();
   await expect(page.locator('.task h2')).toHaveText('Verfolger');

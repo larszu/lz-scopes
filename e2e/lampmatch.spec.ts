@@ -11,13 +11,13 @@ import { type App, launchApp, menuClick, until } from './app';
 // with stand-ins for camera, grandMA3 and lamp. The loop itself is in test/lightmatch.test.ts.
 
 let a: App;
-test.beforeAll(async () => { a = await launchApp(); });
-test.afterAll(async () => { await a?.close(); });
+test.afterEach(async () => { await a?.close(); });
 /** LZS_HIDDEN never shows the window, so there is nothing that could be covered. */
 const HIDDEN = process.env.LZS_HIDDEN === '1';
 const udp = () => new Promise<dgram.Socket>((ok) => { const s = dgram.createSocket('udp4'); s.bind(0, '127.0.0.1', () => ok(s)); });
 
 test('Lampen angleichen: Simulation bis zur Referenz', async () => {
+  a = await launchApp();
   const { page } = a, errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await menuClick(a, 'lampmatch');
@@ -61,6 +61,8 @@ async function fakeCamera(page: Page) {
 
 // The whole way once round: camera picture → app → bridge → OSC → desk → lamp → camera picture.
 test('Lampen angleichen: vom Pult gestartet, Kamera misst, nur die eigenen Leuchten bekommen Werte', async () => {
+  test.setTimeout(240_000);
+  a = await launchApp({ plain: true });
   const { page } = a, front = [1, 2, 3, 4, 5, 6, 7, 8], lamps = [101, 102, 103, 104];
   const clock = { now: () => performance.now() }, lamp = new Rig(clock, { latency: 40 }, 0), desk = new FakeMa3([...front, ...lamps]);
   // what the camera sees: the front light alone, the lamp alone, or both by mistake
@@ -86,8 +88,8 @@ test('Lampen angleichen: vom Pult gestartet, Kamera misst, nur die eigenen Leuch
     await page.locator('#add button[data-add-kind="webcam"]').evaluate((b) => (b as HTMLButtonElement).click());
     const cam = await until(async () => (await a.state()).sources.find((s) => s.kind === 'webcam' && s.status === 'live'), 30_000, 'Kamera läuft');
     // covered by another window the app rests …
-    const win = await a.app.browserWindow(page), rests = () => win.evaluate((w) => w.webContents.getBackgroundThrottling());
-    const cover = async (on: boolean) => { if (!HIDDEN) await win.evaluate((w, on) => { if (on) w.hide(); else w.showInactive(); }, on); };
+    const rests = () => a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getBackgroundThrottling());
+    const cover = async (on: boolean) => { if (!HIDDEN) await a.app.evaluate(({ BrowserWindow }, on) => { const w = BrowserWindow.getAllWindows()[0]; if (on) w.hide(); else w.showInactive(); }, on); };
     const seen = () => page.evaluate(() => document.visibilityState);
     await cover(true);
     if (!HIDDEN) await expect.poll(seen).toBe('hidden');

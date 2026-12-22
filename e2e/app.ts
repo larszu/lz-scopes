@@ -1,9 +1,10 @@
 // Shared helpers for the E2E tests: start the desktop app with its own profile and port,
 // drive it over the control API (docs/control-api.md), read panel pixels.
 
-import { _electron as electron, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { _electron as electron, chromium, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -43,11 +44,12 @@ export interface AppState {
 /** `lang` pins the UI language (LZS_LANG → Electron --lang); the tests below expect German by default. */
 /** `hidden` keeps the window off screen (LZS_HIDDEN): for checks that need no pixels, e.g. the native menu. */
 /** `env` adds environment variables, e.g. LZS_MEDIA_FILE (files released as inputs, e2e/clip.spec.ts). */
-export async function launchApp(opts: { profile?: string; port?: number; lang?: 'de' | 'en'; hidden?: boolean; env?: Record<string, string> } = {}): Promise<App> {
+/** `plain` starts without Playwright's focus emulation (plainElectron): for windows that are really hidden. */
+export async function launchApp(opts: { profile?: string; port?: number; lang?: 'de' | 'en'; hidden?: boolean; plain?: boolean; env?: Record<string, string> } = {}): Promise<App> {
   if (!existsSync(join(ROOT, 'dist', 'index.html'))) throw new Error('dist fehlt – npm run test:e2e baut es');
   const port = opts.port ?? await freePort();
   const profile = opts.profile ?? mkdtempSync(join(tmpdir(), 'lzs-e2e-'));
-  const app = await electron.launch({
+  const start = {
     // Linux CI (xvfb, no GPU): no SUID sandbox helper, WebGL through SwiftShader
     // A packaged executable already knows its app directory. Exercise the same UI and IPC tests on it.
     executablePath: process.env.LZS_E2E_EXECUTABLE || undefined,
@@ -55,7 +57,8 @@ export async function launchApp(opts: { profile?: string; port?: number; lang?: 
     cwd: ROOT,
     env: { ...process.env, LZS_PORT: String(port), LZS_USER_DATA: profile, LZS_TEST_CAMERA_PORT: String(await freePort()), LZS_LANG: opts.lang ?? 'de', LZS_PTP_MONITOR: '0', ELECTRON_ENABLE_LOGGING: '0', ...(opts.hidden ? { LZS_HIDDEN: '1' } : {}), ...opts.env },
     timeout: 120_000,
-  });
+  };
+  const app = opts.plain ? await plainElectron(start) : await electron.launch(start);
   const page = await app.firstWindow({ timeout: 120_000 });
   // page.screenshot() prepares the page in Playwright's utility world (caret, animations, fonts).
   // In this Electron window that world is at times never created: the screenshot then waits until
@@ -117,6 +120,48 @@ export async function launchApp(opts: { profile?: string; port?: number; lang?: 
       if (!keepProfile) rmSync(profile, { recursive: true, force: true });
     },
   };
+}
+
+/**
+ * Electron without Playwright's launcher. That one switches on focus emulation, and Chromium then keeps
+ * the page "visible" whatever happens to its window (EmulationHandler::SetFocusEmulationEnabled), so
+ * nothing can be learned about hidden windows. Offers the part of ElectronApplication used in this file.
+ */
+async function plainElectron(o: { executablePath?: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv }): Promise<ElectronApplication> {
+  const p = own(spawn(o.executablePath ?? createRequire(import.meta.url)('electron') as string, ['--inspect=0', '--remote-debugging-port=0', ...o.args],
+    { cwd: o.cwd, env: { ...o.env, NODE_OPTIONS: undefined }, stdio: ['ignore', 'ignore', 'pipe'] }));
+  let log = '';
+  p.stderr!.on('data', (d) => { log += d; });
+  const url = (what: string) => until(() => log.match(new RegExp(`^${what} listening on (ws://\\S+)\\r?\\n`, 'm'))?.[1], 120_000, `${what} meldet sich nicht`);
+  // main process over its Node inspector
+  const node = new WebSocket(await url('Debugger'));
+  await new Promise((ok, fail) => { node.onopen = ok; node.onerror = () => fail(new Error('Inspector nicht erreichbar')); });
+  let n = 0;
+  const evaluate = (fn: unknown, arg?: unknown) => new Promise((ok, fail) => {
+    const id = ++n, answer = (e: MessageEvent) => {
+      const m = JSON.parse(String(e.data)), bad = m.error ?? m.result?.exceptionDetails;
+      if (m.id !== id) return;
+      node.removeEventListener('message', answer);
+      if (bad) fail(new Error(bad.exception?.description ?? bad.message ?? bad.text)); else ok(m.result.result.value);
+    };
+    if (node.readyState !== WebSocket.OPEN) { fail(new Error('App läuft nicht mehr')); return; }
+    node.addEventListener('message', answer);
+    node.addEventListener('close', () => fail(new Error('App läuft nicht mehr')), { once: true });
+    node.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: `(${fn})(require('electron'), ${JSON.stringify(arg)})`, includeCommandLineAPI: true, awaitPromise: true, returnByValue: true } }));
+  });
+  const browser = await chromium.connectOverCDP(await url('DevTools'), { noDefaults: true });
+  return {
+    evaluate, process: () => p,
+    firstWindow: () => until(() => browser.contexts()[0]?.pages()[0], 120_000, 'Fenster'),
+    close: async () => {
+      const gone = new Promise((ok) => { if (p.exitCode !== null || p.signalCode !== null) ok(0); else p.once('exit', ok); });
+      await browser.close().catch(() => {});
+      await evaluate(({ app }: typeof Electron) => app.quit()).catch(() => {});
+      node.close(); // Node waits at its end until the inspector has let go
+      const late = setTimeout(() => p.kill('SIGKILL'), 60_000);
+      await gone; clearTimeout(late);
+    },
+  } as unknown as ElectronApplication;
 }
 
 export async function until<T>(fn: () => Promise<T | false | null | undefined> | T | false | null | undefined, timeoutMs = 60_000, what = 'Bedingung'): Promise<T> {

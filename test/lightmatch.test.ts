@@ -74,7 +74,7 @@ describe('Lampen-Abgleich: Regelschleife', () => {
     let tries = 0, best: LampValues = {};
     await expect(matchLamp({ lamp, target: simKey(), level: false, start: at(70), clock,
       onAttempt: (t) => { tries = t.n; if (t.best) best = t.values; },
-      measure: async () => { if (tries >= 3) throw new LampError('clipped'); return lamp.xyz(); } })).rejects.toMatchObject({ code: 'clipped' });
+      measure: async () => { if (tries >= 3) throw new LampError('no-picture'); return lamp.xyz(); } })).rejects.toMatchObject({ code: 'no-picture' });
     expect(lamp.sent.at(-1)).toEqual(best);
   });
 
@@ -87,7 +87,7 @@ describe('Lampen-Abgleich: Regelschleife', () => {
   });
 
   it('Modell bleibt in 0…100 %', () => {
-    const x = solveModel([[0.01, 0.002, 0.002], [0.004, 0.008, 0.001], [0, 0.001, 0.01]], [50, 50, 50], [0.7, 0.65, 0.55], [3, 0.1, 0.1], false);
+    const x = solveModel([[0.01, 0.002, 0.002], [0.004, 0.008, 0.001], [0, 0.001, 0.01]], [50, 50, 50], [0.7, 0.65, 0.55], [3, 0.1, 0.1], 0.65, 0.5);
     for (const v of x) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(100); }
   });
 });

@@ -199,6 +199,8 @@ export interface ShowRig {
   other: number;
   /** y runs towards the audience: plans of LZ Light Planner before the export turned it round */
   mirrored: boolean;
+  /** every lamp points where it was focused in the plan; without that a lamp that misses the way is spread along it */
+  aimed: boolean;
 }
 
 const SCENE_TAGS = new Set(['GeneralSceneDescription', 'Scene', 'Layers', 'Layer', 'ChildList', 'GroupObject', 'Fixture', 'FocusPoint', 'Matrix', 'GDTFSpec', 'Focus', 'SceneObject', 'Truss', 'Support', 'VideoScreen', 'Projector', 'UserData', 'Data']);
@@ -232,7 +234,8 @@ export function readScene(xml: string): ShowRig {
   for (const layer of kid(kid(doc, 'Scene'), 'Layers')?.kids ?? []) walk(kid(layer, 'ChildList'), parseMatrix(kid(layer, 'Matrix')?.text));
   refs.forEach((r, i) => { const p = r ? points.get(r) : undefined; if (p) lamps[i].focus = p; });
   const provider = doc.attrs.provider ?? kid(kid(doc, 'UserData'), 'Data')?.attrs.provider ?? /<!--\s*Created by ([^<>]{1,60}?)\s*-->/.exec(xml.slice(0, 500))?.[1] ?? '';
-  return { provider: provider.slice(0, 60), lamps, broken, other, mirrored: provider === 'LightPlanner' && doc.attrs.providerVersion === '1.0' };
+  const aimed = provider === 'LightPlanner';
+  return { provider: provider.slice(0, 60), lamps, broken, other, mirrored: aimed && doc.attrs.providerVersion === '1.0', aimed };
 }
 
 /** Angles of the first beam and whether the fixture has pan or tilt. */

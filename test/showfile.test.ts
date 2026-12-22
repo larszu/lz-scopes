@@ -93,6 +93,14 @@ describe('MVR: scene', () => {
     // seen from the audience: F1 left in front, B4 right at the back
     expect(p.placed[0].pos[0]).toBeLessThan(-4); expect(p.placed[0].pos[1]).toBeLessThan(-4); expect(p.placed[9].pos[0]).toBeGreaterThan(2); expect(p.placed[9].pos[1]).toBeGreaterThan(3);
     expect(followFair(p.lamps)).toBe(true);
+    // the same plan from the corrected export, y upstage: the same stage
+    const now = await readMvr(new Uint8Array(readFileSync(new URL('./fixtures/light-planner-1.1.mvr', import.meta.url))));
+    expect(now).toMatchObject({ mirrored: false, aimed: true }); near(now.lamps[0].pos, [5, -12, 6.5]);
+    expect(audienceBehind(now)).toBe(false);
+    const q = placeRig(now);
+    expect(q).toMatchObject({ used: p.used, aimed: p.aimed, dark: p.dark, guessed: p.guessed, spot: p.spot });
+    q.placed.forEach((l, i) => { expect(l).toMatchObject({ name: p.placed[i].name, state: p.placed[i].state }); near(l.pos, p.placed[i].pos); });
+    q.lamps.forEach((l, i) => { const o = p.lamps[i]; expect(l).toMatchObject({ id: o.id, use: o.use, colour: o.colour }); expect(l.level).toBeCloseTo(o.level, 3); near(l.pos, o.pos); near(l.aim, o.aim); });
   });
 });
 
@@ -139,7 +147,7 @@ describe('damaged and unsuitable files', () => {
 
 describe('the rig on the simulated stage', () => {
   const down: Vec3 = [0, 0, -1], bar = (y: number, more: object = {}) => [-4, -2, 0, 2, 4].map((x) => ({ name: 'Wash', type: 'W', pos: [x, y, 7] as Vec3, dir: down, moves: true, beam: 25, field: 40, ...more }));
-  const rigOf = (lamps: ShowRig['lamps']): ShowRig => ({ provider: '', lamps, broken: 0, other: 0, mirrored: false });
+  const rigOf = (lamps: ShowRig['lamps']): ShowRig => ({ provider: '', lamps, broken: 0, other: 0, mirrored: false, aimed: false });
   const level = (lamps: typeof LAMPS, x: number) => lightAt(x, 99, lamps).slice(0, 2).reduce((s, b) => s + b[1], 0);
 
   it('moving lights hang straight down in the file: they are aimed, as bright as the built-in ones, and the exercise counts', () => {

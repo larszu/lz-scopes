@@ -79,7 +79,7 @@ export function placeRig(rig: ShowRig, turned = false): StageRig {
       const d = l.focus ? here(l.focus).map((v, i) => v - pos[i]) : [...l.dir], n = Math.hypot(d[0], d[1], d[2]) || 1;
       const s = [-pos[1] / (d[1] / n), -pos[2] / (d[2] / n)].filter((v) => v > 0.5 && v < 60), far = s.length ? Math.min(...s) : 10;
       const lamp = to([0, 1, 2].map((i) => pos[i] + (d[i] / n) * far) as unknown as Vec3);
-      if (Math.max(...onWay(lamp)) > 0.05 * lamp.level || l.focus || l.moves === false || rig.mirrored) return lamp;
+      if (Math.max(...onWay(lamp)) > 0.05 * lamp.level || l.focus || l.moves === false || rig.aimed) return lamp;
     }
     aimedAt.add(id);
     return to([pos[0], 0, FACE_Z]); // spread below, when all of them are known

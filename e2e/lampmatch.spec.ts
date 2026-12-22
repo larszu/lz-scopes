@@ -100,6 +100,8 @@ test('Lampen angleichen: vom Pult gestartet, Kamera misst, nur die eigenen Leuch
     await dlg.getByLabel('IP-Adresse des Pults').fill('127.0.0.1');
     await dlg.getByLabel('OSC-Port des Pults').fill(String(ma.address().port));
     await dlg.getByLabel('Geschützte Leuchten').fill('1 Thru 8');
+    await dlg.getByText('Pult einrichten').click();
+    await expect(dlg.getByText(/Mode UDP, dem Port von hier und Receive Command/)).toBeVisible();
     await dlg.getByText('Vom Pult aus starten').click();
     await dlg.getByLabel(/Empfangsport/).fill(String(listen));
     await dlg.getByRole('button', { name: 'Verbinden' }).click();

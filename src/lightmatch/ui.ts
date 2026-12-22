@@ -222,7 +222,9 @@ export function openLampMatch(host: LampMatchHost) {
       disclosure(t('lm.trigger'), [
         hint(t(cfg.desk === 'ma3' ? 'lm.triggerHintMa' : 'lm.triggerHintEos')),
         h('label', { class: 'field' }, t('lm.listenPort'), numberInput(cfg.listenPort, (v) => { cfg.listenPort = v; save(); }, { min: 0, max: 65535, step: 1, size: 'xl', attrs: lock })),
+        cfg.desk === 'ma3' ? hint(t('lm.samePort')) : '',
         cfg.desk === 'ma3' ? h('label', { class: 'field' }, t('lm.prefix'), textInput(cfg.prefix, (v) => { cfg.prefix = v; save(); }, { placeholder: 'gma3', mono: true, attrs: lock })) : '',
+        hint(t(cfg.desk === 'ma3' ? 'lm.macrosMa' : 'lm.macrosEos')),
         macros,
       ]),
       h('div', { class: 'cm-actions' },

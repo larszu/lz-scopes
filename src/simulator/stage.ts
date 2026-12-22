@@ -6,6 +6,10 @@
 // shows. Move a lamp in the table and the light on the artist follows; only the lamps you see in the
 // background are part of the panorama.
 //
+// The followspot is not part of the panorama: its beam in the haze, its circle on what stands behind the
+// artist and the shadow of the artist in it are calculated for every picture from the place, the angles and
+// the level of the lamp. For that a second panorama holds what the scenery sends back and how far away it is.
+//
 // Table: metres, x to the right as seen from the audience, y away from the audience, z up, floor = 0.
 
 import table from './assets/stage.json';
@@ -69,13 +73,13 @@ function spread(l: Lamp, x: number): [number, number][] {
 const FACE_HALF = 0.04;
 /**
  * Light from each rendered direction on the artist at `x`; the followspot points at `spotX`. Its edge is
- * narrow, so its share is the mean across the face, which lies at `faceX` when the head is turned.
+ * narrow, so its share is the mean across the face, which lies at `faceX` and `faceZ` in this pose.
  */
-export function lightAt(x: number, spotX: number, lamps: readonly Lamp[] = LAMPS, faceX = x): Light[] {
+export function lightAt(x: number, spotX: number, lamps: readonly Lamp[] = LAMPS, faceX = x, faceZ = FACE_Z): Light[] {
   const sum = BASES.map(() => [0, 0, 0] as [number, number, number]);
   for (const l of lamps) {
     if (l.use === 'effect') continue;
-    const e = l.use === 'followspot' ? [-1, 0, 1].reduce((s, k) => s + lampAt(l, [faceX + k * FACE_HALF * 0.8, 0, FACE_Z], [spotX, 0, SPOT_Z]) / 3, 0) : lampAt(l, [x, 0, FACE_Z]);
+    const e = l.use === 'followspot' ? [-1, 0, 1].reduce((s, k) => s + lampAt(l, [faceX + k * FACE_HALF * 0.8, 0, faceZ], [spotX, 0, SPOT_Z]) / 3, 0) : lampAt(l, [x, 0, FACE_Z]);
     if (e > 1e-4) for (const [b, f] of spread(l, x)) for (let c = 0; c < 3; c++) sum[b][c] += e * f * l.colour[c];
   }
   return sum;
@@ -157,7 +161,7 @@ export function faceRect(t: number): Rect {
 }
 /** Light the camera gets from this face (linear, before the iris). */
 export function skinAt(t: number, lamps: readonly Lamp[] = LAMPS): Light {
-  const pose = poseAt(t), face = faceOf(pose), x = artistAt(t), light = lightAt(x, spotAt(t), lamps, x + (face[0] + face[2]) / 2 / PPM), out: [number, number, number] = [0, 0, 0];
+  const pose = poseAt(t), face = faceOf(pose), x = artistAt(t), light = lightAt(x, spotAt(t), lamps, x + (face[0] + face[2]) / 2 / PPM, CAM.centre + (PLATE_H - face[1] - face[3]) / 2 / PPM), out: [number, number, number] = [0, 0, 0];
   for (const [p, f] of pose) for (let b = 0; b < light.length; b++) for (let c = 0; c < 3; c++) out[c] += f * light[b][c] * SKIN[p][b][c];
   return out;
 }
@@ -167,9 +171,29 @@ export const SKIN_WHITE: Light = [0, 1, 2].map((c) => (SKIN[0][LEFT][c] + SKIN[0
 // ------------------------------------------------------------------ picture
 
 /** Per pose: five directions as RGB and the coverage, cut to the part that is not empty. Codes as in scene.ts. */
-export interface PosePicture { x: number; y: number; w: number; h: number; data: Uint8Array }
+export interface PosePicture { x: number; y: number; w: number; h: number; data: Uint8Array; /** coverage in fields of SHADE pixels, for the shadow */ shade: Float32Array; /** per row the longest run that hides everything: from, to */ core: Int16Array }
 export const CHANNELS = BASES.length * 3 + 1;
-export interface StagePictures { /** RGBA */ pano: Uint8ClampedArray; poses: PosePicture[] }
+export interface StagePictures {
+  /** RGBA */
+  pano: Uint8ClampedArray; poses: PosePicture[];
+  /** RGBA, as wide as the panorama: what the scenery sends back under a followspot of level 1; below, at half the size, its distance */
+  spot?: Uint8ClampedArray;
+}
+/** Coverage from its code: written with the same curve; the lossy files miss full coverage by a few codes. */
+const COVER = PLATE_LIN.map((v) => Math.min(1, v / PLATE_LIN[246]));
+const SHADE = 8;
+/** Coverage in fields as wide as the soft edge of the shadow. */
+function shadeOf(w: number, h: number, data: Uint8Array): Float32Array {
+  const sw = Math.ceil(w / SHADE), out = new Float32Array(sw * Math.ceil(h / SHADE));
+  for (let y = 0, i = CHANNELS - 1; y < h; y++) for (let x = 0; x < w; x++, i += CHANNELS) out[((y / SHADE) | 0) * sw + ((x / SHADE) | 0)] += COVER[data[i]] / SHADE ** 2;
+  return out;
+}
+
+function coreOf(w: number, h: number, data: Uint8Array): Int16Array {
+  const out = new Int16Array(h * 2);
+  for (let y = 0; y < h; y++) for (let x = 0, from = 0; x <= w; x++) if (x === w || COVER[data[(y * w + x) * CHANNELS + 15]] < 1) { if (x - from > out[y * 2 + 1] - out[y * 2]) { out[y * 2] = from; out[y * 2 + 1] = x; } from = x + 1; }
+  return out;
+}
 
 /** Poses of one file (RGBA): a row per pose, five directions and the coverage side by side. */
 export function cutPoses(rgba: ArrayLike<number>, sheetW: number, first: number): PosePicture[] {
@@ -183,78 +207,181 @@ export function cutPoses(rgba: ArrayLike<number>, sheetW: number, first: number)
       for (let b = 0; b < 5; b++) { const i = at(x0 + x, y0 + y, b); data[o + b * 3] = rgba[i]; data[o + b * 3 + 1] = rgba[i + 1]; data[o + b * 3 + 2] = rgba[i + 2]; }
       data[o + 15] = rgba[at(x0 + x, y0 + y, 5) + 1];
     }
-    out.push({ x: sx + x0, y: sy + y0, w: cw, h: ch, data });
+    out.push({ x: sx + x0, y: sy + y0, w: cw, h: ch, data, shade: shadeOf(cw, ch, data), core: coreOf(cw, ch, data) });
   }
   return out;
 }
-/** Coverage from its code: written with the same curve; the lossy files miss full coverage by a few codes. */
-const COVER = PLATE_LIN.map((v) => Math.min(1, v / PLATE_LIN[246]));
-/** Haze in the beam of the followspot, seen from the camera, as a share of its light. */
-const HAZE = 0.014;
-/** Table of the circle: entries, and up to which squared distance in m². */
-const EDGE = 2048, REACH = 4;
-let cover = new Float32Array(0);
 
-/** Codes of one channel under a light: linear value for every code. */
-const lit = (light: number) => PLATE_LIN.map((v) => v * light);
+/** Light the haze sends to the camera per metre of beam, as a share of the light in it (haze as thick as in the panorama, scattering evenly). */
+const HAZE = 0.007;
+/** Entries in the table of the circle. */
+const EDGE = 2048;
+const PITCH = Math.atan2(CAM.centre - CAM.pos[2], DIST), CURTAIN = 6.4;
+/** Distance y in metres of the code in the lower part of the followspot panorama. */
+const DEPTH = 7 / 255;
+/** Where along the view the haze is looked at: y in metres, denser near the artist. */
+const SLICES = [-5.4, -4.3, -3.2, -2.2, -1.3, -0.5, 0.4, 1.4, 2.6, 4, 5.5];
+
+/** Values in a grid over the picture, `cell` pixels apart; it moves with the panorama, so that nothing swims when the camera pans. */
+class Grid {
+  readonly nx: number; readonly ny: number; readonly v: Float32Array; readonly row: Float32Array;
+  constructor(readonly cell: number) { this.nx = PLATE_W / cell + 2; this.ny = PLATE_H / cell + 1; this.v = new Float32Array(this.nx * this.ny); this.row = new Float32Array(this.nx); }
+  /** Values of one row of pixels into `row`; false = all zero. */
+  read(y: number): boolean {
+    const g = y / this.cell, i = Math.floor(g), f = g - i, a = i * this.nx, b = f ? a + this.nx : a;
+    let any = 0;
+    for (let x = 0; x < this.nx; x++) any += this.row[x] = this.v[a + x] * (1 - f) + this.v[b + x] * f;
+    return any > 1e-5;
+  }
+}
+const COARSE = 20, FINE = 4, haze = new Grid(COARSE), circle = new Grid(FINE);
+
+/** Share of the light of the followspot by the squared tangent of the angle off its axis, `scale` entries for 1; the last entry is dark. */
+interface Edge { lamp: Lamp; table: Float32Array; scale: number }
+let edgeNow: Edge | undefined;
+function edgeOf(lamp: Lamp): Edge {
+  if (edgeNow?.lamp === lamp) return edgeNow;
+  const scale = EDGE / (2.4 * Math.tan(lamp.field / 2 / DEG)) ** 2, table = new Float32Array(EDGE + 1);
+  for (let i = 0; i < EDGE; i++) table[i] = falloff(Math.atan(Math.sqrt(i / scale)) * DEG, lamp.beam, lamp.field);
+  return (edgeNow = { lamp, table, scale });
+}
+/** Beam in the haze and circle on the scenery: light of the followspot in each cell, before colour and level. */
+function followspotLight(l: Lamp, aim: Vec3, left: number, { table, scale }: Edge, spot: Uint8ClampedArray | undefined, shadow: (x: number, z: number) => number) {
+  const [sx, sy, sz] = l.pos, d = sub(aim, l.pos), throwM = len(d), ax = d[0] / throwM, ay = d[1] / throwM, az = d[2] / throwM, [cx, cy, cz] = CAM.pos;
+  /** light on a surface that faces the lamp, against the one at `aim` */
+  const at = (x: number, y: number, z: number) => {
+    const vx = x - sx, vy = y - sy, vz = z - sz, along = vx * ax + vy * ay + vz * az, all = vx * vx + vy * vy + vz * vz;
+    return along <= 0 ? 0 : table[Math.min(EDGE, ((all / (along * along) - 1) * scale) | 0)] * ((throwM * throwM) / all);
+  };
+  for (const g of [haze, circle]) {
+    const first = Math.floor(left / g.cell) * g.cell, tan = new Float64Array(g.nx), sec = new Float64Array(g.nx);
+    for (let i = 0; i < g.nx; i++) { const lon = (first + i * g.cell - PANO.w / 2) / PPR; tan[i] = Math.tan(lon); sec[i] = 1 / Math.cos(lon); }
+    for (let j = 0, o = 0; j < g.ny; j++) {
+      const up = Math.tan(PITCH + (PLATE_H / 2 - j * g.cell) / PPR);
+      for (let i = 0; i < g.nx; i++, o++) {
+        const u = first + i * g.cell, dx = tan[i], dz = up * sec[i]; // per metre of y
+        const code = spot && u >= 0 && u < PANO.w ? spot[((PANO.h + Math.min(PANO.h / 2 - 1, (j * g.cell) >> 1)) * PANO.w + (u >> 1)) * 4] : 0, y = code ? code * DEPTH : CURTAIN;
+        if (g === circle) {
+          const x = cx + dx * (y - cy), z = cz + dz * (y - cy), e = at(x, y, z);
+          // the shadow of the artist, who stands at y = 0: where the way from the lamp to this point crosses that plane
+          const k = -sy / (y - sy);
+          g.v[o] = e > 1e-3 && y > 0.3 ? e * (1 - shadow(sx + (x - sx) * k, sz + (z - sz) * k)) : e;
+        } else {
+          let sum = 0;
+          for (let k = 0; k < SLICES.length && SLICES[k] < y; k++) {
+            const s = SLICES[k] - cy, to = k + 1 < SLICES.length ? (SLICES[k] + SLICES[k + 1]) / 2 : CURTAIN, from = k ? (SLICES[k - 1] + SLICES[k]) / 2 : cy;
+            sum += at(cx + dx * s, SLICES[k], cz + dz * s) * (to - from);
+          }
+          g.v[o] = sum * HAZE * Math.sqrt(1 + dx * dx + dz * dz);
+        }
+      }
+    }
+  }
+}
+
+/** Linear value for every code of each channel of a pose under this light, one table after the other. */
+function tables(light: readonly Light[], share: number): Float32Array {
+  const t = new Float32Array(256 * CHANNELS);
+  for (let b = 0; b < BASES.length; b++) for (let c = 0; c < 3; c++) for (let v = 0; v < 256; v++) t[(b * 3 + c) * 256 + v] = PLATE_LIN[v] * light[b][c] * share;
+  for (let v = 0; v < 256; v++) t[(CHANNELS - 1) * 256 + v] = COVER[v] * share;
+  return t;
+}
+
+/** How the picture moves from one pose to the next: half pixels in a grid over the artist. */
+const FLOW = table.flow, flowOf = (a: number, b: number): readonly number[] | undefined => (FLOW.pairs as Record<string, number[]>)[`${a}-${b}`];
 
 /**
  * The picture of the stage at time `t`, written into `out` (640 × 360, or smaller by a whole step). The lamps
- * light the artist; what the panorama shows stays as it was rendered.
+ * light the artist; what the panorama shows stays as it was rendered, except for the followspot.
  */
 export function mixStage(p: StagePictures, t: number, out: Scene, lamps: readonly Lamp[] = LAMPS): Scene {
-  const step = PLATE_W / out.w, d = out.data, w = out.w, x = artistAt(t), spotX = spotAt(t), light = lightAt(x, spotX, lamps), cam = pan(read(track.cam, t));
-  // circle of the followspot: share of its light by the squared distance from its middle
-  const sp = lamps.find((l) => l.use === 'followspot'), edge = new Float32Array(EDGE + 1);
-  if (sp) { const throwM = len(sub([spotX, 0, SPOT_Z], sp.pos)); for (let i = 0; i < EDGE; i++) edge[i] = falloff(Math.atan(Math.sqrt((i * REACH) / EDGE) / throwM) * DEG, sp.beam, sp.field); }
-  // its place in the picture is taken from the artist, so that it falls on the body where it does on the stage
-  const at = middleAt(t), toIndex = EDGE / REACH / PPM ** 2, spotPx = at + (spotX - x) * PPM, spotPy = PLATE_H / 2 - (SPOT_Z - CAM.centre) * PPM;
+  const step = PLATE_W / out.w, d = out.data, x = artistAt(t), spotX = spotAt(t), light = lightAt(x, spotX, lamps), cam = pan(read(track.cam, t));
+  const poses = poseAt(t).filter(([n]) => p.poses[n]), at = middleAt(t), sp = lamps.find((l) => l.use === 'followspot'), aim: Vec3 = [spotX, 0, SPOT_Z];
   const [fr, fg, fb] = sp ? sp.colour.map((c) => c * sp.level) : [0, 0, 0];
 
-  // panorama, moved by whole pixels plus a mix of the two neighbours; over it the haze in the beam, which
-  // comes from above and stays as wide as the circle there
-  const left = PANO.w / 2 + cam * PPR - PLATE_W / 2, li = Math.floor(left), lf = left - li, a0 = lit(1 - lf), a1 = lit(lf), pano = p.pano, last = PANO.w - 2;
+  const n = poses.length, [A, B] = poses.map(([k]) => p.poses[k]), way = n > 1 ? flowOf(poses[0][0], poses[1][0]) : undefined, bend = way ? Math.ceil(Math.max(...way.map(Math.abs)) / 2) + 1 : 0;
+
+  // panorama, moved by whole pixels plus a mix of the two neighbours; over it the followspot
+  const left = PANO.w / 2 + cam * PPR - PLATE_W / 2, li = Math.floor(left), lf = left - li, a0 = PLATE_LIN.map((v) => v * (1 - lf)), a1 = PLATE_LIN.map((v) => v * lf), pano = p.pano, spot = p.spot, last = PANO.w - 2;
+  const shades = poses.map(([k, f]) => ({ q: p.poses[k], f, sw: Math.ceil(p.poses[k].w / SHADE), sh: Math.ceil(p.poses[k].h / SHADE) }));
+  if (sp) followspotLight(sp, aim, left, edgeOf(sp), spot, (qx, qz) => {
+    let s = 0;
+    for (const { q, f, sw, sh } of shades) {
+      const u = ((qx - x) * PPM - q.x) / SHADE - 0.5, v = (PLATE_H / 2 - (qz - CAM.centre) * PPM - q.y) / SHADE - 0.5;
+      if (u <= -1 || u >= sw || v <= -1) continue;
+      const i = Math.floor(u), j = Math.floor(v), a = Math.min(j, sh - 2) * sw + i, b = Math.min(j + 1, sh - 2) * sw + i, l = i >= 0 ? i + 1 - u : 0, r = i + 1 < sw ? u - i : 0; // the lowest row is only partly filled
+      s += f * ((j < 0 ? 0 : ((l && q.shade[a] * l) + (r && q.shade[a + 1] * r)) * (j + 1 - v)) + ((l && q.shade[b] * l) + (r && q.shade[b + 1] * r)) * (v - j));
+    }
+    return Math.min(1, s);
+  });
+  const ho = left - Math.floor(left / haze.cell) * haze.cell, co = left - Math.floor(left / circle.cell) * circle.cell, hr = haze.row, cr = circle.row;
   for (let y = 0, o = 0; y < PLATE_H; y += step) {
-    const dy = Math.max(0, y - spotPy) ** 2;
-    for (let px = 0; px < PLATE_W; px += step, o += 3) {
-      const i = (y * PANO.w + Math.max(0, Math.min(last, li + px))) * 4, e = HAZE * edge[Math.min(EDGE, ((px - spotPx) ** 2 + dy) * toIndex | 0)];
-      d[o] = a0[pano[i]] + a1[pano[i + 4]] + e * fr; d[o + 1] = a0[pano[i + 1]] + a1[pano[i + 5]] + e * fg; d[o + 2] = a0[pano[i + 2]] + a1[pano[i + 6]] + e * fb;
+    const beam = !!sp && haze.read(y), hit = !!sp && !!spot && circle.read(y), row = y * PANO.w;
+    // what the artist hides for sure is left out
+    let from = 0, to = n ? PLATE_W : 0;
+    for (const [k] of poses) {
+      const q = p.poses[k];
+      for (let j = y - q.y - bend; j <= y - q.y + bend; j++) { if (j < 0) { to = 0; break; } const c = Math.min(q.h - 1, j) * 2; from = Math.max(from, q.core[c] + bend + at + q.x); to = Math.min(to, q.core[c + 1] - bend + at + q.x); }
+    }
+    from = Math.ceil(from / step) * step; to = Math.floor(to / step) * step;
+    // beam and circle change evenly between the points of the finer grid, those of the coarser one fall on them
+    for (let px = 0, next = 0, e = 0, de = 0, c = 0, dc = 0; px < PLATE_W; px += step, o += 3, e += de, c += dc) {
+      if (px === from && to > from) { o += ((to - from) / step) * 3; px = to; next = 0; if (px >= PLATE_W) break; }
+      if (sp && px >= next) {
+        const k = ((px + co) / FINE) | 0, f = (px + co) / FINE - k, q = (px + ho) / COARSE, m = q | 0;
+        next = (k + 1) * FINE - co;
+        if (beam) { de = hr[m + 1] - hr[m]; e = hr[m] + de * (q - m); de *= step / COARSE; }
+        if (hit) { dc = cr[k + 1] - cr[k]; c = cr[k] + dc * f; dc *= step / FINE; }
+      }
+      const i = (row + Math.max(0, Math.min(last, li + px))) * 4;
+      let r = a0[pano[i]] + a1[pano[i + 4]] + e * fr, g = a0[pano[i + 1]] + a1[pano[i + 5]] + e * fg, b = a0[pano[i + 2]] + a1[pano[i + 6]] + e * fb;
+      if (c > 1e-3) { r += c * fr * PLATE_LIN[spot![i]]; g += c * fg * PLATE_LIN[spot![i + 1]]; b += c * fb * PLATE_LIN[spot![i + 2]]; }
+      d[o] = r; d[o + 1] = g; d[o + 2] = b;
     }
   }
 
-  // the artist: one or two poses, each covers the background by its share
-  const poses = poseAt(t);
-  if (cover.length !== w * out.h) cover = new Float32Array(w * out.h); else cover.fill(0);
-  // both are moved so that their faces lie on top of each other, otherwise the mouth shows twice
-  const face = faceOf(poses), shift = poses.map(([n]) => [Math.round((face[0] + face[2] - FACE[n][0] - FACE[n][2]) / 2), Math.round(face[1] - FACE[n][1])]);
-  poses.forEach(([n, f], k) => {
-    const s = p.poses[n]; if (!s) return;
-    eachRow(s, at + shift[k][0], shift[k][1], step, w, (i, o, count, jump) => { for (let j = 0, q = o; j < count; j++, i += jump, q++) cover[q] += COVER[s.data[i + 15]] * f; });
-  });
-  for (let q = 0, o = 0; q < cover.length; q++, o += 3) if (cover[q]) { const k = 1 - cover[q]; d[o] *= k; d[o + 1] *= k; d[o + 2] *= k; }
-  poses.forEach(([n, f], k) => {
-    const s = p.poses[n]; if (!s) return;
-    const v = s.data, tab = (b: number, l: readonly number[]) => [0, 1, 2].map((c) => (b === SPOT ? lit(l[c] * f) : lit(light[b][c] * f)));
-    const [lr, lg, lb] = tab(LEFT, []), [rr, rg, rb] = tab(RIGHT, []), [sr, sg, sb] = tab(SPOT, [fr, fg, fb]), [br, bg, bb] = tab(BACK_L, []), [cr, cg, cb] = tab(BACK_R, []);
-    eachRow(s, at + shift[k][0], shift[k][1], step, w, (i, q, count, jump, x0, y) => {
-      const dy = (y - spotPy) ** 2;
-      for (let j = 0, o = q * 3, px = x0; j < count; j++, i += jump, o += 3, px += step) {
-        if (!v[i + 15]) continue;
-        const e = edge[Math.min(EDGE, ((px - spotPx) ** 2 + dy) * toIndex | 0)];
-        d[o] += lr[v[i]] + rr[v[i + 3]] + e * sr[v[i + 6]] + br[v[i + 9]] + cr[v[i + 12]];
-        d[o + 1] += lg[v[i + 1]] + rg[v[i + 4]] + e * sg[v[i + 7]] + bg[v[i + 10]] + cg[v[i + 13]];
-        d[o + 2] += lb[v[i + 2]] + rb[v[i + 5]] + e * sb[v[i + 8]] + bb[v[i + 11]] + cb[v[i + 14]];
+  // The artist: one or two poses, each covers the background by its share. Between two poses both pictures are
+  // bent towards each other along the way every part of the body takes, otherwise all contours show twice.
+  if (!n) return out;
+  const fa = poses[0][1], fb2 = n > 1 ? poses[1][1] : 0;
+  const all: Light[] = light.map((l, b) => (b === SPOT ? [fr, fg, fb] : l)), TA = tables(all, fa), TB = n > 1 ? tables(all, fb2) : TA, va = A.data, vb = B?.data ?? va;
+  const box = [A, B ?? A], x0 = Math.max(0, Math.ceil((at + Math.min(...box.map((s) => s.x)) - bend) / step) * step), x1 = Math.min(PLATE_W, at + Math.max(...box.map((s) => s.x + s.w)) + bend), y0 = Math.max(0, Math.ceil((Math.min(...box.map((s) => s.y)) - bend) / step) * step);
+  // the circle of the followspot on the artist, in the plane y = 0
+  const spotPx = at + (spotX - x) * PPM, spotPy = PLATE_H / 2 - (SPOT_Z - CAM.centre) * PPM, { table: edge, scale } = sp ? edgeOf(sp) : { table: new Float32Array(EDGE + 1), scale: 0 }, toIndex = sp ? scale / (PPM * len(sub(aim, sp.pos))) ** 2 : 0;
+  const G = FLOW.step, gw = FLOW.w, rx = new Float32Array(gw + 1), ry = new Float32Array(gw + 1);
+  /** first value of a pose at a place in the picture, -1 = outside; the figure goes on below the picture: its last row is repeated */
+  const find = (s: PosePicture, sx: number, sy: number) => (sx < 0 || sx >= s.w || sy < 0 ? -1 : (Math.min(s.h - 1, sy) * s.w + sx) * CHANNELS);
+  for (let y = y0; y < PLATE_H; y += step) {
+    if (way) {
+      const g = Math.max(0, Math.min(FLOW.h - 1.001, (y - FLOW.y) / G)), j = g | 0, f = (g - j) / 2, e = (1 - (g - j)) / 2;
+      for (let i = 0; i < gw; i++) { const a = (j * gw + i) * 2, b = a + gw * 2; rx[i] = way[a] * e + way[b] * f; ry[i] = way[a + 1] * e + way[b + 1] * f; }
+      rx[gw] = rx[gw - 1]; ry[gw] = ry[gw - 1];
+    }
+    const dy = (y - spotPy) ** 2;
+    for (let px = x0, o = ((y / step) * out.w + x0 / step) * 3; px < x1; px += step, o += 3) {
+      let mx = 0, my = 0;
+      if (way) { const g = Math.max(0, Math.min(gw - 1, (px - at - FLOW.x) / G)), i = g | 0, f = g - i; mx = rx[i] + (rx[i + 1] - rx[i]) * f; my = ry[i] + (ry[i + 1] - ry[i]) * f; }
+      const ia = find(A, px - at - A.x + ((512.5 - fb2 * mx) | 0) - 512, y - A.y + ((512.5 - fb2 * my) | 0) - 512), ib = n > 1 ? find(B, px - at - B.x + ((512.5 + fa * mx) | 0) - 512, y - B.y + ((512.5 + fa * my) | 0) - 512) : -1;
+      const ca = ia < 0 ? 0 : va[ia + 15], cb = ib < 0 ? 0 : vb[ib + 15];
+      if (!ca && !cb) continue;
+      const e = edge[Math.min(EDGE, ((px - spotPx) ** 2 + dy) * toIndex | 0)];
+      let k = 1, r = 0, g = 0, b = 0;
+      if (ca) {
+        k -= TA[3840 + ca];
+        r = TA[va[ia]] + TA[768 + va[ia + 3]] + e * TA[1536 + va[ia + 6]] + TA[2304 + va[ia + 9]] + TA[3072 + va[ia + 12]];
+        g = TA[256 + va[ia + 1]] + TA[1024 + va[ia + 4]] + e * TA[1792 + va[ia + 7]] + TA[2560 + va[ia + 10]] + TA[3328 + va[ia + 13]];
+        b = TA[512 + va[ia + 2]] + TA[1280 + va[ia + 5]] + e * TA[2048 + va[ia + 8]] + TA[2816 + va[ia + 11]] + TA[3584 + va[ia + 14]];
       }
-    });
-  });
+      if (cb) {
+        k -= TB[3840 + cb];
+        r += TB[vb[ib]] + TB[768 + vb[ib + 3]] + e * TB[1536 + vb[ib + 6]] + TB[2304 + vb[ib + 9]] + TB[3072 + vb[ib + 12]];
+        g += TB[256 + vb[ib + 1]] + TB[1024 + vb[ib + 4]] + e * TB[1792 + vb[ib + 7]] + TB[2560 + vb[ib + 10]] + TB[3328 + vb[ib + 13]];
+        b += TB[512 + vb[ib + 2]] + TB[1280 + vb[ib + 5]] + e * TB[2048 + vb[ib + 8]] + TB[2816 + vb[ib + 11]] + TB[3584 + vb[ib + 14]];
+      }
+      d[o] = d[o] * k + r; d[o + 1] = d[o + 1] * k + g; d[o + 2] = d[o + 2] * k + b;
+    }
+  }
   return out;
-}
-/** Rows of a pose in the picture: first value and first pixel, number of pixels, values from one to the next, place of the first. */
-function eachRow(s: PosePicture, at: number, down: number, step: number, w: number, f: (from: number, pixel: number, count: number, jump: number, x: number, y: number) => void) {
-  const left = at + s.x, top = s.y + down, x0 = Math.max(0, Math.ceil(left / step) * step), count = Math.ceil((Math.min(PLATE_W, left + s.w) - x0) / step);
-  // the figure goes on below the picture: moved up, its last row is repeated
-  const end = s.y + s.h >= PLATE_H ? PLATE_H : Math.min(PLATE_H, top + s.h);
-  for (let y = Math.max(0, Math.ceil(top / step) * step); y < end; y += step) f((Math.min(s.h - 1, y - top) * s.w + x0 - left) * CHANNELS, (y / step) * w + x0 / step, count, step * CHANNELS, x0, y);
 }
 
 /** Flat pictures without a file: every pose shows only its face in the measured skin colour (for the tests). */
@@ -263,7 +390,7 @@ export function plainPictures(): StagePictures {
   const poses = FACE.map((r, n) => {
     const x = Math.floor(r[0]) - 3, y = Math.floor(r[1]) - 3, w = Math.ceil(r[2]) + 3 - x, h = Math.ceil(r[3]) + 3 - y, data = new Uint8Array(w * h * CHANNELS).fill(255);
     for (let i = 0; i < data.length; i += CHANNELS) for (let b = 0; b < 5; b++) for (let c = 0; c < 3; c++) data[i + b * 3 + c] = code(SKIN[n][b][c]);
-    return { x, y, w, h, data };
+    return { x, y, w, h, data, shade: shadeOf(w, h, data), core: coreOf(w, h, data) };
   });
   return { pano: new Uint8ClampedArray(PANO.w * PANO.h * 4), poses };
 }

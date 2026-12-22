@@ -2,18 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { en } from '../src/i18n/en';
 import { NEUTRAL, CONTROL_IDS, DAY, MATRIX, RANGE, clampControl, exposure, knee, referenceSetup, renderCamera, type Controls, type Light } from '../src/simulator/camera';
 import {
-  CRITERIA, LEVELS, LIVE, check, freeExercise, grade, levelById, liveIdeal, liveLight, liveOk, liveStars, measure, setupOf, starsFor, type Exercise,
+  CRITERIA, FOLLOW, LEVELS, LIVE, RUNS, check, followIdeal, followOk, freeExercise, grade, levelById, liveIdeal, liveLight, liveOk, liveStars, measure, measureRect, setupOf, starsFor, type Exercise,
 } from '../src/simulator/levels';
 import { parseProgress, record } from '../src/simulator/progress';
-import { CHART_LIN, GREY_CARD, REGIONS, patchRect, type SceneId } from '../src/simulator/scene';
+import { CHART_LIN, GREY_CARD, REGIONS, patchRect, type Scene } from '../src/simulator/scene';
 import { FULL_RANGE, vectorCounts, waveCounts } from '../src/simulator/scopes';
+import { LAMPS, artistAt, faceRect, falloff, lampAt, lightAt, mixStage, plainPictures, poseAt, skinAt, spotAt, type Lamp } from '../src/simulator/stage';
 import { loadScene } from './simulatorPlates';
 
 const W = 320, H = 180;
-const scenes = { studio: loadScene('studio', 2), window: loadScene('window', 2) };
-const pictureOf = (e: Exercise, c: Controls, light: Light = DAY) => renderCamera(scenes[e.scene], setupOf(e, c, light));
+type Still = 'studio' | 'window';
+const scenes: Record<Still, Scene> = { studio: loadScene('studio', 2), window: loadScene('window', 2) };
+const pictureOf = (e: Exercise, c: Controls, light: Light = DAY) => renderCamera(scenes[e.scene as Still], setupOf(e, c, light));
 const measured = (e: Exercise, c: Controls, light?: Light) => measure(pictureOf(e, c, light), W, H, c.iris);
-const refOf = (id: SceneId, k: number) => measure(renderCamera(scenes[id], referenceSetup(k)), W, H, NEUTRAL.iris);
+const refOf = (id: Exercise['scene'], k: number) => measure(renderCamera(scenes[id as Still], referenceSetup(k)), W, H, NEUTRAL.iris);
 const gradeAt = (e: Exercise, c: Controls) => grade(e.criteria, measured(e, c), refOf(e.scene, e.refKnee));
 
 describe('shading simulator: camera and scene', () => {
@@ -66,7 +68,7 @@ describe('shading simulator: camera and scene', () => {
 });
 
 describe('shading simulator: exercises', () => {
-  const resting = LEVELS.filter((l) => l.id !== 'live');
+  const resting = LEVELS.filter((l) => !RUNS[l.id]);
 
   it.each(resting.map((l) => [l.id, l] as const))('%s: starts unsolved, its solution solves it with its own knobs only', (_id, e) => {
     expect(gradeAt(e, e.start).solved).toBe(false);
@@ -168,6 +170,80 @@ describe('shading simulator: on air', () => {
   it('starts and stays inside the range of the knobs', () => {
     expect(liveLight(0)).toEqual([1, 1, 1]);
     for (let t = 0; t <= LIVE.duration; t++) { const c = liveIdeal(t, e.start); expect(c.iris).toBeGreaterThan(100); expect(c.iris).toBeLessThan(220); }
+  });
+});
+
+describe('shading simulator: followspot on the concert stage', () => {
+  const e = levelById('follow')!, pictures = plainPictures(), scene: Scene = { id: 'stage', w: 640, h: 360, data: new Float32Array(640 * 360 * 3) };
+  const px = new Uint8ClampedArray(640 * 360 * 4), STEP = 0.5;
+  /** The face at time t as the page measures it: mixed picture → camera → area on the face. */
+  const face = (t: number, c: Controls) => measureRect(renderCamera(mixStage(pictures, t, scene), setupOf(e, c), px), 640, 360, faceRect(t));
+  const share = (play: (ideal: Controls, now: Controls, t: number) => Controls) => {
+    let now = { ...e.start }, ok = 0, n = 0;
+    for (let t = 0; t < FOLLOW.duration; t += STEP, n++) {
+      now = play(followIdeal(t, e.start), now, t);
+      const r = followOk(face(t, now));
+      if (r.level && r.neutral) ok++;
+    }
+    return ok / n;
+  };
+
+  it('does not start solved, doing nothing fails, one fixed position fails as well', () => {
+    expect(followOk(face(0, e.start)).level).toBe(false);
+    const idle = share((_i, now) => now), fixed = share(() => followIdeal(0, e.start));
+    expect(liveStars(idle)).toBe(0);
+    expect(liveStars(fixed)).toBe(0);
+  }, 60_000);
+
+  it('riding iris and white after the light passes with full stars', () => {
+    expect(share((ideal) => ideal)).toBeGreaterThan(0.98);
+    for (let t = 0; t <= FOLLOW.duration; t += STEP) {
+      const c = followIdeal(t, e.start);
+      expect(c.iris, `${t}`).toBeGreaterThan(110); expect(c.iris, `${t}`).toBeLessThan(250);
+      for (const id of ['whiteR', 'whiteB'] as const) { expect(c[id], `${id} ${t}`).toBeGreaterThan(70); expect(c[id], `${id} ${t}`).toBeLessThan(186); }
+    }
+  }, 60_000);
+
+  it('a calm player passes: 0.5 s late, one knob at a time, 12 steps per half second', () => {
+    let late = { ...e.start };
+    const s = share((ideal, now) => {
+      const target = late; late = ideal;
+      const next = { ...now }, c = (['iris', 'whiteR', 'whiteB'] as const).reduce((a, b) => (Math.abs(target[b] - now[b]) > Math.abs(target[a] - now[a]) ? b : a));
+      next[c] = now[c] + Math.max(-12, Math.min(12, target[c] - now[c]));
+      return next;
+    });
+    expect(liveStars(s)).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('the artist leaves the followspot, stands in the hole and is caught again', () => {
+    const y = (t: number) => { const [r, g, b] = skinAt(t); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }, times = Array.from({ length: 451 }, (_, i) => i / 10);
+    const gap = times.map((t) => Math.abs(artistAt(t) - spotAt(t)));
+    expect(gap[0]).toBeCloseTo(0, 5);
+    expect(Math.max(...gap)).toBeGreaterThan(0.8);
+    expect(gap.at(-1)!).toBeLessThan(0.1);
+    expect(y(0) / Math.min(...times.map(y))).toBeGreaterThan(2); // more than one stop
+    // the face stays inside the picture
+    for (const t of times) { const r = faceRect(t); expect(r[0], `${t}`).toBeGreaterThan(0.1); expect(r[2], `${t}`).toBeLessThan(0.9); expect(r[2] - r[0]).toBeGreaterThan(0.02); }
+  });
+
+  it('poses: shares add up to 1 and never jump', () => {
+    let last = new Map(poseAt(0));
+    for (let t = 0; t <= FOLLOW.duration; t += 1 / 60) {
+      const p = new Map(poseAt(t));
+      expect([...p.values()].reduce((a, b) => a + b, 0)).toBeCloseTo(1, 6);
+      const change = [...new Set([...p.keys(), ...last.keys()])].reduce((s, k) => s + Math.abs((p.get(k) ?? 0) - (last.get(k) ?? 0)), 0);
+      expect(change, `${t.toFixed(2)}`).toBeLessThan(0.75);
+      last = p;
+    }
+  });
+
+  it('light comes from the lamp table: half at the beam edge, a tenth at the field edge, a lamp more adds up', () => {
+    expect(falloff(0, 12, 24)).toBe(1); expect(falloff(6, 12, 24)).toBeCloseTo(0.5, 9); expect(falloff(12, 12, 24)).toBeCloseTo(0.1, 9);
+    const l: Lamp = { id: 'X', use: 'front', kind: 'par', pos: [1, -6, 6], aim: [1, 0, 1.59], colour: [1, 1, 1], level: 0.5, beam: 14, field: 28 };
+    expect(lampAt(l, l.aim)).toBeCloseTo(0.5, 9);
+    const sum = (x: number, lamps: readonly Lamp[]) => lightAt(x, x, lamps).reduce((s, b) => s + b[1], 0);
+    expect(sum(1, [...LAMPS, l]) - sum(1, LAMPS)).toBeCloseTo(0.5, 6);
+    expect(LAMPS.filter((x) => x.use === 'followspot')).toHaveLength(1);
   });
 });
 

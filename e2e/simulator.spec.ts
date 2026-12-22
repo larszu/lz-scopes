@@ -106,6 +106,26 @@ test('Auf Sendung: die Zeit läuft weiter, während man dreht', async ({ browser
   await ctx.close();
 });
 
+test('Verfolger: das Messfeld geht mit der Person, die Vorführung hält das Gesicht im Ziel', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
+  const page = await ctx.newPage();
+  await page.goto(`${base}simulator.html?view=2d#follow`);
+  const mark = page.locator('.marks i'), left = () => mark.evaluate((el) => parseFloat((el as HTMLElement).style.left));
+  await act(page, 'start');
+  // one stop too dark at the start: not good, whatever the time does
+  await expect(page.locator('.ltime')).toHaveText('noch 43 s');
+  await expect(page.locator('.lstate')).toHaveText('Helligkeit!');
+  await act(page, 'stop');
+  await act(page, 'solve');
+  const at = await left();
+  await expect(page.locator('.ltime')).toHaveText('noch 40 s', { timeout: 30_000 });
+  await expect(page.locator('.lstate')).toHaveText('Passt');
+  expect(Math.abs((await left()) - at)).toBeGreaterThan(3);
+  expect(Number.parseInt((await page.locator('.livebar').innerText()).match(/(\d+) %/)![1])).toBeGreaterThan(90);
+  await page.screenshot({ path: join(SHOTS, 'stage.png') });
+  await ctx.close();
+});
+
 /** Opens the 3D room and waits until the camera stands still. */
 async function enterRoom(page: Page, hash: string) {
   await page.goto(`${base}simulator.html?view=3d&probe${hash}`);

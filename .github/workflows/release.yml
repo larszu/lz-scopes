@@ -338,8 +338,30 @@ jobs:
           done
           exit 1
 
+  simulator:
+    # the shading simulator as one file to pass on: the 3D control room runs from the hard disk
+    needs: draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:simulator
+      - name: Attach to the draft (with retries)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for i in 1 2 3 4 5; do
+            gh release upload "$GITHUB_REF_NAME" dist-simulator/shading-simulator.html --clobber && exit 0
+            sleep $((i * 20))
+          done
+          exit 1
+
   publish:
-    needs: [build, sources]
+    needs: [build, sources, simulator]
     if: startsWith(github.ref, 'refs/tags/v')
     environment: update-signing
     runs-on: ubuntu-latest

@@ -3,12 +3,12 @@
 // here: the scopes are LZ Scopes on the laptop.
 
 import { CanvasTexture, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, PointLight, SRGBColorSpace, SpotLight, Color, CylinderGeometry, type Object3D, type Texture } from 'three';
-import { CREW_AT, DESK, DESKS, FLOOR, ROOMS, SCREENS_AT, STATIONS, WINDOW, type Block, type GameState, type People, type Person, type RegiePart, type V3 } from '../contract';
+import { CREW_AT, DESK, DESKS, FLOOR, ROOMS, SCREENS_AT, STATIONS, WINDOW, type Block, type GameState, type People, type Person, type RegiePart, type StationId, type V3 } from '../contract';
 import { Kit, dice } from '../kit';
 
 const m4 = new Matrix4(), F = FLOOR, R = ROOMS.regie, P = ROOMS.passage, H = R.h;
 type FlatScreen = 'wallL' | 'wallR' | 'pvw' | 'pgm' | 'shading' | 'clock';
-export interface Regie extends RegiePart { readonly crew: Record<'director' | 'sound', Person>; readonly screens: Record<FlatScreen, Object3D> }
+export interface Regie extends RegiePart { /** the player sits down here, null = got up */ seat(at: StationId | null): void; readonly crew: Record<'director' | 'sound', Person>; readonly screens: Record<FlatScreen, Object3D> }
 export interface RegieOptions { people: People; env?: Texture | null; /** text on the sign over the wall and the door */ sign: { air: string; off: string } }
 
 /** Fronts of the machines in a rack: plates, keys, displays – drawn, not named after anybody. */
@@ -78,16 +78,17 @@ export function createRegie({ people, env = null, sign }: RegieOptions): Regie {
   });
   kit.shade(90, 210, X0 + 40, F, -54, 0, 0.7); block(X0, X0 + 84, -156, 46, 206);
   // chairs, also those that wait for the player; a plant and a sofa at the back
-  const chair = (x: number, z: number, yaw: number) => {
+  const chair = (x: number, z: number, yaw: number, kit: Kit) => {
     const put = (mat: string, w: number, h: number, d: number, dx: number, y: number, dz: number, r = 0, tilt = 0) => kit.box(mat, w, h, d, x + Math.cos(yaw) * dx + Math.sin(yaw) * dz, y, z - Math.sin(yaw) * dx + Math.cos(yaw) * dz, { r, turn: yaw, tilt });
     put('seat', 48, 8, 46, 0, F + 43, 0, 3.6); put('seat', 44, 52, 7, 0, F + 58, 25, 3.2, 0.12); for (const s of [-1, 1]) { put('black', 5, 3, 26, s * 28, F + 66, 2, 1.4); put('metal', 2.4, 20, 3, s * 27, F + 47, 5); }
     kit.rod('metal', 2.6, 2.6, 34, x, F + 9, z); for (let k = 0; k < 5; k++) { const a = yaw + (k * 2 * Math.PI) / 5; kit.bar('black', 1.7, [x, F + 9, z], [x + Math.sin(a) * 30, F + 5.4, z + Math.cos(a) * 30]).rod('black', 2.6, 2.6, 5, x + Math.sin(a) * 30, F, z + Math.cos(a) * 30, 12); } kit.shade(52, 52, x, F, z);
   };
-  chair(CREW_AT.director.p[0], CREW_AT.director.p[2] + 2, 0); chair(CREW_AT.sound.p[0], CREW_AT.sound.p[2] + 2, 0); block(-168, -112, -62, -6, 100); block(112, 168, -62, -6, 100);
-  // the two chairs of the player roll with them: see seatAt()
+  chair(CREW_AT.director.p[0], CREW_AT.director.p[2] + 2, 0, kit); chair(CREW_AT.sound.p[0], CREW_AT.sound.p[2] + 2, 0, kit); block(-168, -112, -62, -6, 100); block(112, 168, -62, -6, 100);
   kit.box('seat', 190, 26, 78, -170, F + 16, Z1 - 58, { r: 8 }).box('seat', 190, 46, 20, -170, F + 34, Z1 - 26, { r: 8 }); for (const s of [-1, 1]) kit.box('seat', 18, 36, 78, -170 + s * 96, F + 18, Z1 - 58, { r: 7 }); kit.shade(220, 88, -170, F, Z1 - 56, 0, 0.7); block(-276, -64, Z1 - 100, Z1, 80);
   kit.rod('pot', 17, 22, 36, 268, F, 296, 28).shade(50, 50, 268, F, 296); { const r = dice(3); for (let i = 0; i < 60; i++) { const a = 6.28 * r(), h = 40 + 110 * r(), o = 10 + 26 * r(); m4.makeScale(9 + 6 * r(), 1.2, 3.6 + r()).premultiply(new Matrix4().makeRotationZ(0.8 * (r() - 0.25))).premultiply(new Matrix4().makeRotationY(a)).setPosition(268 + Math.cos(a) * o, F + h, 296 - Math.sin(a) * o); kit.add('green', new CylinderGeometry(1, 1, 1, 8), m4); } } block(240, 296, 270, 330, 60);
   kit.build();
+  // two chairs wait for the player and roll to the place where they work
+  const rest = { front: [0, -34], back: [0, 186] } as const, seats = Object.fromEntries((['front', 'back'] as const).map((n) => { const c = new Kit(env, 0.4); c.mat('seat', 0x2c343b, 'fabric', 0.95); c.mat('metal', 0x7d8289, 'plain', 0.35, 0.8); c.mat('black', 0x111214, 'plain', 0.6); chair(0, 0, 0, c); c.build(); c.root.position.set(rest[n][0], 0, rest[n][1]); root.add(c.root); bin.push(c); return [n, c.root]; })) as Record<'front' | 'back', Group>; let sits: StationId | null = null;
 
   // glass of the window: a breath of reflection
   const glass = new MeshStandardMaterial({ color: 0x9fb4c0, transparent: true, opacity: 0.07, roughness: 0.04, metalness: 0.1, envMap: env, envMapIntensity: 1.1, depthWrite: false }), pane = new Mesh(new PlaneGeometry(w1 - w0, y1 - y0), glass); pane.rotation.y = -Math.PI / 2; pane.position.set(X1 + 5, (y0 + y1) / 2, (w0 + w1) / 2); root.add(pane); bin.push(glass, pane.geometry);
@@ -113,10 +114,11 @@ export function createRegie({ people, env = null, sign }: RegieOptions): Regie {
 
   // crew
   const crew = { director: people.spawn('director'), sound: people.spawn('sound') }; for (const w of ['director', 'sound'] as const) { const { p, yaw } = CREW_AT[w]; crew[w].root.position.set(p[0], p[1], p[2]); crew[w].root.rotation.y = yaw; crew[w].pose('sit'); root.add(crew[w].root); }
-  let t = 0, blink = 0; void STATIONS; const extra = new Group(); root.add(extra);
+  let t = 0, blink = 0;
   return {
-    root, blocks, touch: [], screens, crew,
+    root, blocks, touch: [], screens, crew, seat(at) { sits = at; },
     update(dt, s: Readonly<GameState>) {
+      const k = 1 - Math.exp(-dt * 7); for (const n of ['front', 'back'] as const) { const on = sits && sits !== 'wall' && (sits === 'mixer') === (n === 'front') ? STATIONS[sits].body : null, g = seats[n]; g.position.x += ((on ? on.p[0] : rest[n][0]) - g.position.x) * k; g.position.z += ((on ? on.p[2] + 2 : rest[n][1]) - g.position.z) * k; g.rotation.y += ((on?.yaw ?? 0.35) - g.rotation.y) * k; }
       t += dt; signs(s.studio.air); red.intensity = s.studio.air ? 2600 : 0;
       if (t - blink > 0.09) { blink = t; for (let i = 0; i < N; i++) if (rate[i]) leds.setColorAt(i, tint.copy(base[i]).multiplyScalar(Math.sin(t * rate[i] * 3 + i * 7) > 0.1 ? 1 : 0.08)); leds.instanceColor!.needsUpdate = true; }
       // the director watches the wall, now and then the preview

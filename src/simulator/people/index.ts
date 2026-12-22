@@ -72,6 +72,9 @@ class Figure implements Person {
   lookAt(p: V3 | null) { this.look = p ? (this.look ?? new Vector3()).set(p[0], p[1], p[2]) : null; }
   speaking(on: boolean) { this.wantTalk = on; }
   reach(side: 'l' | 'r', p: V3 | null) { const h = this.hands[side]; h.want = p ? (h.want ?? new Vector3()).set(p[0], p[1], p[2]) : null; }
+  /** Without head, for the view out of the own eyes. */
+  headless(on: boolean) { if (on === this.noHead) return; this.noHead = on; const l = this.mesh.material as MeshStandardMaterial[]; this.full ??= l; this.mesh.material = on ? this.full.map((m, i) => { if (!/head|hair|opacity|glasses/.test(DATA.people[this.role].groups[i][0])) return m; const c = m.clone(); c.visible = false; return c; }) : this.full; this.mesh.castShadow = !on; }
+  private noHead = false; private full: MeshStandardMaterial[] | null = null;
   layers(mask: number) { this.root.traverse((o) => { o.layers.mask = mask; }); }
 
   update(dt: number) {

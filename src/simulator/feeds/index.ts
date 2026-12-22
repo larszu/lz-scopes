@@ -144,8 +144,9 @@ export function createFeeds({ renderer, scene, cams, footage = null, concert = n
       const waiting = CAMS.map((c) => ({ c, late: now - (drawn.get(c) ?? -1) - (need.has(c) ? RATE : SLOW * 1.5) })).filter((x) => x.late > -0.004).sort((a, b) => b.late - a.late);
       waiting.slice(0, 2).forEach(({ c }, i) => { drawn.set(c, now); renderer.shadowMap.autoUpdate = i === 0 && keep.shadows; shoot(c, s, now); });
       renderer.shadowMap.autoUpdate = keep.shadows;
-      if (footage && need.has('line1') && due('line1', now, RATE)) { footage.update(now); ccu(CLEAN, footage.texture, out.get('line1')!, filmCode()); }
-      if (need.has('line2') && due('line2', now, SLOW)) { const h = hallNow(now); if (h) ccu(CLEAN, h, out.get('line2')!); }
+      // the wall shows both lines all the time, only slower while they are not switched anywhere
+      if (footage && due('line1', now, need.has('line1') ? RATE : 0.2)) { footage.update(now); ccu(CLEAN, footage.texture, out.get('line1')!, filmCode()); }
+      if (due('line2', now, need.has('line2') ? SLOW : 0.24)) { const h = hallNow(now); if (h) ccu(CLEAN, h, out.get('line2')!); }
       if (due('mix', now, 1 / 50)) {
         for (const bus of ['pgm', 'pvw', 'clean'] as const) if (need.has(bus)) mixed(bus, s);
         if (need.has('split')) { const n = splitMat.uniforms; n.uA.value = source(s.split.a); n.uB.value = source(s.split.b); n.uAt.value = s.split.at; pass(splitMat, out.get('split')!); }

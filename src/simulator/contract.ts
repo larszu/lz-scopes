@@ -75,11 +75,11 @@ export type ScreenName = keyof typeof SCREENS_AT;
 
 /** Places where the player sits or stands to work: the body, and the eye with what it looks at. */
 export const STATIONS = {
-  shading: { body: { p: [0, FLOOR, 188], yaw: 0 }, eye: [0, 44, 172], at: [0, 8, 70], fov: 52, seated: true },
-  rcp: { body: { p: [0, FLOOR, 188], yaw: 0 }, eye: [0, 46, 138], at: [0, 0, 96], fov: 46, seated: true },
-  router: { body: { p: [-80, FLOOR, 176], yaw: 0.2 }, eye: [-74, 40, 138], at: [-88, 4, 96], fov: 40, seated: true },
-  laptop: { body: { p: [76, FLOOR, 180], yaw: -0.2 }, eye: [78.4, 18, 114], at: [89, 8, 83.8], fov: 41, seated: true },
-  mixer: { body: { p: [0, FLOOR, -34], yaw: 0 }, eye: [0, 52, -62], at: [0, 0, -120], fov: 54, seated: true },
+  shading: { body: { p: [0, FLOOR, 172], yaw: 0 }, eye: [0, 52, 158], at: [0, 6, 72], fov: 58, seated: true },
+  rcp: { body: { p: [0, FLOOR, 160], yaw: 0 }, eye: [0, 46, 138], at: [0, 0, 96], fov: 46, seated: true },
+  router: { body: { p: [-72, FLOOR, 162], yaw: 0.2 }, eye: [-74, 40, 138], at: [-88, 4, 96], fov: 40, seated: true },
+  laptop: { body: { p: [72, FLOOR, 164], yaw: -0.2 }, eye: [76.1, 18, 113.2], at: [86.7, 8, 83], fov: 41, seated: true },
+  mixer: { body: { p: [0, FLOOR, -52], yaw: 0 }, eye: [0, 52, -62], at: [0, 0, -120], fov: 54, seated: true },
   wall: { body: { p: [0, FLOOR, -20], yaw: 0 }, eye: [0, 62, -30], at: [0, 32, -292], fov: 58, seated: false },
 } as const;
 export type StationId = keyof typeof STATIONS;
@@ -274,6 +274,8 @@ export interface Person {
   /** a hand goes to a point in the world (a key, a pan bar), null = back to the pose */
   reach(side: 'l' | 'r', p: V3 | null): void;
   layers(mask: number): void;
+  /** without head: for the view out of the own eyes */
+  headless(on: boolean): void;
   update(dt: number): void;
   dispose(): void;
 }

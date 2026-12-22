@@ -1,9 +1,6 @@
-// Shading simulator (simulator.html): a game around the paint model of Touch Shading for practising
-// without a camera. The page keeps the state, draws picture and scopes and shows the exercises; what
+// Shading simulator, the flat exercises (simulator.html?view=2d; the game is game3d.ts): the paint model of
+// Touch Shading for practising without a camera. The page keeps the state, draws picture and scopes and shows the exercises; what
 // counts as solved is decided in levels.ts, the picture is calculated in camera.ts and scene.ts.
-//
-// Two ways to look at the same exercise: the control room in 3D (world.ts, screens.ts) and a flat page
-// with picture, scope and knobs. The flat page is also what a device without WebGL 2 gets.
 
 import '../ui/tokens.css';
 import '../ui/components.css';
@@ -20,31 +17,19 @@ import {
   type Criterion, type Exercise, type Grade, type LevelId, type Run, type ScopeKind,
 } from './levels';
 import { controlName, knobText, makeKnob, type Knob } from './knobs';
-import { makeGame, type Game } from './game';
-import { Pilot } from './pilot';
 import { loadProgress, record, saveProgress } from './progress';
 import { PLATE_H as H, PLATE_W as W, REGIONS, makeScene, type Rect, type Scene, type SceneId } from './scene';
 import { drawScope } from './scopes';
 import { audienceBehind, placeRig } from './rig';
-import { drawScreens } from './screens';
 import { ShowfileError, readShowfile, type ShowRig } from './showfile';
 import { showPanel, type LoadedCameras, type LoadedRig, type Note } from './showpanel';
 import { cutPoses, mixStage, type StagePictures } from './stage';
 import { say, type TalkEvent } from './talk';
-import {
-  MIXER_KEYS, ROUTER_KEYS, keyAt, lamps, measured, newMixer, newRouter, patch, pressMixer, pressRouter, run as runMix, take as takeMix,
-  type Mixer, type Router, type SrcId,
-} from './vision';
-import type { Place, World } from './world';
+import { APP_URL, switchView } from './view';
 import plateStudio from './assets/plate-studio.png?url';
 import plateWindow from './assets/plate-window.png?url';
 import stagePano from './assets/stage.webp?url';
 import stageSpot from './assets/stage-spot.webp?url';
-
-/** Set by vite.simulator.config.ts for the single-file build. */
-declare const __SIM_STANDALONE__: boolean | undefined;
-const STANDALONE = typeof __SIM_STANDALONE__ !== 'undefined' && __SIM_STANDALONE__;
-const APP_URL = STANDALONE ? 'https://larszu.github.io/lz-scopes/' : './index.html';
 
 type View = 'cam1' | 'cam2' | 'split';
 const k = (s: string) => t(`shsim.${s}` as Key);
@@ -55,9 +40,6 @@ let progress = loadProgress();
 let ex: Exercise = LEVELS[0];
 let controls: Controls = { ...ex.start };
 let view: View = 'cam2', scope: ScopeKind = 'wave', loupe = false, ghost = false, wipe = 0.5;
-/** The two devices of the control room: what is on air and where the pictures go. */
-let mixer: Mixer = newMixer(), router: Router = newRouter();
-let mixAnim = 0, mixLast = 0;
 let hintsShown = 0, solutionShown = false;
 let result: Grade | null = null;
 let free = { seed: Date.now() % 1e9, camera: 'B' as 'B' | 'C', scene: 'studio' as SceneId };
@@ -129,137 +111,11 @@ dock.append(actionRow, results);
 const liveBar = h('div', { class: 'livebar', hidden: true });
 const knobs = new Map<ControlId, Knob>();
 
-// ------------------------------------------------------------------ the room in 3D
-
-const VIEW_KEY = 'lz-scopes.simulator.view', EYE_KEY = 'lz-scopes.simulator.eye';
-const wanted = () => { const q = new URLSearchParams(location.search).get('view'); if (q) return q; try { return localStorage.getItem(VIEW_KEY); } catch { return null; } };
-let world: World | null = null, in3d = wanted() !== '2d', worldFailed = false;
-const savedEye = (() => { try { return localStorage.getItem(EYE_KEY); } catch { return null; } })();
-let eyeMode: 'first' | 'third' = savedEye === 'third' ? 'third' : 'first';
-let game: Game | null = null;
-/** The mission whose briefing the player has seen. */
-let briefed = '';
-const roomCanvas = h('canvas', { class: 'world', tabindex: 0, role: 'application', 'aria-label': k('w.room') });
-const roomTip = h('div', { class: 'roomtip', 'aria-hidden': 'true', hidden: true }), roomLoad = h('p', { class: 'roomload', role: 'status' }, k('w.loading'));
-const placeBar = h('div', { class: 'bar2 places' });
-const cross = h('div', { class: 'cross', 'aria-hidden': 'true', hidden: true });
-
-// ------------------------------------------------------------------ the laptop on the desk
-// It runs the real LZ Scopes, not a picture of it: in the app the page next door, as a single file
-// the published one. Nothing is loaded before the lid is opened.
-
-const appFrame = h('iframe', { class: 'lapframe', title: 'LZ Scopes' }) as HTMLIFrameElement;
-const appLoad = button(k('lap.load'), () => { appFrame.src = APP_URL; appBox.classList.add('loaded'); }, { variant: 'primary' });
-const appBox = h('div', { class: 'lapbox', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': k('lap.open') },
-  h('div', { class: 'lapbar' },
-    h('b', null, 'LZ Scopes'), h('span', null, STANDALONE ? k('lap.offline') : k('lap.note')), h('span', { class: 'spacer' }),
-    button(k('lap.close'), () => closeApp(), { attrs: { 'data-act': 'lap-close' } })),
-  h('div', { class: 'lapscreen' }, STANDALONE ? appLoad : null, appFrame));
-function openApp() {
-  if (!STANDALONE && !appFrame.src) { appFrame.src = APP_URL; appBox.classList.add('loaded'); }
-  appBox.hidden = false;
-  if (pilot.on) pilot.stop();
-  world?.hold(true);
-  appBox.querySelector('button')?.focus({ preventScroll: true });
-}
-function closeApp() { appBox.hidden = true; world?.hold(false); roomCanvas.focus({ preventScroll: true }); }
-// over everything: the room sits in its own stacking context, the open laptop must not
-document.body.append(appBox);
-const room = h('section', { class: 'room', 'aria-label': k('w.room') });
 const stage = h('div', { class: 'stage' });
 
-async function startWorld() {
-  if (world || worldFailed) return;
-  try {
-    const { World } = await import('./world');
-    world = new World(roomCanvas, {
-      turn: (c, v) => { turn(c, v); syncKnobs(); game?.knobs(true); },
-      wipe: setWipe,
-      press: (panel, x, y) => pressPanel(panel, x, y),
-      place: () => renderPlaces(),
-      point: (hit) => {
-        roomTip.hidden = !hit;
-        if (!hit) return;
-        roomTip.replaceChildren(...hit.ids.map((c) => h('span', null, controlName(c), ' ', h('b', null, knobText(c, controls[c])))), ...(hit.usable ? [] : [h('span', { class: 'off' }, k('w.unused'))]));
-        roomTip.style.transform = `translate(${Math.round(Math.min(hit.x + 18, room.clientWidth - 190))}px, ${Math.round(Math.max(8, hit.y - 46))}px)`;
-      },
-    });
-    // the tests look into the room and at the two devices from outside
-    if (import.meta.env.DEV || new URLSearchParams(location.search).has('probe')) {
-      Object.assign(window, { simWorld: world, simVision: () => ({ mixer, router, view, free: !running() }) });
-    }
-    layoutWorld();
-    world.setEye(eyeMode);
-    await world.load();
-    roomLoad.hidden = true;
-    world.setUsable(ex.controls);
-    invalidate();
-  } catch (e) {
-    console.warn('3D room not available:', e);
-    world?.dispose(); world = null; worldFailed = true;
-    set3d(false, false);
-  }
-}
-function set3d(on: boolean, keep = true) {
-  if (!on) pilot.stop();
-  in3d = on;
-  if (keep) try { localStorage.setItem(VIEW_KEY, on ? '3d' : '2d'); } catch { /* private mode */ }
-  build(); renderAll();
-  if (on) void startWorld();
-}
-/** The room fills the window. */
-function layoutWorld() {
-  if (!in3d || !world) return;
-  const r = room.getBoundingClientRect();
-  // nothing covers the room any more: the whole canvas is the picture
-  world.resize(r.width, r.height, 0, 0, 0);
-  cross.style.transform = `translate(${Math.round(world.centre.x)}px, ${Math.round(world.centre.y)}px)`;
-}
-const PLACE_KEYS: [string, Place][] = [['4', 'seat'], ['5', 'monitor'], ['6', 'scopes'], ['7', 'panel'], ['8', 'mixer'], ['9', 'router'], ['0', 'laptop'], ['', 'room']];
-function renderPlaces() {
-  keepFocus(placeBar, () => placeBar.replaceChildren(segmented(world?.place ?? 'seat', PLACE_KEYS.map(([key, p]) => [p, k(`w.p.${p}`), key ? `${k(`w.p.${p}`)} (${key})` : k(`w.p.${p}`)] as const), (p) => world?.go(p as Place), k('w.places')),
-    button(k('g.walk'), () => pilot.toggle(), { pressed: pilot.on, title: k('g.walkTitle'), attrs: { 'data-act': 'walk' } }),
-    segmented(eyeMode, [['first', k('g.first'), k('g.firstTitle')], ['third', k('g.third'), k('g.thirdTitle')]], (m) => setEye(m as 'first' | 'third'), k('g.eye'))));
-}
-/** First person or over the shoulder; picking it starts walking, because that is where it shows. */
-function setEye(m: 'first' | 'third') {
-  eyeMode = m;
-  try { localStorage.setItem(EYE_KEY, m); } catch { /* private mode */ }
-  world?.setEye(m);
-  if (!pilot.on) pilot.start();
-  renderPlaces();
-}
-
-/** Walking with keyboard and mouse or a gamepad. */
-const VIEWS: View[] = ['cam1', 'cam2', 'split'], SCOPES: ScopeKind[] = ['wave', 'parade', 'vector'];
-const pilot = new Pilot(roomCanvas, {
-  world: () => (in3d && roomLoad.hidden ? world : null), values: () => controls, usable: () => ex.controls,
-  turn: (c, v) => { turn(c, v); syncKnobs(); },
-  nextView: () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % 3]), setCam: (n) => setView(n === 1 ? 'cam1' : 'cam2'),
-  nextScope: () => setScope(SCOPES[(SCOPES.indexOf(scope) + 1) % 3]), loupe: () => { loupe = !loupe; renderBars(); invalidate(); },
-  // Esc while walking: the game pauses and keeps the player where they stand
-  menu: () => { if (!game) return false; game.escape(); return true; },
-  waiting: () => !!game?.open, confirm: () => game?.confirm(),
-  check: () => actionRow.querySelector<HTMLButtonElement>('.btn-primary, .primary, [data-act="next"], [data-act="check"], [data-act="start"]')?.click(), hint: () => { if (ex.hints && !running()) showHint(); },
-  eye: (m) => { eyeMode = m; try { localStorage.setItem(EYE_KEY, m); } catch { /* private mode */ } renderPlaces(); },
-  press: (panel, x, y) => pressPanel(panel, x, y),
-  state: (on) => { cross.hidden = !on; roomTip.hidden = true; room.classList.toggle('walking', on); renderPlaces(); layoutWorld(); },
-  target: (a, held) => {
-    const ids = held ? [held] : a?.use.length ? a.use : a?.ids ?? [], screen = !held && a?.screen;
-    cross.classList.toggle('on', !!(held || a?.use.length)); cross.classList.toggle('held', !!held);
-    const what = screen === 'laptop' ? k('lap.use')
-      : screen === 'monitor' || screen === 'wave' || screen === 'vector' || screen === 'multiview' ? k(`g.${screen === 'vector' ? 'wave' : screen}`) : '';
-    roomTip.hidden = !ids.length && !what;
-    if (roomTip.hidden || !world) return;
-    roomTip.replaceChildren(...ids.map((c) => h('span', null, controlName(c), ' ', h('b', null, knobText(c, controls[c])))), ...(what ? [h('span', null, what)] : []),
-      ...(ids.length && !held && !a?.use.length ? [h('span', { class: 'off' }, k('w.unused'))] : []));
-    roomTip.style.transform = `translate(${Math.round(world.centre.x + 22)}px, ${Math.round(world.centre.y - 18)}px)`;
-  },
-});
-
-/** Language, flat view and the way to the app: in the game they live in the pause menu. */
+/** Back to the game, language and the way to the app. */
 const settingsRow = (): Kid => [
-  !worldFailed && segmented(in3d ? '3d' : '2d', [['3d', '3D', k('w.to3d')], ['2d', '2D', k('w.to2d')]], (v) => set3d(v === '3d'), k('w.mode')),
+  button(k('w.to3d'), () => switchView('3d'), { attrs: { 'data-act': 'to3d' } }),
   segmented(lang(), LANGS.map((l) => [l, l.toUpperCase(), LANG_NAMES[l]] as const), (l) => setLangPref(l as Lang), k('lang')),
   h('a', { class: 'toapp', href: APP_URL }, k('toApp')),
 ];
@@ -268,22 +124,6 @@ function build() {
   document.title = `${k('title')} · LZ Scopes`;
   neutralInterface({});
   const sim = document.getElementById('sim')!;
-  world?.hold(false); // the flat view may be picked in the pause menu, which holds the room
-  if (in3d) {
-    // the game: the room fills the screen, the rest is a head-up display (game.ts)
-    room.replaceChildren(roomCanvas, roomLoad, cross);
-    stage.replaceChildren(room);
-    game = makeGame({
-      room: stage, tip: roomTip, missions: levelBar, task, panel, show: showBox, places: placeBar,
-      bars: [viewBar, scopeBar], help, dock, settings: settingsRow,
-    }, {
-      stopped: (on) => { pilot.freeze(on); world?.hold(on); if (!on) roomCanvas.focus({ preventScroll: true }); },
-      go: () => roomCanvas.focus({ preventScroll: true }),
-      ready: () => readyButton()?.click(),
-    });
-    sim.replaceChildren(game.el);
-  } else {
-    game = null;
     sim.replaceChildren(
       h('header', { class: 'top' },
         h('img', { class: 'signet', src: SIGNET, alt: 'LZ' }),
@@ -292,13 +132,10 @@ function build() {
       levelBar,
       h('main', null, h('section', { class: 'side' }, task, talkBox, dock, showBox), stage, h('div', { class: 'below' }, explain, panel, help())));
     stage.replaceChildren(h('section', { class: 'box', 'aria-label': k('view') }, viewBar, picBox), h('section', { class: 'box', 'aria-label': k('scope') }, scopeBar, scopeCanvas), liveBar);
-  }
-  sim.classList.toggle('w3d', in3d);
-  layoutWorld();
 }
 const help = () => h('details', { class: 'disclosure keys' }, h('summary', null, k('keys')),
-  h('p', null, k('keysText')), h('p', null, KEYS.filter(([key]) => !in3d || key !== 'S').map(([key, c]) => [h('kbd', null, key.length > 1 ? `${k('shiftKey')} ${key.slice(1)}` : key), ` ${controlName(c)}  `])),
-  h('p', null, k(in3d ? 'g2.keysView' : 'keysView')), in3d && h('p', null, k('w.keys')), in3d && h('p', null, k('g.keys')), in3d && h('p', null, k('g.pad')), h('p', null, k('centreHint')), h('p', { class: 'hint note' }, k('note')));
+  h('p', null, k('keysText')), h('p', null, KEYS.map(([key, c]) => [h('kbd', null, key.length > 1 ? `${k('shiftKey')} ${key.slice(1)}` : key), ` ${controlName(c)}  `])),
+  h('p', null, k('keysView')), h('p', null, k('centreHint')), h('p', { class: 'hint note' }, k('note')));
 
 /** Letters that pick a knob; '^X' = with Shift. */
 const KEYS: [string, ControlId][] = [
@@ -326,7 +163,7 @@ function renderLevels() {
 function renderShow() {
   showBox.hidden = ex.id !== 'follow';
   if (showBox.hidden) return;
-  showBox.replaceChildren(showPanel({ rig, cameras, notes }, { load: showPicker.pick, turn: () => { if (rig) { useRig(rig.file, rig.rig, !rig.turned); open('follow', true); } }, reset: resetShow, pick: pickCamera }));
+  showBox.replaceChildren(showPanel({ rig, cameras, notes }, { load: showPicker.pick, turn: () => { if (rig) { useRig(rig.file, rig.rig, !rig.turned); open('follow'); } }, reset: resetShow, pick: pickCamera }));
 }
 
 function renderTask() {
@@ -342,8 +179,8 @@ function renderTask() {
         h('li', null, ex.id === 'follow' ? k('follow.goalTone') : t('shsim.live.goalNeutral', { tol: LIVE.neutral })),
         scored() && h('li', null, t('shsim.live.need', { n: LIVE.pass * 100 })))),
     ...(ex.id === 'free' ? [h('div', { class: 'freeopts' },
-      field(k('freeCam'), select(free.camera, [['B', k('makeB')], ['C', k('makeC')]], (v) => { free.camera = v as 'B' | 'C'; open('free', true); }, k('freeCam'))),
-      field(k('freeScene'), select(free.scene, [['studio', k('sceneStudio')], ['window', k('sceneWindow')]], (v) => { free.scene = v as SceneId; open('free', true); }, k('freeScene'))))] : []));
+      field(k('freeCam'), select(free.camera, [['B', k('makeB')], ['C', k('makeC')]], (v) => { free.camera = v as 'B' | 'C'; open('free'); }, k('freeCam'))),
+      field(k('freeScene'), select(free.scene, [['studio', k('sceneStudio')], ['window', k('sceneWindow')]], (v) => { free.scene = v as SceneId; open('free'); }, k('freeScene'))))] : []));
 }
 
 const unit = (c: Criterion, v: number, digits?: number) => `${num(Math.abs(v) < 0.05 ? 0 : v, digits).replace('-', '−')}${c.unit === '%' ? ' %' : c.unit}`;
@@ -388,7 +225,7 @@ function renderDock() {
     parts.push(h('div', { class: ['verdict', result.solved && 'win'] },
       h('b', null, result.solved ? k('result.solved') : t('shsim.result.some', { ok: result.ok, of: result.results.length })),
       result.solved && !isFree && !solutionShown && starRow(stars),
-      h('span', { class: 'score' }, t('shsim.result.score', { n: result.score })),
+      !isFree && h('span', { class: 'score' }, t('shsim.result.score', { n: result.score })),
       result.solved && solutionShown && !isFree && h('p', null, k('result.noStars')),
       result.solved && !isFree && h('p', { class: 'learn' }, k(`l.${ex.id}.learn`))),
     resultTable(result),
@@ -401,11 +238,7 @@ function renderDock() {
   results.replaceChildren(...(parts.flat().filter(Boolean) as Node[]));
   keepFocus(actionRow, () => actionRow.replaceChildren(...(actions as Node[])));
   results.scrollTop = 0;
-  game?.ready(readyButton()?.textContent ?? null);
 }
-/** The button in the dock that starts the show or reports ready; the game presses it for the player. */
-const readyButton = () => actionRow.querySelector<HTMLButtonElement>('[data-act="start"], [data-act="check"]');
-
 let solutionFrom: Controls = NEUTRAL;
 function solutionBox() {
   if (run()) return h('div', { class: 'sol' }, h('b', null, k('sol.title')), h('p', null, k('sol.live')));
@@ -448,47 +281,12 @@ function renderBars() {
 }
 const titled = (camera: string, c: 0 | 1) => (cameraName(c) ? `${camera} · ${cameraName(c)}` : camera);
 const renderMarks = () => marks.replaceChildren(...focusRects().map((r) => h('i', { style: { left: `${r[0] * 100}%`, top: `${r[1] * 100}%`, width: `${(r[2] - r[0]) * 100}%`, height: `${(r[3] - r[1]) * 100}%` } })));
-const setView = (v: View) => { view = v; router = patch(router, 'scope', v); renderBars(); invalidate(); };
-/** The instruments measure what the router puts on them; a bus follows the mixer. */
-function followRouter() {
-  const m = measured(router, mixer);
-  if (m !== view) { view = m; renderBars(); }
-  invalidate();
-}
-/** A key on one of the two panels in the room, or the laptop. While the show runs, the director has the mixer. */
-function pressPanel(panel: 'mixer' | 'router' | 'laptop', x: number, y: number) {
-  if (panel === 'laptop') { openApp(); return; }
-  const key = keyAt(panel === 'mixer' ? MIXER_KEYS : ROUTER_KEYS, x, y);
-  if (!key) return;
-  if (panel === 'router') router = pressRouter(router, key);
-  else if (running()) return;
-  else { mixer = pressMixer(mixer, key); runMixer(); }
-  followRouter();
-}
-/** Lets a dissolve run; it is the only thing on the mixer that moves by itself. */
-function runMixer() {
-  if (!mixer.going || mixAnim) return;
-  mixLast = performance.now();
-  const step = (now: number) => {
-    mixer = runMix(mixer, Math.max(0, Math.min(0.1, (now - mixLast) / 1000)));
-    mixLast = now;
-    mixAnim = mixer.going ? requestAnimationFrame(step) : 0;
-    followRouter();
-  };
-  mixAnim = requestAnimationFrame(step);
-}
-/** What the director does at the panel: takes a camera on air. */
-function director(to: SrcId) {
-  if (mixer.pgm === to) return;
-  mixer = takeMix(mixer.pvw === to ? mixer : { ...mixer, pvw: to });
-  runMixer(); followRouter();
-}
+const setView = (v: View) => { view = v; renderBars(); invalidate(); };
 const setScope = (s: ScopeKind) => { scope = s; renderBars(); invalidate(); };
 
 // ------------------------------------------------------------------ actions
 
-/** `stay`: something in the pause menu changed the exercise, so the menu stays where it is. */
-function open(id: string, stay = false) {
+function open(id: string) {
   cancelAnimationFrame(anim); anim = 0;
   live = null;
   ex = id === 'free' ? freeExercise(free.seed, free.camera, free.scene) : levelById(id) ?? LEVELS[0];
@@ -497,30 +295,10 @@ function open(id: string, stay = false) {
   view = 'cam2'; scope = ex.scope; ghost = ex.ghost; loupe = !!ex.loupe;
   try { history.replaceState(null, '', `#${ex.id}`); } catch { /* file:// in some browsers */ }
   air.hidden = true; liveBar.hidden = true;
-  world?.setUsable(ex.controls);
-  if (world && world.place !== 'seat') world.go('seat');
   renderAll();
-  if (!stay) {
-    game?.resume();
-    // trying again is not a new mission: no second briefing
-    if (briefed !== ex.id) game?.brief(missionNow());
-  }
-  briefed = ex.id;
   talk(ex.id === 'free' ? { kind: 'free' } : { kind: 'job', task: k(`l.${ex.id}.name`) });
 }
-function renderAll() { renderLevels(); renderTask(); renderShow(); renderDock(); renderPanel(); renderBars(); renderPlaces(); renderMission(); layoutWorld(); invalidate(); }
-
-/** The mission as the head-up display shows it: number, name, stars and the one line of the goal. */
-function missionNow() {
-  const no = LEVELS.findIndex((l) => l.id === ex.id) + 1;
-  return {
-    no, name: no ? k(`l.${ex.id}.name`) : k('free'),
-    goal: t(`shsim.l.${ex.id}.goal` as Key, { s: runTime() }),
-    story: k(ex.id === 'follow' && rig ? 'show.story' : `l.${ex.id}.story`),
-    stars: progress[ex.id as LevelId]?.stars ?? 0,
-  };
-}
-const renderMission = () => game?.mission(missionNow());
+function renderAll() { renderLevels(); renderTask(); renderShow(); renderDock(); renderPanel(); renderBars(); invalidate(); }
 
 function turn(c: ControlId, v: number) {
   controls = { ...controls, [c]: v };
@@ -543,8 +321,6 @@ function check() {
     saveProgress(progress); renderLevels();
   }
   renderDock();
-  // in the game a try ends with a screen of its own, as a mission does
-  game?.debrief(solutionShown ? k('sol.title') : k(result.solved ? 'g2.done' : 'g2.notYet'), result.solved && !solutionShown);
   if (!solutionShown || result.solved) talk(result.solved ? { kind: 'done' } : { kind: 'again', crit: offTarget() });
 }
 
@@ -552,7 +328,6 @@ function showHint() {
   // folded away on a narrow screen: show the known hints again before spending the next one
   if (!(hintsShown && getComputedStyle(results).display === 'none')) hintsShown = Math.min(ex.hints, hintsShown + 1);
   renderDock();
-  game?.debrief(k('hint'), false);
   talk({ kind: 'asked' });
 }
 
@@ -560,7 +335,6 @@ function showHint() {
 function solve() {
   if (anim) return;
   solutionFrom = { ...controls }; solutionShown = true; result = null;
-  game?.resume(); // the player watches the knobs run
   talk({ kind: 'shown' });
   if (run()) { startLive(true); return; }
   renderDock();
@@ -576,11 +350,10 @@ function solve() {
 }
 
 function startLive(demo: boolean) {
-  game?.resume();
   controls = { ...ex.start }; syncKnobs();
   live = { t: 0, good: 0, last: performance.now(), demo, done: false, level: true, neutral: true };
   if (!demo) solutionShown = false;
-  setView('cam2'); director('cam2'); air.hidden = false; liveBar.hidden = false;
+  setView('cam2'); air.hidden = false; liveBar.hidden = false;
   if (!demo) talk({ kind: 'air' });
   renderBars(); renderDock();
   // phone: picture and scope stick to the top, so scroll until the knobs lie right below them
@@ -591,8 +364,8 @@ function startLive(demo: boolean) {
 function liveStep(now: number) {
   const l = live, r = run();
   if (!l || l.done || !r) return;
-  // the time starts with the first picture and stands still while the game is paused
-  if (!sceneOf(ex.scene) || game?.open) { l.last = now; anim = requestAnimationFrame(liveStep); return; }
+  // the time starts with the first picture
+  if (!sceneOf(ex.scene)) { l.last = now; anim = requestAnimationFrame(liveStep); return; }
   // a hidden tab or a slow frame does not run away from the player
   const dt = Math.max(0, Math.min(0.1, (now - l.last) / 1000));
   l.last = now; l.t = Math.min(runTime(), l.t + dt);
@@ -602,14 +375,13 @@ function liveStep(now: number) {
   l.level = ok.level; l.neutral = ok.neutral;
   if (ok.level && ok.neutral) l.good += dt;
   if (l.t >= runTime()) {
-    l.done = true; anim = 0; air.hidden = true; director('cam1');
+    l.done = true; anim = 0; air.hidden = true;
     if (!l.demo) talk({ kind: 'off', good: runStars() > 0 });
     if (!l.demo) {
       const share = l.good / runTime();
       if (runStars()) { progress = record(progress, ex.id as LevelId, { stars: runStars(), score: Math.round(share * 100) }); saveProgress(progress); renderLevels(); }
     }
     renderDock();
-    game?.debrief(l.demo ? k('live.done') : k(runStars() ? 'g2.done' : 'g2.notYet'), !l.demo && runStars() > 0);
   } else anim = requestAnimationFrame(liveStep);
   renderLiveBar();
 }
@@ -617,13 +389,7 @@ function liveStep(now: number) {
 const liveFill = h('i'), liveTime = h('span', { class: 'ltime' }), liveShare = h('span'), liveState = h('span', { class: 'lstate' });
 liveBar.append(liveState, liveTime, liveShare, h('div', { class: 'ltrack' }, liveFill));
 function renderLiveBar() {
-  if (!live) { game?.air(null); return; }
-  game?.air(live.done ? null : {
-    time: t('shsim.live.time', { s: Math.ceil(runTime() - live.t) }),
-    share: live.t ? Math.min(1, live.good / live.t) : 1,
-    state: k(live.level ? (live.neutral ? 'live.good' : 'live.neutral') : 'live.level'),
-    good: live.level && live.neutral,
-  });
+  if (!live) return;
   liveFill.style.width = `${(live.t / runTime()) * 100}%`;
   liveTime.textContent = t('shsim.live.time', { s: Math.ceil(runTime() - live.t) });
   liveShare.textContent = t('shsim.live.share', { n: live.t ? Math.min(100, Math.round((live.good / live.t) * 100)) : 100 });
@@ -643,14 +409,13 @@ function useRig(file: string, data: ShowRig, turned: boolean) {
   rig = { file, rig: data, turned, stage: placed, fair: followFair(placed.lamps), run: followRun(placed.lamps) };
   stageT = -1;
 }
-function resetShow() { loading++; rig = null; cameras = null; notes = []; stageT = -1; open('follow', true); }
+function resetShow() { loading++; rig = null; cameras = null; notes = []; stageT = -1; open('follow'); }
 function pickCamera(c: 0 | 1, at: number) { if (cameras) { cameras.pick[c] = at; renderBars(); invalidate(); } }
 
 /** Reads the files one after the other in this page; nothing is sent anywhere. */
 async function loadShow(files: File[]) {
   const mine = ++loading, found: Note[] = [];
-  notes = [{ busy: true }]; open('follow', true);
-  game?.pause(); // what was found in the file stands in the pause menu
+  notes = [{ busy: true }]; open('follow');
   for (const f of files.slice(0, 8)) {
     let note: Note | null = null;
     try {
@@ -667,7 +432,7 @@ async function loadShow(files: File[]) {
     if (note) found.push(note);
   }
   if (mine !== loading) return;
-  notes = found; open('follow', true);
+  notes = found; open('follow');
 }
 
 // ------------------------------------------------------------------ talkback
@@ -685,7 +450,6 @@ function talk(e: TalkEvent) {
   talkBox.classList.remove('fresh'); void talkBox.offsetWidth; talkBox.classList.add('fresh');
   clearTimeout(talkTimer);
   talkTimer = window.setTimeout(() => { talkBox.hidden = true; }, 14_000);
-  game?.say(k('talk.who'), t(line.key, line.values));
 }
 /** What the director grumbles about: the first thing that is not in range yet. */
 function offTarget(): string {
@@ -705,14 +469,16 @@ document.addEventListener('drop', (e) => { if (!withFiles(e)) return; e.preventD
 let pending = 0;
 function invalidate() { if (!pending) pending = requestAnimationFrame(() => { pending = 0; render(); }); }
 
+/** Camera 1 of a run is only drawn new for every third picture where nobody looks at it. */
+let frameNo = 0;
 function render() {
   const s = sceneOf(ex.scene), key = `${ex.scene}:${ex.refKnee}`;
   if (!s) return; // the pictures are still loading
   const moving = run()?.focus;
   if (moving) {
     // camera 1 stands next to camera 2 and is ridden right; where only the multiview shows it, every third picture is enough
-    if (!in3d) renderMarks();
-    if (!running() || view !== 'cam2' || ghost || frameNo % 3 === 0) renderCamera(s, { ...referenceSetup(ex.refKnee), controls: run()!.ideal(live?.t ?? 0, { ...NEUTRAL, knee: ex.refKnee }) }, px1);
+    renderMarks();
+    if (!running() || view !== 'cam2' || ghost || frameNo++ % 3 === 0) renderCamera(s, { ...referenceSetup(ex.refKnee), controls: run()!.ideal(live?.t ?? 0, { ...NEUTRAL, knee: ex.refKnee }) }, px1);
     refKey = '';
   } else if (key !== refKey) { renderCamera(s, referenceSetup(ex.refKnee), px1); refKey = key; }
   renderCamera(s, setupOf(ex, controls, light()), px2);
@@ -724,32 +490,8 @@ function render() {
     for (let y = 0; y < H; y++) shown.set(px1.subarray(y * W * 4, y * W * 4 + n), y * W * 4);
     out = shown;
   }
-  if (in3d) { if (world) renderRoom(out); return; }
   picture.getContext('2d')!.putImageData(new ImageData(out as Uint8ClampedArray<ArrayBuffer>, W, H), 0, 0);
   drawScope(scopeCanvas, out, W, H, { kind: scope, loupe, ghost: ghost && view !== 'cam1' ? px1 : null, focus: focusRects() });
-}
-
-let frameNo = 0;
-/** What the multiview shows large of both cameras: the chart, on the stage the face. */
-function detail(): { rect: Rect; name: string } {
-  const f = run()?.focus?.(live?.t ?? 0);
-  if (!f) return { rect: [0.055, 0.44, 0.375, 1], name: k('w.chart') };
-  const x = Math.max(0.12, Math.min(0.88, (f[0] + f[2]) / 2));
-  return { rect: [x - 0.12, 0, x + 0.12, 0.42], name: k('w.face') };
-}
-function renderRoom(out: Uint8ClampedArray) {
-  const w = world!, onAir = running();
-  w.setValues(controls); w.setWipe(view === 'split');
-  const lamp = lamps(mixer);
-  w.setTally('rcp1', lamp.cam1); w.setTally('rcp2', lamp.cam2); w.setTally('multi', 'off');
-  w.setTally('monitor', view === 'cam1' ? lamp.cam1 : lamp.cam2);
-  const status = live && !live.done ? `${t('shsim.live.time', { s: Math.ceil(runTime() - live.t) })} · ${k(live.level ? (live.neutral ? 'live.good' : 'live.neutral') : 'live.level')}`
-    : result?.solved ? k('result.solved') : k('w.practice');
-  drawScreens(w.screens, {
-    w: W, h: H, px1, px2, out, view, wipe, scope, loupe, ghost, focus: focusRects(), detail: detail(), controls, usable: ex.controls, make: ex.camera, onAir, status,
-    task: ex.id === 'free' ? k('free') : k(`l.${ex.id}.name`), names: [titled(k('cam1'), 0), titled(k('cam2'), 1)],
-    mixer, router, mixerFree: !onAir,
-  }, onAir && frameNo++ % 3 !== 0, (id) => w.touch(id));
 }
 
 // ------------------------------------------------------------------ wipe, keyboard
@@ -770,30 +512,14 @@ wipeLine.addEventListener('keydown', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (!appBox.hidden && e.key === 'Escape') { closeApp(); e.preventDefault(); return; }
-  if (e.ctrlKey || e.metaKey || e.altKey || !appBox.hidden || (e.target as HTMLElement).closest('select, input, textarea')) return;
-  // the game: Esc opens the pause and closes what is open, Enter reports ready
-  if (game && e.key === 'Escape' && !pilot.on) { if (game.escape()) e.preventDefault(); return; }
-  if (game && e.key === 'Enter' && !game.open && !pilot.on) {
-    if ((e.target as HTMLElement).closest('button')) return; // Enter on a button presses that button
-    const b = readyButton();
-    if (b) { b.click(); e.preventDefault(); }
-    return;
-  }
-  if (game?.open) return;
-  // the game: a step gets the player up from the chair, V shows them from behind
-  if (game && !e.shiftKey && /^Key[WASD]$/.test(e.code)) { pilot.start(e.code); e.preventDefault(); return; }
-  if (game && !e.shiftKey && e.code === 'KeyV') { setEye(eyeMode === 'first' ? 'third' : 'first'); return; }
-  if (game && !e.shiftKey && e.code === 'KeyP') { setScope(SCOPES[(SCOPES.indexOf(scope) + 1) % 3]); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest('select, input, textarea')) return;
   const key = e.key.toUpperCase();
   const knob = KEYS.find(([n]) => n === (e.shiftKey ? `^${key}` : key));
-  if (knob) { const n = knobs.get(knob[1]); if (n) { game?.knobs(true); n.focus(); e.preventDefault(); } return; }
+  if (knob) { const n = knobs.get(knob[1]); if (n) { n.focus(); e.preventDefault(); } return; }
   if (e.shiftKey) return;
   const act: Record<string, () => void> = {
     1: () => setView('cam1'), 2: () => setView('cam2'), 3: () => setView('split'),
     W: () => setScope('wave'), P: () => setScope('parade'), V: () => setScope('vector'), Z: () => { loupe = !loupe; renderBars(); invalidate(); },
-    F: () => pilot.start(),
-    ...Object.fromEntries(PLACE_KEYS.filter(([n]) => n).map(([n, p]) => [n, () => in3d && world?.go(p)])),
   };
   act[key]?.();
 });
@@ -801,12 +527,12 @@ document.addEventListener('keydown', (e) => {
 const sized = new ResizeObserver(() => {
   // knobs that get the focus must not end up behind the picture (it sticks to the top on phones)
   document.documentElement.style.setProperty('--stage-h', `${stage.offsetHeight}px`);
-  layoutWorld(); invalidate();
+  invalidate();
 });
-for (const el of [scopeCanvas, room, panel, stage]) sized.observe(el);
+for (const el of [scopeCanvas, panel, stage]) sized.observe(el);
 addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id !== ex.id && (id === 'free' || levelById(id))) open(id); });
 
 await Promise.all([loadScene('studio', plateStudio), loadScene('window', plateWindow), document.fonts?.ready]);
 build();
 open(location.hash.slice(1) || (LEVELS.find((l) => !progress[l.id as LevelId]?.stars)?.id ?? LEVELS[0].id));
-if (in3d) void startWorld();
+

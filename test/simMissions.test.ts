@@ -29,7 +29,7 @@ class Player {
   get end() { return this.events.find((e) => e.kind === 'end') as Extract<MissionEvent, { kind: 'end' }> | undefined; }
   get step() { return this.run.objectives().find((o) => !o.done)?.id; }
   /** Turns one knob to where the measured value is best, step by step as a hand would. */
-  turn(cam: CamId, id: ControlId, off: () => number) { const c = this.s.ccu[cam].controls; let best = c[id], bad = Infinity; for (let v = RANGE[id].min; v <= RANGE[id].max; v++) { c[id] = v; const e = off(); if (e < bad) { bad = e; best = v; } } c[id] = best; }
+  turn(cam: CamId, id: ControlId, off: () => number) { const c = this.s.ccu[cam].controls; let best = c[id], bad = Infinity; const look = (from: number, to: number, by: number) => { for (let v = Math.max(RANGE[id].min, from); v <= Math.min(RANGE[id].max, to); v += by) { c[id] = v; const e = off(); if (e < bad) { bad = e; best = v; } } }; look(RANGE[id].min, RANGE[id].max, 9); look(best - 8, best + 8, 1); c[id] = best; }
   neutral(cam: CamId, a: AreaId, rounds = 1, red: ControlId = 'whiteR', blue: ControlId = 'whiteB') { for (let i = 0; i < rounds; i++) { this.turn(cam, red, () => { const l = level(this.s, cam, a)!; return Math.abs(l.r - l.g); }); this.turn(cam, blue, () => { const l = level(this.s, cam, a)!; return Math.abs(l.b - l.g); }); } }
   white(cam: CamId) { this.turn(cam, 'iris', () => Math.abs(level(this.s, cam, 'white')!.g - WHITE)); }
   face(cam: CamId) { this.turn(cam, 'iris', () => Math.abs((level(this.s, cam, 'skin')?.y ?? 62) - (SKIN[0] + SKIN[1]) / 2)); }

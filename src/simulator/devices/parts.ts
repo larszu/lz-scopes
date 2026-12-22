@@ -53,12 +53,15 @@ export class KeyBank {
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
         uniform sampler2D uLegend; varying vec2 vCell, vCap; varying vec3 vGlow; varying float vTop;`)
         .replace('#include <color_fragment>', `#include <color_fragment>
-        float ink = vTop * texture2D(uLegend, vCell).r, lit = clamp(max(vGlow.r, max(vGlow.g, vGlow.b)) * 1.3, 0.0, 1.0);
+        float ink = vTop * texture2D(uLegend, vCell).r, lit = smoothstep(0.08, 0.26, max(vGlow.r, max(vGlow.g, vGlow.b)));
         diffuseColor.rgb = mix(mix(diffuseColor.rgb, vec3(0.7), ink), mix(vec3(0.02), vec3(0.004), ink), lit);`)
         // the lamp sits below the middle of the cap: edges and sides are darker
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float bulb = mix(0.34, 1.0 - 0.38 * dot(vCap, vCap) * 0.5, vTop);
-        totalEmissiveRadiance += vGlow * bulb * (1.0 - 0.94 * ink) + vec3(0.17, 0.18, 0.19) * ink * (1.0 - lit);`);
+        totalEmissiveRadiance += vGlow * bulb * (1.0 - 0.94 * ink) + vec3(0.17, 0.18, 0.19) * ink * (1.0 - lit);`)
+        // print on a lit cap stays black, whatever the cap reflects
+        .replace('#include <opaque_fragment>', `outgoingLight *= 1.0 - 0.9 * ink * lit;
+        #include <opaque_fragment>`);
     };
     const sizes = new Map<string, KeyDef[]>();
     for (const k of defs) { const n = `${k.w}×${k.d}`; sizes.set(n, [...(sizes.get(n) ?? []), k]); }

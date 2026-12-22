@@ -26,6 +26,7 @@ import { defaultScene, findScene, newId, sanitizeScenes, type OverlayScene } fro
 import { parseNdiMeta } from './ndiMeta';
 import { measureEdges, type Blanking, type Edges } from './blanking';
 import { connectRemote } from './remote';
+import { setupTabletShare } from './tablet';
 import { qcReportHtml, qcSqlitePayload } from './qcreport';
 import { DEFAULT_ALARM, DEFAULT_QC, QC_LABELS, QC_TYPES, evaluate as evaluateQc, frameFingerprint, qcLog, toCsv, type AlarmSettings, type QcSettings, type QcType } from './qclog';
 import { GRIDS } from './history';
@@ -3952,6 +3953,8 @@ registerMenuCommand('output', { id: 'lampmatch', label: t('lm.menu') }, () => {
 registerMenuCommand('scopes', { id: 'lightmeter', label: `${t('main.lightMeter')} …` }, () => oppleDialog.open());
 registerMenuCommand('scopes', { id: 'avclip', label: t('avclip.menu'), title: t('avclip.menuTitle') }, openAvClip);
 registerMenuCommand('scopes', { id: 'cameras', label: SHADING_T.camMenu, title: SHADING_T.camMenuTitle }, () => { void shading.openCameras(); });
+// share with an iPad over Wi-Fi (#355, src/tablet.ts): second screen, picture mirror or remote control
+setupTabletShare(() => bridgeUrl().replace(/^ws/, 'http'), (run) => registerMenuCommand('output', { id: 'tablet', label: t('tablet.menu') }, run));
 // event log of the bridge and explanation cards per measured value (#239, src/opsUi.ts)
 registerMenuCommand('sources', { id: 'eventlog', label: t('ops.ev.menu') }, () => openEventLog(() => bridgeUrl().replace(/^ws/, 'http')));
 if (desktop?.checkUpdates) registerMenuCommand('help', { id: 'updates', label: t('main.updates') }, () => { void desktop.checkUpdates?.(); });

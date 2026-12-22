@@ -42,6 +42,7 @@ import sdi from './en/sdi';
 import net from './en/net';
 import ops from './en/ops';
 import greenscreen from './en/greenscreen';
+import tablet from './en/tablet';
 
 
 import tools from './en/tools';
@@ -99,6 +100,7 @@ export const en = {
   ...net,
   ...ops,
   ...greenscreen,
+  ...tablet,
 };
 
 export type Key = keyof typeof en;

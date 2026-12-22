@@ -9,12 +9,22 @@ export function windowName(search = location.search): string {
   return /^[\w-]{1,40}$/.test(n) ? n : '';
 }
 
+/**
+ * Pairing token of a shared window (`?k=…`, from the QR code of "Share with iPad", #355). Only a
+ * window on another device carries one; on this computer the bridge asks for none.
+ */
+export function shareToken(search = location.search): string {
+  const k = new URLSearchParams(search).get('k') ?? '';
+  return /^[a-f0-9]{32}$/.test(k) ? k : '';
+}
+
 export type Executor = (c: Command) => unknown | Promise<unknown>;
 
 export function connectRemote(bridgeUrl: () => string, execute: Executor, state: () => unknown) {
   let ws: WebSocket | null = null, retry = 1000, last = '';
   const open = () => {
-    try { ws = new WebSocket(`${bridgeUrl()}/control?role=app${windowName() ? `&window=${windowName()}` : ''}`); } catch { return later(); }
+    const q = `role=app${windowName() ? `&window=${windowName()}` : ''}${shareToken() ? `&token=${shareToken()}` : ''}`;
+    try { ws = new WebSocket(`${bridgeUrl()}/control?${q}`); } catch { return later(); }
     ws.onopen = () => { retry = 1000; last = ''; publish(); };
     ws.onclose = () => { ws = null; later(); };
     ws.onerror = () => { /* onclose follows */ };

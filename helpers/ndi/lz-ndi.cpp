@@ -81,6 +81,7 @@ struct Ndi {
   NDI_recv_create_v3_fn recv_create_v3 = nullptr;
   NDI_recv_capture_v3_fn recv_capture_v3 = nullptr;
   NDI_recv_free_video_v2_fn recv_free_video_v2 = nullptr;
+  NDI_recv_free_metadata_fn recv_free_metadata = nullptr;
   NDI_recv_destroy_fn recv_destroy = nullptr;
   NDI_recv_get_performance_fn recv_get_performance = nullptr;   // optional (counters)
   NDI_recv_get_queue_fn recv_get_queue = nullptr;
@@ -127,6 +128,7 @@ static std::string loadNdi(Ndi& n) {
   LOAD(send_send_video_v2, "NDIlib_send_send_video_v2")
   LOAD(send_destroy, "NDIlib_send_destroy")
 #undef LOAD
+  n.recv_free_metadata = (NDI_recv_free_metadata_fn)sym(h, "NDIlib_recv_free_metadata");
   n.recv_get_performance = (NDI_recv_get_performance_fn)sym(h, "NDIlib_recv_get_performance");
   n.recv_get_queue = (NDI_recv_get_queue_fn)sym(h, "NDIlib_recv_get_queue");
   n.recv_get_no_connections = (NDI_recv_get_no_connections_fn)sym(h, "NDIlib_recv_get_no_connections");
@@ -178,11 +180,33 @@ static const char* repack(const NDI_video_frame_v2& v, std::vector<uint8_t>& out
   out.clear();
   switch (v.FourCC) {
     case LZ_NDI_FOURCC('U', 'Y', 'V', 'Y'):
-    case LZ_NDI_FOURCC('U', 'Y', 'V', 'A'): // alpha plane follows, ignored
       rows(v.p_data, s, w * 2, h); return "uyvy422";
     case LZ_NDI_FOURCC('P', '2', '1', '6'):
-    case LZ_NDI_FOURCC('P', 'A', '1', '6'): // Y plane, then interleaved CbCr (4:2:2, 16 bit); alpha ignored
       rows(v.p_data, s, w * 2, h); rows(v.p_data + (size_t)s * h, s, w * 2, h); return "p216le";
+    // Keep alpha: ffmpeg expects planar Y, U, V, A. NDI pads each input row.
+    case LZ_NDI_FOURCC('U', 'Y', 'V', 'A'):
+    case LZ_NDI_FOURCC('P', 'A', '1', '6'): {
+      const bool deep = v.FourCC == LZ_NDI_FOURCC('P', 'A', '1', '6');
+      if (w <= 0 || h <= 0 || w > 8192 || h > 8192 || w % 2 || s < w * 2) return nullptr;
+      const int bytes = deep ? 2 : 1;
+      const size_t plane = (size_t)w * h * bytes, stridePlane = (size_t)s * h;
+      out.resize(plane * 3);
+      for (int y = 0; y < h; ++y) {
+        const uint8_t* src = v.p_data + (size_t)y * s;
+        const uint8_t* uv = src + (deep ? stridePlane : 0);
+        const uint8_t* a = v.p_data + (deep ? 2 : 1) * stridePlane + (size_t)y * (deep ? s : s/2);
+        size_t row = (size_t)y * w * bytes;
+        std::memcpy(out.data() + 2 * plane + row, a, w * bytes);
+        if (deep) std::memcpy(out.data() + row, src, w * 2);
+        for (int x = 0; x < w; x += 2) {
+          if (!deep) { out[row+x] = src[x*2+1]; out[row+x+1] = src[x*2+3]; }
+          const size_t pos = plane + (row + x * bytes) / 2;
+          std::memcpy(out.data() + pos, uv + x * 2, bytes);
+          std::memcpy(out.data() + pos + plane / 2, uv + x * 2 + 2, bytes);
+        }
+      }
+      return deep ? "yuva422p16le" : "yuva422p";
+    }
     case LZ_NDI_FOURCC('B', 'G', 'R', 'A'): rows(v.p_data, s, w * 4, h); return "bgra";
     case LZ_NDI_FOURCC('B', 'G', 'R', 'X'): rows(v.p_data, s, w * 4, h); return "bgr0";
     case LZ_NDI_FOURCC('R', 'G', 'B', 'A'): rows(v.p_data, s, w * 4, h); return "rgba";
@@ -280,6 +304,8 @@ struct Picture {
   const char* pixel = nullptr;
   int w = 0, h = 0, fpsN = 0, fpsD = 1;
   bool interlaced = false;
+  int64_t timestamp = INT64_MAX;
+  int64_t timecode = INT64_MAX;    // NDI: 100 ns ticks; INT64_MAX = the sender gave none (#306)
 };
 
 struct Shared {
@@ -289,6 +315,8 @@ struct Shared {
   bool has = false;
   std::string stat, err;           // records for the writer (JSON); err ends the helper
   int64_t skipped = 0;             // pictures replaced before the writer took them
+  std::string meta;                // newest NDI metadata frame (XML), for the writer (#306)
+  bool metaNew = false;
   bool lastWasVideo = false;
 };
 
@@ -298,7 +326,19 @@ static void receiveLoop(Ndi& n, NDI_recv_instance r, Shared& sh, std::atomic<boo
   while (!stop) {
     NDI_video_frame_v2 v;
     std::memset(&v, 0, sizeof v);
-    const int32_t t = n.recv_capture_v3(r, &v, nullptr, nullptr, 100);
+    NDI_metadata_frame md;
+    std::memset(&md, 0, sizeof md);
+    const int32_t t = n.recv_capture_v3(r, &v, nullptr, &md, 100);
+    if (t == NDI_frame_type_metadata) {
+      // XML frames: keep the newest one (a sender may attach one to every picture)
+      if (md.p_data && md.length > 0 && md.length < 16384) {
+        std::lock_guard<std::mutex> l(sh.m);
+        sh.meta.assign(md.p_data, (size_t)md.length - (md.p_data[md.length-1] == 0 ? 1 : 0)); sh.metaNew = true;
+        sh.cv.notify_one();
+      }
+      if (n.recv_free_metadata) n.recv_free_metadata(r, &md);
+      continue;
+    }
     if (t == NDI_frame_type_error) {
       std::lock_guard<std::mutex> l(sh.m);
       sh.err = "{\"code\":\"ndi.lost\",\"message\":\"Connection to the NDI source lost\"}";
@@ -319,6 +359,16 @@ static void receiveLoop(Ndi& n, NDI_recv_instance r, Shared& sh, std::atomic<boo
     next.pixel = repack(v, next.data);
     next.w = v.xres; next.h = v.yres; next.fpsN = v.frame_rate_N; next.fpsD = v.frame_rate_D;
     next.interlaced = v.frame_format_type != NDI_frame_format_progressive;
+    next.timecode = v.timecode;
+    next.timestamp = v.timestamp;
+    if (v.p_metadata) {
+      size_t len = 0;
+      while (len < 16384 && v.p_metadata[len]) ++len;
+      if (len && len < 16384) {
+        std::lock_guard<std::mutex> l(sh.m);
+        sh.meta.assign(v.p_metadata, len); sh.metaNew = true;
+      }
+    }
     const uint32_t fourcc = v.FourCC;
     n.recv_free_video_v2(r, &v);
     std::lock_guard<std::mutex> l(sh.m);
@@ -371,17 +421,21 @@ static int capture(const std::string& name, int depth, int maxWidth) {
   std::vector<uint8_t> tmp;
   int64_t sent = 0, lastSent = 0, lastSkipped = 0, lastTotal = 0, lastDropped = 0;
   auto lastStats = std::chrono::steady_clock::now();
+  auto lastMeta = lastStats - std::chrono::seconds(1);
   int rc2 = 0;
   for (;;) {
-    std::string stat, fatal;
+    std::string stat, fatal, meta;
     bool got = false;
     {
       std::unique_lock<std::mutex> l(sh.m);
       sh.cv.wait_for(l, std::chrono::milliseconds(250), [&] { return sh.has || !sh.stat.empty() || !sh.err.empty(); });
       if (sh.has) { std::swap(pic, sh.slot); sh.has = false; got = true; }
       stat.swap(sh.stat); fatal.swap(sh.err);
+      if (sh.metaNew && std::chrono::steady_clock::now() - lastMeta >= std::chrono::milliseconds(250)) { meta.swap(sh.meta); sh.metaNew = false; }
     }
     if (!stat.empty()) writeText("STAT", stat);
+    // metadata XML to the bridge, at most four times a second (#306)
+    if (!meta.empty() && std::chrono::steady_clock::now() - lastMeta >= std::chrono::milliseconds(250)) { writeText("NDIM", meta); lastMeta = std::chrono::steady_clock::now(); meta.clear(); }
     if (!fatal.empty()) { writeText("ERR ", fatal); rc2 = 3; break; }
     if (got) {
       int w = pic.w, h = pic.h;
@@ -394,6 +448,21 @@ static int capture(const std::string& name, int depth, int maxWidth) {
         + ",\"pixel\":\"" + pic.pixel + "\",\"range\":\"" + (pic.pixel[0] == 'b' || pic.pixel[0] == 'r' ? "pc" : "tv") + "\",\"interlaced\":" + (pic.interlaced ? "true" : "false")
         + ",\"name\":\"" + jsonEscape(foundName) + "\"}";
       if (info != lastInfo) { writeText("INFO", info); lastInfo = info; }
+      // time code of the sender (#306): INT64_MAX (or a negative value) means none and is not shown as 0
+      std::string tc = "null";
+      if (pic.timecode != INT64_MAX && pic.timecode >= 0 && pic.fpsN > 0 && pic.fpsD > 0) {
+        const double fps = (double)pic.fpsN / pic.fpsD;
+        const double sec = (double)(pic.timecode / 10000000) + (double)(pic.timecode % 10000000) / 1e7;
+        const int64_t whole = pic.timecode / 10000000, day = whole % 86400;
+        int ff = (int)(((sec - (double)whole) * fps) + 1e-6);
+        const int maxf = (int)(fps + 0.5);
+        if (ff >= maxf) ff = maxf - 1;
+        char tcs[64];
+        snprintf(tcs, sizeof tcs, "\"%02d:%02d:%02d:%02d\"", (int)(day / 3600), (int)((day / 60) % 60), (int)(day % 60), ff < 0 ? 0 : ff);
+        tc = tcs;
+      }
+      auto ticks = [](int64_t n) -> std::string { return n == INT64_MAX || n < 0 ? "null" : "\"" + std::to_string(n) + "\""; };
+      writeText("TIME", "{\"tc\":" + tc + ",\"df\":false,\"timestamp\":" + ticks(pic.timestamp) + ",\"timecode\":" + ticks(pic.timecode) + "}");
       writeRecord("FRAM", pic.data.data(), (uint32_t)pic.data.size());
       sent++;
     }
@@ -473,9 +542,35 @@ static int sendTest(const std::string& name, int seconds, int w, int h) {
   return 0;
 }
 
+// RGBA from the output compositor. Acknowledge only after the SDK releases the buffer.
+static int sendRgba(const std::string& name, int w) {
+  if (name.empty() || (w != 640 && w != 960 && w != 1280 && w != 1920)) return 1;
+  Ndi n;
+  const auto error = loadNdi(n);
+  if (!error.empty()) { fprintf(stderr, "%s\n", error.c_str()); return 2; }
+  NDI_send_create sc = { name.c_str(), nullptr, true, false };
+  auto sender = n.send_create(&sc);
+  if (!sender) { n.destroy(); return 2; }
+  const int h = w * 9 / 16;
+  std::vector<uint8_t> pixels(size_t(w) * h * 4);
+  NDI_video_frame_v2 v{};
+  v.xres = w; v.yres = h; v.FourCC = LZ_NDI_FOURCC('R','G','B','A');
+  v.frame_rate_N = 25; v.frame_rate_D = 1; v.picture_aspect_ratio = 16.f / 9.f;
+  v.timecode = INT64_MAX; v.frame_format_type = NDI_frame_format_progressive;
+  v.p_data = pixels.data(); v.line_stride_in_bytes = w * 4;
+  do {
+    if (fputc(1, stdout) == EOF || fflush(stdout)) break;
+    if (fread(pixels.data(), 1, pixels.size(), stdin) != pixels.size()) break;
+    n.send_send_video_v2(sender, &v);
+  } while (true);
+  n.send_destroy(sender); n.destroy();
+  return 0;
+}
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
   _setmode(_fileno(stdout), _O_BINARY);
+  _setmode(_fileno(stdin), _O_BINARY);
 #endif
   if (argc >= 2 && std::strcmp(argv[1], "--list") == 0) {
     int wait = 1500;
@@ -490,6 +585,7 @@ int main(int argc, char** argv) {
     }
     return capture(argv[2], depth, width < 0 ? 0 : width);
   }
+  if (argc == 4 && std::strcmp(argv[1], "--send-rgba") == 0) return sendRgba(argv[2], std::atoi(argv[3]));
   if (argc >= 3 && std::strcmp(argv[1], "--send-test") == 0) {
     int w = 320, h = 180;
     if (argc >= 5) std::sscanf(argv[4], "%dx%d", &w, &h);
@@ -497,6 +593,6 @@ int main(int argc, char** argv) {
     return sendTest(argv[2], argc >= 4 ? std::atoi(argv[3]) : 30, w, h);
   }
   if (argc >= 2 && std::strcmp(argv[1], "--selftest") == 0) return selftest();
-  fprintf(stderr, "usage: lz-ndi --list [--wait ms] | --capture <name> [--depth 8|16] [--width N] | --send-test <name> [seconds] [WxH] | --selftest\n");
+  fprintf(stderr, "usage: lz-ndi --list [--wait ms] | --capture <name> [--depth 8|16] [--width N] | --send-rgba <name> <width> | --send-test <name> [seconds] [WxH] | --selftest\n");
   return 1;
 }

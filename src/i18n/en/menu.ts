@@ -39,7 +39,6 @@ export default {
   'menu.freeze': 'Freeze',
   'menu.stage': 'Measuring Point',
   'menu.stageNext': 'Next',
-  'menu.theme': 'Interface',
   'menu.fullscreen': 'Full Screen',
   'menu.sources': 'Sources',
   'menu.bridge': 'Bridge and ffmpeg …',

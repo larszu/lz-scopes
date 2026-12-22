@@ -27,7 +27,9 @@ DeckLink liefert in `VideoInputFrameArrived` ganze Frames (bei interlaced Modi b
 An der Quellkarte (Bridge-Quellen) zwei Auswahlfelder:
 
 - **Halbbilder**: auto (wie gemeldet) / Progressiv / Oberes Halbbild zuerst / Unteres Halbbild zuerst. Fest eingestellt gilt die Quelle als interlaced (bzw. progressiv) unabhängig von der Meldung; Parameter `field=`.
-- **Deinterlacing**: aus (Halbbilder getrennt, wie oben) / ein. Ein: `bwdif=mode=send_frame:parity=<tff|bff>:deint=all` vor dem Skalierer, auf dem vollen Bild; danach normales Skalieren ohne `interl`. Parameter `deint=1`. Bei Helfer-Quellen fällt damit der v210-Durchgang (#258) weg, weil ffmpeg rechnen muss.
+- **Deinterlacing** bleibt standardmäßig aus. `deint=1` erzeugt mit `bwdif=mode=send_frame` ein progressives Bild pro Halbbildpaar. `deint=2` nutzt `send_field` für ein Bild je Halbbild. Beide Modi beachten die Halbbildreihenfolge und filtern vor dem Skalieren. Bei Helfer-Quellen entfällt dann der v210-Durchgang (#258).
+
+1080i50 liefert 25 Paare pro Sekunde. Mit **50p · Jedes Halbbild** liegen die Zeitstempel jeweils 20 ms auseinander. Die Uhr für den Quell-Timecode läuft weiterhin mit 25 Hz. Der fps-Grenzwert reduziert bei Bedarf die Vorschau. Aufnahme und Ringpuffer übernehmen das Deinterlacing bei voller Quellauflösung. Dafür werden auch betroffene Netzwerkquellen neu kodiert. Ohne Deinterlacing bleibt dort die direkte Kopie möglich.
 
 Herkunft der Reihenfolge (zeitlich erstes Halbbild):
 
@@ -40,9 +42,9 @@ Herkunft der Reihenfolge (zeitlich erstes Halbbild):
 Messwerte:
 
 - Halbbilder getrennt: jede Zeile im Bild stammt aus genau einem Halbbild; durch `interl=1` mischt das Verkleinern keine Zeilen beider Halbbilder. Waveform, Vectorscope, Histogramm und Statistik zeigen beide Halbbilder zusammen (zwei Zeitpunkte), aber jeder Wert ist ein Signalwert. Die Reihenfolge ändert daran nichts; sie zählt erst beim Deinterlacing.
-- Deinterlacing ein: bwdif (Bob Weaver, aus yadif und w3fdif abgeleitet) behält die Zeilen des ersten Halbbilds und errechnet die des zweiten in bewegten Stellen aus Nachbarzeilen und Nachbarbildern; in ruhigen Stellen bleiben die Zeilen erhalten. In bewegten Stellen sind die Werte also gerechnet, keine Messwerte. Falsche Reihenfolge = ruckelnde, zitternde Bewegung. bwdif braucht das nächste Bild: ein Bild mehr Verzögerung.
+- Deinterlacing ein: bwdif (Bob Weaver, aus yadif und w3fdif abgeleitet) behält die Zeilen des jeweiligen Halbbilds und errechnet die des anderen in bewegten Stellen aus Nachbarzeilen und Nachbarbildern; in ruhigen Stellen bleiben die Zeilen erhalten. In bewegten Stellen sind die Werte also gerechnet, keine Messwerte. Falsche Reihenfolge = ruckelnde, zitternde Bewegung. bwdif braucht das nächste Bild: ein Bild mehr Verzögerung.
 - Die QC-Messung (signalstats, #202) und der Timecode (showinfo) laufen immer vor dem Deinterlacer, also auf dem Signal selbst.
-- Mit Bildraten-Begrenzung (fps-Feld) sieht der Deinterlacer bei Helfer-Quellen nur die durchgelassenen Bilder; seine zeitlichen Nachbarn liegen dann weiter auseinander, die errechneten Zeilen in Bewegung werden ungenauer.
+- Bei Helfer-Quellen greift die Bildratenbegrenzung für die Vorschau hinter dem Deinterlacer. Beide Halbbilder bleiben für die Berechnung verfügbar.
 
 Geprüft lokal mit ffmpeg (`test/interlace.test.ts`): Filterketten und ein verwobenes Testbild (Halbbilder 235/16) – getrennt bleibt jede Zeile 235 oder 16, deinterlaced entsteht ein Bild ohne Zeilenwechsel. Ungeprüft mit echter Hardware (DeckLink/AJA/NDI mit 1080i/576i/480i).
 

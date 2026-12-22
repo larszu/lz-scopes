@@ -127,7 +127,7 @@ export function ffmpegInfo(path, env = process.env) {
       const configuration = /configuration: (.*)/.exec(ver)?.[1] ?? '';
       const out = outputProtocols(protos);
       const input = new Set((protos.split(/Input:/)[1] ?? '').split(/Output:/)[0].split('\n').map((l) => l.trim()).filter(Boolean));
-      return { path, origin: ffmpegOrigin(path, env), version, license: version ? licenseOf(configuration) : null, srt: out.has('srt'), inputSrt: input.has('srt'), formats: broadcastFormats(listedNames(decs), listedNames(demux)) };
+      return { path, origin: ffmpegOrigin(path, env), version, license: version ? licenseOf(configuration) : null, srt: out.has('srt'), inputSrt: input.has('srt'), inputRist: input.has('rist'), formats: broadcastFormats(listedNames(decs), listedNames(demux)) };
     })());
   }
   return infoCache.get(path);
@@ -141,17 +141,25 @@ export async function hasSrt(path) {
 
 /**
  * The ffmpeg for one URL (input or push target): the first candidate, or for srt:// the
- * first one with SRT. null if there is none.
+ * first one with SRT, for rist:// the first one with librist (#304). null if there is none.
  */
 export async function ffmpegFor(url, candidates = ffmpegCandidates()) {
+  if (/^rist:/i.test(url ?? '')) { for (const c of candidates) if (await hasRist(c)) return c; return null; }
   if (!/^srt:/i.test(url ?? '')) return candidates[0] ?? null;
   for (const c of candidates) if (await hasSrt(c)) return c;
   return null;
 }
 
+/** Does this ffmpeg read rist:// (librist)? The shipped build does not have it yet; a system ffmpeg may. */
+export async function hasRist(path) {
+  const i = await ffmpegInfo(path);
+  return !!i?.inputRist;
+}
+
 /** Error message ({ code, message }, server/messages.mjs) when no ffmpeg fits the URL. */
 export function noFfmpegMessage(url, candidates = ffmpegCandidates()) {
   if (!candidates.length) return bmsg('ffmpeg.none', 'ffmpeg not found – use the desktop app, run npm run ffmpeg:fetch or set FFMPEG');
+  if (/^rist:/i.test(url ?? '')) return bmsg('ffmpeg.noRist', 'no ffmpeg with RIST (librist) found – point FFMPEG to an ffmpeg built with --enable-librist');
   return /^srt:/i.test(url ?? '')
     ? bmsg('ffmpeg.noSrt', 'no ffmpeg with SRT found – run npm run ffmpeg:fetch or point FFMPEG to an ffmpeg with libsrt')
     : bmsg('ffmpeg.missing', 'ffmpeg not found');

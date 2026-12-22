@@ -51,7 +51,7 @@ src/ui/
                   sm/md/lg/xl, full-screen sheet below 640 px
   tabs.ts         WAI-ARIA tablist with arrow keys, Home/End
   schema.ts       Setting descriptions → settings window rows, panel ⚙ rows, control API
-  tokens.css      the only colour values: skins × light/dark, type scale, spacing, sizes
+  tokens.css      the only colour values: neutral grey, type scale, spacing, sizes
   components.css  base elements and the components above
 src/style.css     app shell (header, sidebar, dock, panels, source cards) and the feature areas
 ```
@@ -68,27 +68,23 @@ Rules:
   e.g. "Trace colour (mono)"), and the control API applies them with `applySetting()` (command
   `setting`, `state.settings`, Companion action "Set a setting").
 - **Colours only from tokens.** `test/theme.test.ts` fails on any hex value in `style.css` or
-  `components.css` (except picture letterbox black); the neutral skin is checked achromatic in
-  dark and light.
+  `components.css` (except picture letterbox black); the UI greys are checked for equal RGB channels.
 - **Feature hooks stay as class names** (`.src`, `.lutslot`, `.stagechip`, `.llchip`,
   `button.lname`, `button.fav`, `[data-field]` …): tests and the control API rely on them.
 
-### Light and dark
+### Neutral grey
 
-`data-theme` (skin: neutral, lzm, original) and `data-scheme` (light, dark) on `<html>`
-(`src/theme.ts`). The setting "Appearance" offers dark, light and "like the system"; **dark is
-the default** because the app sits next to the picture in colour-critical work and a bright
-interface changes the viewer's adaptation. The skin *original* exists only in dark. The scope
-bodies keep `--scope-bg` in every skin and scheme. On light chrome the navy signet of the brand
-kit replaces the off-white one.
+All workspaces use the fixed neutral grey palette. Loading an old workspace removes the
+legacy `theme` and `scheme` keys. Signal colours and scope backgrounds retain their measurement
+meaning. Settings can be filtered by section name. Escape clears a nonempty search.
 
 ### Responsive behaviour
 
 | Width | Header | Sources | Dock | Popovers / dialogs |
 |---|---|---|---|---|
 | > 1000 px | menu bar, layout presets, scale, fps, freeze, ⚙, full screen | side column (toggle ◧, B) | dockview, drag to split/stack | anchored popovers, centred dialogs |
-| 801–1000 px | menu bar ≤ 900 px behind ☰; presets and scale move into the "⋯" overflow popover | side column | dockview | anchored |
-| 641–800 px | as above | drawer over the scopes with scrim, starts closed, not saved as closed | dockview | anchored |
+| 941–1000 px | presets and scale under ⋯ | side column | dockview | anchored |
+| 641–940 px | menu bar behind ☰ up to 900 px, presets and scale under ⋯ | drawer over the scopes with scrim, starts closed, not saved as closed | dockview | anchored |
 | ≤ 640 px (phones; also ≤ 900 × 500 landscape) | product name and fps hidden; ≤ 440 px full screen only in the View menu | drawer | **compact**: all open panels as tabs of one group, dragging off; the full layout is kept aside and comes back unchanged when the window gets wide | **bottom sheets**, dialogs full screen |
 
 - The header reacts to its own width (container query `bar`), panel heads to the panel width
@@ -104,13 +100,12 @@ kit replaces the off-white one.
   into "⋯" up to a header width of 1400 px instead of wrapping. `e2e/tablet.spec.ts` checks
   768 × 1024 and 1024 × 768 with real CDP touch events.
 - No horizontal page scroll at any size; `e2e/responsive.spec.ts` checks 375 × 812,
-  768 × 1024, 1280 × 800 and 1920 × 1080 in light and dark (headless Chromium, no Electron) and
+  768 × 1024, 1280 × 800 and 1920 × 1080 with both OS preferences (headless Chromium, no Electron) and
   writes screenshots to `test-results/responsive/`.
 - `e2e/ui-audit.spec.ts` audits every menu, submenu, popover and dialog at the same four
   sizes in German and English: inside the viewport, not covered (`elementFromPoint`), the same
   open/close logic, focus back to the trigger, arrow keys, visible focus ring, targets ≥ 24 px
-  (≥ 44 px on touch), no cut-off labels, no console errors, WCAG AA text contrast in every skin
-  and scheme, and the native menu of the desktop app (hidden window, `LZS_HIDDEN=1`).
+  (≥ 44 px on touch), no cut-off labels, no console errors, WCAG AA text contrast after loading each legacy appearance, and the native menu of the desktop app (hidden window, `LZS_HIDDEN=1`).
 - The same test audits the tool dialogs (LED wall, calibration, output, manual, test videos and
   images, layouts, colour-match logo picker, every settings page), the touch-shading bar, the
   ⚙ menus of the genlock, clock and colour-match panels and the light meter: at 375 px in German
@@ -139,7 +134,7 @@ Die Oberfläche des Hauptfensters entsteht aus einer gemeinsamen Schicht `src/ui
 ein Satz Bedienelemente (Auswahl, Zahl, Häkchen, Schieber, Farbe, Knöpfe, Segmente, Zeile,
 Abschnitt), ein Popover (natives `popover`, am Auslöser ausgerichtet, auf dem Telefon als
 Bottom Sheet), ein Dialog (natives `<dialog>`, auf dem Telefon bildschirmfüllend), Tabs und eine
-Token-Datei für alle Farben (Oberflächen neutral, LZM, Original × hell/dunkel). Vorher bauten
+Token-Datei für alle Farben (festes Neutralgrau). Vorher bauten
 zwölf Module ihre eigenen Kopien davon (Tabelle oben).
 
 Globale Einstellungen sind einmal beschrieben (`SET` in `src/main.ts`) und erscheinen daraus im
@@ -147,7 +142,7 @@ Einstellungen-Fenster, in den ⚙-Popovern der Panels und in der Steuer-API (Bef
 Companion-Aktion „Set a setting“). Dunkel bleibt die Vorgabe; Hell und „Wie das System“ sind
 wählbar, die Scopes selbst bleiben immer dunkel.
 
-Responsiv: Unter 1000 px wandern Layout-Vorlagen und Skala in das „⋯“-Menü, unter 800 px werden
+Responsiv: Unter 1000 px wandern Layout-Vorlagen und Skala in das „⋯“-Menü, bis 940 px werden
 die Quellen eine Schublade über den Scopes, unter 640 px zeigt das Dock alle Panels als Tabs
 einer Gruppe (Ziehen nur auf breiten Bildschirmen), Popover werden Bottom Sheets und Dialoge
 bildschirmfüllend. Touch bekommt 44-px-Bedienflächen. Auf Tablets (Touch, ab 641 px) liegen die

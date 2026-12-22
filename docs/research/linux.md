@@ -12,7 +12,7 @@ Entscheidungen und Belege für den Linux-Build (AppImage + deb, x64 und arm64). 
 
 ## ffmpeg
 
-Eigener Build `ffmpeg-9.0.2-lzs2` (`scripts/ffmpeg-build/build.sh`, `.github/workflows/ffmpeg-build.yml`):
+Eigener Build `ffmpeg-9.0.2-lzs3` (`scripts/ffmpeg-build/build.sh`, `.github/workflows/ffmpeg-build.yml`):
 - **linux-x64** auf `ubuntu-24.04`: dynamisch gegen glibc (höchstes Symbol `GLIBC_2.38`) und libstdc++ (GCC 13) → Ubuntu 24.04, Debian 13, Fedora 39 oder neuer.
 - **linux-arm64** auf `ubuntu-22.04-arm` mit GCC 12 (GCC 11 kennt `-march=armv9-a` der SVE2-Teile von x265 nicht): glibc 2.35, libstdc++ des Systems → Ubuntu 22.04, JetPack 6, Raspberry Pi OS 12 oder neuer. Der Runner (Neoverse) kann SVE2, Pi 5 (Cortex-A76) und Jetson Orin (Cortex-A78AE) nicht; x265 und FFmpeg wählen ihre ARM-Routinen zur Laufzeit. Die CI kodiert deshalb x264, x265 10 bit und v210 einmal unter `qemu-aarch64 -cpu cortex-a76`; das QEMU 6.2 von Ubuntu 22.04 kennt dieses Modell nicht und nimmt `cortex-a72` (ARMv8.0, Teilmenge der A76). Damit ist gezeigt, dass das Binary ohne SVE/SVE2 und ohne ARMv8.2-Erweiterungen läuft; die Routinen, die x265/FFmpeg erst auf einer A76 wählen (z. B. dotprod), bleiben ungeprüft.
 - **Eingabegeräte:** `video4linux2,v4l2`, `fbdev` und `alsa`. ALSA ist trotz `--disable-autodetect` ausdrücklich eingeschaltet (`--enable-alsa`) und dynamisch gegen die `libasound.so.2` des Systems gelinkt (LGPL-2.1; Electron braucht sie ohnehin, das deb hängt von ihr ab). Kein PulseAudio (`--enable-libpulse` wäre eine weitere harte Abhängigkeit, PipeWire/PulseAudio erreichen ALSA-Programme über ihr ALSA-Plugin), kein x11grab.

@@ -85,7 +85,7 @@ Get the installer from the [latest release](https://github.com/larszu/lz-scopes/
 | Linux x64 (Ubuntu 24.04, Debian 13, Fedora 39 or later) | `lz-scopes-<version>-amd64.deb` or `lz-scopes-<version>-x86_64.AppImage` |
 | Linux arm64 (Raspberry Pi 5 with 64-bit Raspberry Pi OS 12 or later, Jetson with JetPack 6 or later, Ubuntu 22.04 or later) | `lz-scopes-<version>-arm64.deb` or `lz-scopes-<version>-arm64.AppImage` |
 
-The desktop app contains the bridge and a redistributable ffmpeg 9.0.2 (GPLv3, with SRT; licences and source: [THIRD_PARTY.md](../THIRD_PARTY.md)), so RTSP, SRT and other network sources work right away without a system ffmpeg. The *Bridge* section shows which ffmpeg runs. macOS builds are ad-hoc signed: on first start, right-click and choose *Open*.
+The desktop app contains the bridge and a redistributable ffmpeg 9.0.2 (GPLv3, with SRT; licences and source: [THIRD_PARTY.md](../THIRD_PARTY.md)), so RTSP, SRT and other network sources work right away without a system ffmpeg. The *Bridge* section shows which ffmpeg runs. The release workflow verifies Developer ID and Apple notarization before attaching macOS builds from version 1.20 onwards.
 
 **Linux** (x64 with glibc 2.38 or later, arm64 with glibc 2.35 or later, because of the shipped ffmpeg; for arm64 replace `amd64`/`x86_64` below with `arm64`):
 - **deb** (recommended): `sudo apt install ./lz-scopes-<version>-amd64.deb`. It installs to `/opt/LZ Scopes`, adds a menu entry (*Sound & Video*) and an AppArmor profile so the Chromium sandbox works on Ubuntu 24.04. Updates: install the newer deb.
@@ -271,11 +271,11 @@ settings block (docs/control-api.md).
 
 ## Updates, crashes, licence
 
-**Updates.** The Linux AppImage updates itself: after the start it checks the GitHub release (`latest-linux.yml`), downloads a newer version in the background, says so in a system notification and installs it when you quit. The deb, macOS and Windows have no automatic update: download the newer installer from the [release page](https://github.com/larszu/lz-scopes/releases/latest) and install it over the old one (deb: `sudo apt install ./lz-scopes-<version>-amd64.deb`). `LZS_NO_UPDATE=1` switches the AppImage update off.
+**Updates.** In an enabled desktop build, choose *Help → Check for updates…* to verify the signed manifest. After confirmation the app downloads the matching package, checks its size and SHA-256, then offers to reveal the file for manual installation. It never restarts itself. Use the package manager for deb. Builds without an embedded public key and sessions with `LZS_NO_UPDATE=1` disable the check.
 
 **Crashes.** If the window's page stops (graphics driver, out of memory, killed process), a dialog names the reason and offers *Reload* or *Quit*. If the page cannot start at all, the window shows the error and a *Reload* button. An unexpected error in the background part of the app (bridge, ffmpeg control) shows Electron's error box; the app keeps running. Warnings and errors end up in the report of *Help → Send Feedback …*. A display profile the app switched is restored on the next start after a crash.
 
-**Licence.** LZ Scopes is proprietary ([LICENSE](../LICENSE)). This version contains no licence check; every function works without activation. Every installer contains `THIRD_PARTY_NOTICES.md` in its resources folder (macOS: *LZ Scopes.app/Contents/Resources*, Windows and Linux: `resources/` in the program folder) with all third-party components and their licences; ffmpeg runs as a separate program under GPL-3.0-or-later, its source is attached to every release. The Windows installer (assisted, with a choice of folder) shows a licence page with the **draft** of the future licence terms (version 0.1, German and English, marked as a draft); the macOS DMG, the AppImage and the deb show no licence page.
+**Licence.** LZ Scopes is proprietary ([LICENSE](../LICENSE)). Offline licence file checks are available. Enforcement is off by default until sales start. Every installer contains `THIRD_PARTY_NOTICES.md` in its resources folder (macOS: *LZ Scopes.app/Contents/Resources*, Windows and Linux: `resources/` in the program folder) with all third-party components and their licences; ffmpeg runs as a separate program under GPL-3.0-or-later, its source is attached to every release. The Windows installer (assisted, with a choice of folder) shows a licence page with the **draft** of the future licence terms (version 0.1, German and English, marked as a draft); the macOS DMG, the AppImage and the deb show no licence page.
 
 ## Limits
 

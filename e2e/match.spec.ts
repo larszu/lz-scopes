@@ -33,12 +33,12 @@ test('Farbabgleich: Messpunkt auf dem 75-%-Gelbbalken erscheint als Farbfeld der
       const c = el?.querySelector<HTMLCanvasElement>('canvas.overlay');
       if (!c) return null;
       const dpr = c.width / c.getBoundingClientRect().width;
-      const d = c.getContext('2d')!.getImageData(Math.round(30 * dpr), Math.round(60 * dpr), 1, 1).data;
+      const d = c.getContext('2d')!.getImageData(Math.round(30 * dpr), Math.round(60 * dpr), 1, 1, { colorSpace: 'srgb' }).data;
       return [d[0], d[1], d[2], d[3]];
     });
     return v && v[3] > 200 ? v : null;
   }, 60_000, 'Farbfeld der Quelle');
-  // 75 % yellow: R′ = G′ = 0.75, B′ = 0 → about 188/188/0 on an sRGB display (P3 differs slightly)
+  // 75 % yellow: R′ = G′ = 0.75, B′ = 0 → about 188/188/0 on an sRGB display (read back as sRGB even on a P3 canvas)
   expect(rgb[0]).toBeGreaterThan(150); expect(rgb[1]).toBeGreaterThan(150); expect(rgb[2]).toBeLessThan(60);
   expectOk(await a.control({ cmd: 'panel.scope', panel: 2, scope: 'wf-green' }));
   await until(() => panelBox('wf-green'), 30_000, 'Waveform Grüntöne');

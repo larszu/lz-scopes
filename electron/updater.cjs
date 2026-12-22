@@ -1,28 +1,81 @@
-// Automatic update of the Linux AppImage (electron-updater, feed latest-linux.yml of the GitHub
-// release). Only the AppImage can replace itself; the deb is updated by the user (apt/dpkg),
-// macOS (ad-hoc signed, Squirrel.Mac refuses it) and Windows keep the manual download.
-// Checks once after start, downloads in the background, installs on quit, and says so in a
-// system notification. Off in tests (LZS_USER_DATA) and with LZS_NO_UPDATE=1.
-const { app, Notification } = require('electron');
+// Manual, verified downloads only. No replacement or restart in a live session.
+const { app, shell, ipcMain, dialog } = require('electron');
 const { text } = require('./i18n.cjs');
-
-/** Whether this process may update itself. */
-function updateAllowed(env = process.env, platform = process.platform, packaged = app?.isPackaged) {
-  return platform === 'linux' && !!env.APPIMAGE && !!packaged && !env.LZS_USER_DATA && env.LZS_NO_UPDATE !== '1';
+const { key } = require('./update-key.json');
+const { target, versionRE, compare, inspectManifest, eligible, saveVerified } = require('./updateManifest.cjs');
+const { mkdtemp, rm, rename } = require('node:fs/promises');
+const { join } = require('node:path');
+const repo = 'larszu/lz-scopes';
+const url = (version,name) => 'https://github.com/'+repo+'/releases/download/v'+version+'/'+name;
+async function get(path, timeout = 15000) {
+  const r = await fetch(path,{ signal:AbortSignal.timeout(timeout), headers:{ 'User-Agent':'LZ-Scopes-updates' } });
+  if (!r.ok) throw Error('HTTP '+r.status);
+  return r;
 }
-
-function setupUpdater() {
-  if (!updateAllowed()) return false;
-  let autoUpdater;
-  try { ({ autoUpdater } = require('electron-updater')); } catch (e) { console.warn(`updater: ${e.message}`); return false; }
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.on('error', (e) => console.warn(`updater: ${e && e.message ? e.message : e}`));
-  autoUpdater.on('update-downloaded', (info) => {
-    if (Notification.isSupported()) new Notification({ title: text('updateReady', info.version), body: text('updateReadyBody') }).show();
+async function findRelease(id, until) {
+  let latest;
+  for (let page=1; ; page++) {
+    const releases = await (await get('https://api.github.com/repos/'+repo+'/releases?per_page=50&page='+page)).json();
+    const stable = releases.filter(r => !r.draft && !r.prerelease && r.tag_name.startsWith('v') && versionRE.test(r.tag_name.slice(1)))
+      .sort((a,b) => compare(b.tag_name.slice(1),a.tag_name.slice(1)));
+    for (const r of stable) {
+      const version = r.tag_name.slice(1);
+      const asset = r.assets.find(a => a.name === 'lz-scopes-update.json');
+      if (!asset && latest) continue; // historical unsigned versions cannot be installed
+      if (!asset || asset.size > 128000) throw Error('manifest');
+      const envelope = await (await get(url(version,asset.name))).json();
+      const m = inspectManifest(envelope,key,version,id);
+      latest ??= m;
+      if (eligible(m,until())) return { latest, selected:m };
+    }
+    if (releases.length < 50) return { latest };
+  }
+}
+function setupUpdater(win, origin) {
+  let busy = false;
+  ipcMain.handle('lzs:updates', async event => {
+    if (busy || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+        new URL(event.senderFrame.url).origin !== origin) return;
+    busy = true;
+    const current = app.getVersion();
+    const show = async (message, detail='', action) => (await dialog.showMessageBox(win, {
+      title:'LZ Scopes '+current, message, detail,
+      buttons:action ? [text('updateCancel'),action] : ['OK'], defaultId:0, cancelId:0,
+    })).response === 1;
+    try {
+      const id = target(process.platform,process.arch,process.env);
+      if (!id) return await show(text('updatePackageManager'));
+      if (!app.isPackaged || !key || process.env.LZS_NO_UPDATE === '1' || process.env.LZS_USER_DATA)
+        return await show(text('updateDisabled'));
+      const licence = await import('../server/lizenz.mjs');
+      const until = () => {
+        const s = licence.zustand();
+        return licence.pflicht() && (s?.gueltig || s?.grund === 'updates-abgelaufen') ? s.lizenz.updatesBis : undefined;
+      };
+      const { latest, selected:m } = await findRelease(id,until);
+      if (!latest) throw Error('manifest');
+      const renewal = text('updateRenew');
+      if (!m) return await show(renewal,latest.version+' · '+latest.date);
+      const newer = compare(m.version,current) > 0;
+      const title = latest !== m ? renewal : newer ? text('updateAvailable') : text('updateCurrent');
+      const notes = 'LZ Scopes '+m.version+' · '+m.date+' · '+id+'\n\n'+m.notes;
+      if (!await show(title, notes, newer ? text('updateDownload') : text('updateReinstall'))) return;
+      const allowed = () => eligible(m,until());
+      if (!allowed()) throw Error('licence');
+      const dir = await mkdtemp(join(app.getPath('downloads'),'LZ-Scopes-'));
+      const path = join(dir,m.file.name);
+      try {
+        const response = await get(url(m.version,m.file.name), 15*60000);
+        await saveVerified(response.body,m.file,path+'.part',allowed);
+        if (!allowed()) throw Error('licence');
+        await rename(path+'.part',path);
+      } catch (e) { await rm(dir,{recursive:true,force:true}); throw e; }
+      if (await show(text('updateVerified'), path+'\n\n'+text('updateManual'),
+        text('updateReveal')) && allowed()) shell.showItemInFolder(path);
+    } catch (err) {
+      if (!win.isDestroyed()) await show(err.cause?.code || err.name==='TimeoutError' ? text('updateOffline') :
+        text('updateFailed'),String(err.message).slice(0,200));
+    } finally { busy = false; }
   });
-  autoUpdater.checkForUpdates().catch((e) => console.warn(`updater: ${e.message}`));
-  return true;
 }
-
-module.exports = { setupUpdater, updateAllowed };
+module.exports = { setupUpdater, findRelease };

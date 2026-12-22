@@ -63,6 +63,7 @@ export class ScopeView {
     this.root = h('div', { class: 'lzs-root' }, this.glCanvas);
     container.append(this.root);
     this.renderer = new Renderer(this.glCanvas);
+    this.renderer.onRestored = () => { this.dirty = true; };
     this.setScopes(this.opts.scopes);
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -101,7 +102,7 @@ export class ScopeView {
   private frame = () => {
     this.raf = requestAnimationFrame(this.frame);
     const g = this.root.getBoundingClientRect();
-    if (g.width < 2 || g.height < 2) return;
+    if (g.width < 2 || g.height < 2 || this.renderer.lost) return;
     const dpr = window.devicePixelRatio || 1;
     const display = detectDisplay().space;
     this.renderer.setOutputSpace(display === 'p3' ? 'display-p3' : 'srgb');

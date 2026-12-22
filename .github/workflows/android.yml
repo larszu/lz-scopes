@@ -45,6 +45,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          # without it every run fetches the whole Android toolchain anew, and Maven Central answers 429
+          cache: 'gradle'
       - run: npm ci
       - run: npm run build
       - run: npx cap sync android

@@ -77,7 +77,8 @@ async function createWindow() {
 
   const ses = session.defaultSession;
   // Camera and screen capture only for our own page.
-  ses.setPermissionRequestHandler((wc, permission, cb) => cb(localPage(wc.getURL()) && ['media', 'display-capture', 'fullscreen'].includes(permission)));
+  // pointerLock: the shading simulator takes the mouse for looking around while walking (src/simulator/pilot.ts)
+  ses.setPermissionRequestHandler((wc, permission, cb) => cb(localPage(wc.getURL()) && ['media', 'display-capture', 'fullscreen', 'pointerLock'].includes(permission)));
   ses.setDisplayMediaRequestHandler((_req, cb) => {
     desktopCapturer.getSources({ types: ['screen', 'window'] }).then((sources) => cb({ video: sources[0] })).catch(() => cb({}));
   }, { useSystemPicker: true });
@@ -200,6 +201,20 @@ async function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     const fl = localPage(url) ? floating.options(url, { backgroundColor: '#000000', autoHideMenuBar: true, title: text('output'), webPreferences: { contextIsolation: true, sandbox: true } }) : null;
     if (fl) return { action: 'allow', overrideBrowserWindowOptions: fl };
+    if (localPage(url) && new URL(url).pathname === '/simulator.html') {
+      // Shading simulator (src/simulator): a window of the app, so that it runs here and not in
+      // the system browser. The laptop in its control room loads ./index.html, this very app.
+      const b = screen.getDisplayMatching(mainWindow.getBounds()).workArea;
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: Math.min(1440, b.width - 80), height: Math.min(900, b.height - 80),
+          minWidth: 760, minHeight: 520,
+          backgroundColor: '#1a1a1a', autoHideMenuBar: true, title: text('simulator'), fullscreenable: true,
+          webPreferences: { contextIsolation: true, sandbox: true },
+        },
+      };
+    }
     if (localPage(url) && url.includes('view=')) {
       // Scope/picture output on a chosen screen, fullscreen if asked.
       const q = new URL(url).searchParams;

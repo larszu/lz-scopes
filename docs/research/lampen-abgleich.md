@@ -18,7 +18,7 @@ Im Nachbau dauert ein Lauf mit 25 Bildern/s, 0,1 s Bildverzug und Lampen ohne Ü
 
 ### grandMA3 einrichten
 
-Nötig ist 1.9.7 oder neuer: Laut Release Notes hatten ältere Versionen einen Fehler bei Befehlen, die mit Semikolon und Leerzeichen getrennt sind.
+Nötig ist 1.9.7 oder neuer. LZ Scopes schickt mehrere Befehle in einer Zeile, getrennt mit Semikolon und Leerzeichen. Ältere Versionen ließen dabei laut Release Notes in Makros einzelne Befehle aus; ob das auch OSC traf, steht dort nicht.
 
 Menu → In & Out → OSC: oben *Enable Input* einschalten, darunter eine Zeile mit Mode *UDP*, Port und *Receive Command*. Für das Starten vom Pult aus zusätzlich oben *Enable Output*, in der Zeile *Send Command* und als *Destination IP* die Adresse des LZ-Scopes-Rechners. Dann diese Zeilen als Makros (die 1 ist die Nummer der OSC-Zeile):
 

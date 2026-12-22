@@ -133,7 +133,7 @@ export interface MixerState {
   /** T-bar 0 … 1 and whether AUTO moves it */
   pos: number; auto: boolean;
   /** key 1 = lower third (gfx), keyed downstream key = station logo */
-  key: boolean; dsk: boolean; dskPos: number;
+  key: boolean; keyPos: number; dsk: boolean; dskPos: number;
   /** fade to black: 0 = picture, 1 = black, and where it is going */
   ftb: number; ftbOn: boolean;
 }

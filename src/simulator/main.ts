@@ -29,6 +29,7 @@ import { drawScreens } from './screens';
 import { ShowfileError, readShowfile, type ShowRig } from './showfile';
 import { showPanel, type LoadedCameras, type LoadedRig, type Note } from './showpanel';
 import { cutPoses, mixStage, type StagePictures } from './stage';
+import { say, type TalkEvent } from './talk';
 import {
   MIXER_KEYS, ROUTER_KEYS, keyAt, lamps, measured, newMixer, newRouter, patch, pressMixer, pressRouter, run as runMix, take as takeMix,
   type Mixer, type Router, type SrcId,
@@ -264,7 +265,7 @@ function build() {
       segmented(lang(), LANGS.map((l) => [l, l.toUpperCase(), LANG_NAMES[l]] as const), (l) => setLangPref(l as Lang), k('lang')),
       h('a', { class: 'toapp', href: APP_URL }, k('toApp'))),
     levelBar,
-    h('main', null, h('section', { class: 'side' }, task, dock, showBox, in3d && help()), stage, h('div', { class: 'below' }, !in3d && explain, panel, !in3d && help())));
+    h('main', null, h('section', { class: 'side' }, task, talkBox, dock, showBox, in3d && help()), stage, h('div', { class: 'below' }, !in3d && explain, panel, !in3d && help())));
   document.getElementById('sim')!.classList.toggle('w3d', in3d);
   roomHint.textContent = k('w.hint'); roomHint.hidden = hinted || pilot.on;
   pilotHelp.textContent = k('g.help');
@@ -475,6 +476,7 @@ function open(id: string) {
   world?.setUsable(ex.controls);
   if (world && world.place !== 'seat') world.go('seat');
   renderAll();
+  talk(ex.id === 'free' ? { kind: 'free' } : { kind: 'job', task: k(`l.${ex.id}.name`) });
 }
 function renderAll() { renderLevels(); renderTask(); renderShow(); renderDock(); renderPanel(); renderBars(); renderPlaces(); layoutWorld(); invalidate(); }
 
@@ -499,18 +501,21 @@ function check() {
     saveProgress(progress); renderLevels();
   }
   renderDock();
+  if (!solutionShown || result.solved) talk(result.solved ? { kind: 'done' } : { kind: 'again', crit: offTarget() });
 }
 
 function showHint() {
   // folded away on a narrow screen: show the known hints again before spending the next one
   if (!(hintsShown && getComputedStyle(results).display === 'none')) hintsShown = Math.min(ex.hints, hintsShown + 1);
   renderDock();
+  talk({ kind: 'asked' });
 }
 
 /** Show the solution: the knobs run there within a second (at once with reduced motion). */
 function solve() {
   if (anim) return;
   solutionFrom = { ...controls }; solutionShown = true; result = null;
+  talk({ kind: 'shown' });
   if (run()) { startLive(true); return; }
   renderDock();
   const from = controls, t0 = performance.now(), ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1100;
@@ -529,6 +534,7 @@ function startLive(demo: boolean) {
   live = { t: 0, good: 0, last: performance.now(), demo, done: false, level: true, neutral: true };
   if (!demo) solutionShown = false;
   setView('cam2'); director('cam2'); air.hidden = false; liveBar.hidden = false;
+  if (!demo) talk({ kind: 'air' });
   renderBars(); renderDock();
   // phone: picture and scope stick to the top, so scroll until the knobs lie right below them
   if (innerWidth <= 700 && getComputedStyle(stage).position === 'sticky') window.scrollTo({ top: scrollY + panel.getBoundingClientRect().top - stage.offsetHeight });
@@ -550,6 +556,7 @@ function liveStep(now: number) {
   if (ok.level && ok.neutral) l.good += dt;
   if (l.t >= runTime()) {
     l.done = true; anim = 0; air.hidden = true; director('cam1');
+    if (!l.demo) talk({ kind: 'off', good: runStars() > 0 });
     if (!l.demo) {
       const share = l.good / runTime();
       if (runStars()) { progress = record(progress, ex.id as LevelId, { stars: runStars(), score: Math.round(share * 100) }); saveProgress(progress); renderLevels(); }
@@ -606,6 +613,28 @@ async function loadShow(files: File[]) {
   }
   if (mine !== loading) return;
   notes = found; open('follow');
+}
+
+// ------------------------------------------------------------------ talkback
+// The director speaks over the intercom: one short line about what just happened. It is the voice
+// around the exercises, so the page feels like a shift and not like a worksheet.
+
+const talkWho = h('b', null), talkText = h('p', null);
+const talkBox = h('div', { class: 'talk', role: 'status', hidden: true }, h('i', { class: 'tdot', 'aria-hidden': 'true' }), h('div', null, talkWho, talkText));
+let talkTurn = 0, talkTimer = 0;
+function talk(e: TalkEvent) {
+  const line = say(e, talkTurn++);
+  talkWho.textContent = k('talk.who');
+  talkText.textContent = t(line.key, line.values);
+  talkBox.hidden = false;
+  talkBox.classList.remove('fresh'); void talkBox.offsetWidth; talkBox.classList.add('fresh');
+  clearTimeout(talkTimer);
+  talkTimer = window.setTimeout(() => { talkBox.hidden = true; }, 14_000);
+}
+/** What the director grumbles about: the first thing that is not in range yet. */
+function offTarget(): string {
+  const bad = result?.results.find((r) => !r.ok);
+  return bad ? k(`crit.${bad.c.id}`) : k('crit.level');
 }
 
 const dropHere = h('div', { class: 'drophere', hidden: true, 'aria-hidden': 'true' }, h('b', null));

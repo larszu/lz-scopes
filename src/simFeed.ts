@@ -1,0 +1,88 @@
+// LZ Scopes on the laptop of the shading simulator (src/simulator/laptop): the whole app in a frame, fed by
+// the page around it instead of the bridge. boot.ts calls `prepare` before the app starts; main.ts calls
+// `attach` when it runs. Pictures come as 8 bit R, G, B, A, row by row from the top (docs/frame-protocol.md)
+// and go through Source.pushFrame like those of a host without a WebSocket: every scope measures exact codes.
+//
+// The laptop has its own memory: nothing the player sets there changes LZ Scopes outside of the game, and
+// saved inputs of the real app (cameras, DaVinci Resolve) are not opened a second time by the game.
+
+import type { Source } from './sources';
+import type { ScopeType } from './graticule';
+import type { PanelState } from './panel';
+import type { SourceKind, SourceSettings } from './sources';
+import { validateCommand, type Command } from '../server/control.mjs';
+
+/** From the game to the app. `frame` carries the picture as a transferred ArrayBuffer. */
+export type SimToApp =
+  | { lz: 'frame'; w: number; h: number; name: string; buf: ArrayBuffer }
+  | { lz: 'view'; scopes: ScopeType[]; falseColor: boolean; roi: readonly [number, number, number, number] | null }
+  | { lz: 'command'; command: unknown };
+/** From the app to the game: running, picture taken over, the player wants to get up (Escape). */
+export type AppToSim = { lz: 'ready' } | { lz: 'taken' } | { lz: 'leave' } | { lz: 'touched' };
+
+const PARAM = 'simfeed';
+/** Set by the single-file build, whose frame has no address. */
+type Marked = Window & { __lzSimFeed?: boolean };
+export const inSimulator = (w: Window = window): boolean => w.parent !== w && (!!(w as Marked).__lzSimFeed || new URLSearchParams(w.location.search).has(PARAM));
+export const SIM_QUERY = `?${PARAM}=1`;
+
+/** What the laptop may read from the real app: language, licence and its preview switch, saved layouts. */
+const SHARED = new Set(['lz-scopes.lang', 'lzs.lizenz', 'lzs.lizenzpflicht', 'lz-scopes.layouts']);
+/** Storage in memory. Reads of a shared key fall through to the real one until the laptop has written its own. */
+export function laptopStorage(real: Pick<Storage, 'getItem'> | null, first: Record<string, string> = {}): Storage {
+  const own = new Map<string, string | null>(Object.entries(first));
+  const get = (k: string) => { if (own.has(k)) return own.get(k)!; try { return SHARED.has(k) ? real?.getItem(k) ?? null : null; } catch { return null; } };
+  const names = () => [...own].filter(([, v]) => v !== null).map(([k]) => k);
+  return {
+    getItem: (k) => get(String(k)), setItem: (k, v) => { own.set(String(k), String(v)); }, removeItem: (k) => { own.set(String(k), null); },
+    clear: () => { for (const k of SHARED) own.set(k, null); for (const k of names()) own.set(k, null); }, key: (i) => names()[i] ?? null, get length() { return names().length; },
+  };
+}
+
+/** Before the app starts: its own memory, a tidy first view (picture, waveform, parade, vectorscope) and no saved inputs. */
+export function prepare() {
+  let real: Storage | null = null;
+  try { real = window.localStorage; } catch { /* blocked */ }
+  const panels = (['picture', 'wf-luma', 'parade', 'vector'] as const).map((scope) => ({ scope, ...(scope === 'vector' ? { colorize: true } : {}) }));
+  const store = laptopStorage(real, { 'lz-scopes.v1': JSON.stringify({ layout: 'l4', panels, sidebar: false, sources: [] }) });
+  Object.defineProperty(window, 'localStorage', { configurable: true, get: () => store });
+}
+
+export interface AppHooks {
+  state: { panels: PanelState[] };
+  addSource(kind: SourceKind, name?: string, url?: string, settings?: Partial<SourceSettings>): Source;
+  setLayout(key: string): void;
+  execute(c: Command): unknown;
+  refresh(): void;
+}
+
+/** The running app takes pictures and orders from the page around it, and only from there. */
+export function attach(app: AppHooks) {
+  const host = window.parent, tell = (m: AppToSim) => host.postMessage(m, '*');
+  const src = app.addSource('stream', 'Router', '', { colorspace: '709', transfer: 'sdr' });
+  for (const p of app.state.panels) p.sourceId = src.id;
+  let size = '', name = '';
+  window.addEventListener('message', (e: MessageEvent<SimToApp>) => {
+    if (e.source !== host || !e.data || typeof e.data !== 'object') return;
+    const m = e.data;
+    if (m.lz === 'frame') {
+      if (!(m.buf instanceof ArrayBuffer) || m.buf.byteLength !== m.w * m.h * 4) return;
+      if (size !== `${m.w}×${m.h}`) { size = `${m.w}×${m.h}`; src.pushInfo({ width: m.w, height: m.h, sourceWidth: m.w, sourceHeight: m.h, depth: 8, fps: 25, codec: 'SDI', matrix: 'bt709', primaries: 'bt709', transfer: 'bt709' }); }
+      if (name !== m.name) { name = src.name = m.name; app.refresh(); }
+      src.pushFrame(m.buf);
+      tell({ lz: 'taken' });
+    } else if (m.lz === 'view') {
+      const list: ScopeType[] = ['picture', ...m.scopes.filter((s) => s !== 'picture')].slice(0, 4) as ScopeType[];
+      list.forEach((scope, i) => app.execute({ cmd: 'panel.scope', panel: i + 1, scope } as Command));
+      app.state.panels[0].picture = m.falseColor ? 'false' : 'normal';
+      src.roi = m.roi && src.width ? [m.roi[0] * src.width, m.roi[1] * src.height, m.roi[2] * src.width, m.roi[3] * src.height].map(Math.round) as [number, number, number, number] : null;
+      app.setLayout(list.length < 3 ? 'l2' : 'l4');
+      app.refresh();
+    } else if (m.lz === 'command') { const c = validateCommand(m.command); if (c.ok) try { app.execute(c.command); } catch (err) { console.warn('simulator command', err); } }
+  });
+  // Escape closes what is open in the app first; with nothing open the player gets up
+  window.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open], [popover]:popover-open')) tell({ lz: 'leave' }); }, true);
+  window.addEventListener('pointerdown', () => tell({ lz: 'touched' }), true);
+  tell({ lz: 'ready' });
+  return src;
+}

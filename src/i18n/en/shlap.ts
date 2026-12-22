@@ -2,4 +2,6 @@
 import type { Messages } from '../types';
 
 export default {
+  'shlap.loading': 'LZ Scopes is starting …',
+  'shlap.failed': 'LZ Scopes could not be loaded',
 } as const satisfies Messages;

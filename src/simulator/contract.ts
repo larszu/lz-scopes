@@ -78,7 +78,7 @@ export const STATIONS = {
   shading: { body: { p: [0, FLOOR, 188], yaw: 0 }, eye: [0, 44, 172], at: [0, 8, 70], fov: 52, seated: true },
   rcp: { body: { p: [0, FLOOR, 188], yaw: 0 }, eye: [0, 46, 138], at: [0, 0, 96], fov: 46, seated: true },
   router: { body: { p: [-80, FLOOR, 176], yaw: 0.2 }, eye: [-74, 40, 138], at: [-88, 4, 96], fov: 40, seated: true },
-  laptop: { body: { p: [76, FLOOR, 180], yaw: -0.2 }, eye: [66, 26, 150], at: [86, 12, 92], fov: 40, seated: true },
+  laptop: { body: { p: [76, FLOOR, 180], yaw: -0.2 }, eye: [78.4, 18, 114], at: [89, 8, 83.8], fov: 41, seated: true },
   mixer: { body: { p: [0, FLOOR, -34], yaw: 0 }, eye: [0, 52, -62], at: [0, 0, -120], fov: 54, seated: true },
   wall: { body: { p: [0, FLOOR, -20], yaw: 0 }, eye: [0, 62, -30], at: [0, 32, -292], fov: 58, seated: false },
 } as const;
@@ -233,10 +233,8 @@ export interface Feeds {
   update(now: number, s: Readonly<GameState>, seen: ReadonlySet<SourceId | BusId | InputId>): void;
   /** picture as a texture, ready for a MeshBasicMaterial with toneMapped = false */
   texture(id: SourceId | BusId | InputId | 'multi1' | 'multi2'): Texture;
-  /** what the router sends to LZ Scopes, exact 8 bit R′G′B′ full range, FEED_W × FEED_H, never in the document */
-  readonly scopeCanvas: HTMLCanvasElement;
-  /** calls back after every new picture in scopeCanvas */
-  onScope: (() => void) | null;
+  /** what the router sends to LZ Scopes: exact 8 bit R′G′B′A, full range, rows from the top; the receiver may keep the buffer */
+  onScope: ((rgba: ArrayBuffer, w: number, h: number) => void) | null;
   /** latest picture of a camera for judging, RGBA, `w` × `h`; null until there is one */
   pixels(cam: CamId): { data: Uint8ClampedArray; w: number; h: number } | null;
   /** Ask for pixels of these cameras in the coming frames. */
@@ -275,6 +273,10 @@ export interface LaptopPart extends Part {
   /** which scopes a mission opens and which part of the picture they measure */
   preset(p: { scopes: readonly ('waveform' | 'parade' | 'vectorscope' | 'falsecolor' | 'histogram')[]; area?: Rect | null }): void;
   readonly state: 'loading' | 'ready' | 'failed';
+  /** a new picture for LZ Scopes; dropped while the one before is still being taken over */
+  feed(rgba: ArrayBuffer, w: number, h: number, name: string): void;
+  /** the player pressed Escape in LZ Scopes and wants to get up */
+  onLeave: (() => void) | null;
 }
 
 // ------------------------------------------------------------------ missions

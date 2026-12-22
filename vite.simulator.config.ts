@@ -6,7 +6,7 @@ import { defineConfig, type Plugin } from 'vite';
 
 const OUT = 'dist-simulator';
 
-/** Put the one script and the one style sheet of the build into the page. */
+/** Put the one script and the one style sheet of the build into the page. There is nothing to preload, Vite's placeholder for it goes. */
 function inlinePage(): Plugin {
   return {
     name: 'inline-simulator', enforce: 'post',
@@ -20,7 +20,7 @@ function inlinePage(): Plugin {
         .replace(/\s*<script type="module"[^>]*><\/script>/g, '').replace(/\s*<link rel="(?:stylesheet|modulepreload)"[^>]*>/g, '');
       for (const [name, f] of Object.entries(bundle)) {
         if (name === 'simulator.html') continue;
-        if (f.type === 'chunk') html = html.replace('</body>', () => `<script type="module">${f.code.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')}</script>\n  </body>`);
+        if (f.type === 'chunk') html = html.replace('</body>', () => `<script type="module">${f.code.replace(/__VITE_PRELOAD__\w*/g, 'void 0').replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')}</script>\n  </body>`);
         else if (name.endsWith('.css')) html = html.replace('</head>', () => `<style>${String(f.source)}</style>\n  </head>`);
         else throw new Error(`${name} is not inlined`);
         delete bundle[name];
@@ -36,5 +36,5 @@ export default defineConfig({
   publicDir: false,
   plugins: [inlinePage()],
   define: { __SIM_STANDALONE__: 'true' },
-  build: { target: 'es2022', outDir: OUT, assetsInlineLimit: 10_000_000, cssCodeSplit: false, modulePreload: false, rollupOptions: { input: 'simulator.html' } },
+  build: { target: 'es2022', outDir: OUT, assetsInlineLimit: 10_000_000, cssCodeSplit: false, modulePreload: false, chunkSizeWarningLimit: 20_000, rollupOptions: { input: 'simulator.html', output: { codeSplitting: false } } },
 });

@@ -5,11 +5,12 @@ import {
   CRITERIA, LEVELS, LIVE, check, freeExercise, grade, levelById, liveIdeal, liveLight, liveOk, liveStars, measure, setupOf, starsFor, type Exercise,
 } from '../src/simulator/levels';
 import { parseProgress, record } from '../src/simulator/progress';
-import { REGIONS, renderScene, type SceneId } from '../src/simulator/scene';
+import { CHART_LIN, GREY_CARD, REGIONS, patchRect, type SceneId } from '../src/simulator/scene';
 import { FULL_RANGE, vectorCounts, waveCounts } from '../src/simulator/scopes';
+import { loadScene } from './simulatorPlates';
 
 const W = 320, H = 180;
-const scenes = { studio: renderScene('studio', W, H), window: renderScene('window', W, H) };
+const scenes = { studio: loadScene('studio', 2), window: loadScene('window', 2) };
 const pictureOf = (e: Exercise, c: Controls, light: Light = DAY) => renderCamera(scenes[e.scene], setupOf(e, c, light));
 const measured = (e: Exercise, c: Controls, light?: Light) => measure(pictureOf(e, c, light), W, H, c.iris);
 const refOf = (id: SceneId, k: number) => measure(renderCamera(scenes[id], referenceSetup(k)), W, H, NEUTRAL.iris);
@@ -22,6 +23,18 @@ describe('shading simulator: camera and scene', () => {
     expect(m.white.y).toBeLessThan(0.92);
     expect(Math.abs(m.grey.r - m.grey.g)).toBeLessThan(0.002);
     expect(Math.abs(m.grey.b - m.grey.g)).toBeLessThan(0.002);
+  });
+
+  it('the rendered pictures carry the exact chart: every field has the ratio of its published value', () => {
+    const s = scenes.studio, mean = (r: readonly number[]) => {
+      const sum = [0, 0, 0]; let n = 0;
+      for (let y = Math.ceil(r[1] * H); y < Math.floor(r[3] * H); y++) for (let x = Math.ceil(r[0] * W); x < Math.floor(r[2] * W); x++, n++) for (let c = 0; c < 3; c++) sum[c] += s.data[(y * W + x) * 3 + c];
+      return sum.map((v) => v / n);
+    };
+    // light = field / reflectance: neutral on all grey fields and the card, even across the board
+    const light = [18, 19, 20, 21, 22].map((i) => mean(patchRect(i)).map((v, c) => v / CHART_LIN[i][c]));
+    light.push(mean(REGIONS.grey).map((v) => v / GREY_CARD));
+    for (const l of light) { expect(l[1]).toBeGreaterThan(0.85); expect(l[1]).toBeLessThan(1.3); expect(Math.abs(l[0] / l[1] - 1)).toBeLessThan(0.02); expect(Math.abs(l[2] / l[1] - 1)).toBeLessThan(0.02); }
   });
 
   it('iris: closed = no light, one stop is 32 steps, always rising', () => {

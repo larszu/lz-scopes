@@ -171,3 +171,61 @@ tr.ok .tick { color: var(--meas-ok); } tr.bad .tick { color: var(--err-text); }
 }
 /* low windows (phone on its side): nothing sticks */
 @media (max-height: 560px) { .stage, .dock { position: static; } }
+
+/* ---------------------------------------------------------------- control room in 3D
+   Wide window: the room fills it, task and knobs lie on top. Narrow: the room takes the place of
+   picture and scope, everything below scrolls as on the flat page. */
+.room { position: relative; overflow: hidden; background: #050608; min-width: 0; }
+.world { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; }
+.world:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.roombars { position: absolute; top: 8px; right: 12px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 12px; }
+.roombars .bar2 { min-height: 0; justify-content: flex-end; }
+.roombars .views { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 12px; }
+.roombars .spacer { display: none; } .roombars button { white-space: nowrap; }
+.roombars .seg, .roombars .bar2 > .btn { background: color-mix(in srgb, var(--surface-1) 88%, transparent); }
+.roomtip { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; padding: 5px 10px; border-radius: var(--radius-m); background: rgba(20, 20, 20, .92); color: #eee; pointer-events: none; white-space: nowrap; font-size: 14px; }
+.roomtip b { font-family: var(--mono); margin-left: 4px; } .roomtip .off { color: #aaa; font-size: var(--fs-sm); }
+.roomhint, .roomload { position: absolute; margin: 0; padding: 8px 12px; border-radius: var(--radius-m); background: rgba(20, 20, 20, .86); color: #ddd; pointer-events: none; }
+.roomhint { right: 12px; bottom: 12px; max-width: 46ch; }
+.roomload { left: 50%; top: 45%; transform: translateX(-50%); }
+
+.w3d .rcp .kicker { display: none; }
+@media (min-width: 1100px) {
+  .w3d { max-width: none !important; }
+  .w3d .room { position: fixed; inset: 0; z-index: 0; }
+  .w3d .top, .w3d .levels { position: relative; z-index: 2; background: var(--surface-0); }
+  .w3d main { position: fixed; inset: var(--head-h, 92px) 0 0 0; padding: 0; display: block; pointer-events: none; }
+  .w3d main > *, .w3d .side > *, .w3d .below > * { pointer-events: auto; }
+  .w3d .stage { position: static; display: block; }
+  .w3d .stage .room { inset: var(--head-h, 92px) 0 0 0; }
+  .w3d .roombars { left: 342px; }
+  .w3d .side { position: absolute; z-index: 2; left: 12px; top: 12px; width: 318px; max-height: calc(100% - 24px); overflow: auto; padding: 12px 14px; border-radius: var(--radius-l, 12px); background: color-mix(in srgb, var(--surface-1) 94%, transparent); box-sizing: border-box; }
+  .w3d .side .keys { margin-top: 0; }
+  .w3d .below { position: absolute; z-index: 2; left: 342px; right: 12px; bottom: 12px; display: flex; justify-content: center; pointer-events: none; }
+  .w3d .rcp { padding: 6px 10px; background: color-mix(in srgb, var(--surface-1) 92%, transparent); max-width: 100%; }
+  .w3d .roomhint { bottom: 104px; right: auto; left: calc(342px + (100% - 354px) / 2); transform: translateX(-50%); max-width: 62ch; width: max-content; }
+  .w3d .livebar { position: absolute; z-index: 2; left: 342px; top: calc(var(--bars-h, 44px) + 8px); width: 330px; padding: 10px 12px; border-radius: var(--radius-m); background: color-mix(in srgb, var(--surface-1) 94%, transparent); }
+  /* knobs as a strip: the hand is on the panel in the room, this is for exact steps and the keyboard */
+  .w3d .desk { gap: 6px; align-items: center; }
+  .w3d .knobs { display: flex; flex-wrap: wrap; gap: 4px 6px; justify-content: center; }
+  .w3d .kn, .w3d .kn-iris { width: auto; gap: 2px; display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 6px; }
+  .w3d .kn-name { grid-column: 1 / -1; text-align: center; font-size: var(--fs-sm); }
+  .w3d .kn-dial, .w3d .kn-fader { width: 34px; height: 34px; min-height: 0; flex: none; }
+  .w3d .kn-dial .kn-mark::before { top: 6px; height: 9px; }
+  .w3d .kn-fader::before { top: 4px; bottom: 4px; } .w3d .kn-fader .kn-mark { height: 9px; left: 4px; right: 4px; bottom: calc(var(--f) * (100% - 9px)); border-radius: 3px; } .w3d .kn-fader .kn-mark::after { display: none; }
+  .w3d .kn-row { gap: 1px; } .w3d .kn-btn { min-width: 24px; } .w3d .kn-val { min-width: 34px; }
+}
+@media (max-width: 1099px) {
+  .w3d .stage { grid-template-columns: minmax(0, 1fr); }
+  .w3d .room { height: 58vh; }
+  .w3d .roombars { top: 6px; right: 6px; left: 6px; } .w3d .roombars .bar2 { flex-wrap: wrap; }
+}
+@media (max-width: 700px) {
+  .w3d .room { height: 50vh; margin: 0 -12px; }
+  .w3d .roombars { flex-direction: column; flex-wrap: nowrap; gap: 4px; }
+  .w3d .places, .w3d .views { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; }
+  .w3d .roombars .bar2 { flex-wrap: nowrap; flex: none; } .w3d .roombars .places { flex: 0 1 auto; }
+  .top h1 { min-width: 74px; } .top .toapp { white-space: normal; font-size: var(--fs-sm); line-height: 1.15; }
+  .w3d .side .keys { display: none; }
+  .w3d .roomhint { display: none; }
+}

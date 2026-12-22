@@ -1,7 +1,7 @@
 // Shading simulator: waveform, RGB parade and vectorscope, counted from the same 8-bit picture that
-// is on screen. The counting is pure (test/simulator.test.ts); the drawing needs a 2D canvas. The
-// page stays without WebGL on purpose, it has to run as one file on any device; colours and the
-// 75 % targets follow the graticules of the app (src/graticule.ts, src/color.ts).
+// is on screen. The counting is pure (test/simulator.test.ts); the drawing needs a 2D canvas, on the
+// page or as the picture of a monitor in the 3D room (screens.ts). Colours and the 75 % targets
+// follow the graticules of the app (src/graticule.ts, src/color.ts).
 
 import { SKIN_LINE_DEG, barTargets } from '../color';
 import type { Rect } from './scene';
@@ -70,11 +70,13 @@ export interface ScopeOptions {
   ghost: Uint8ClampedArray | null;
   /** measuring areas: a light strip in the waveforms, orange in the vectorscope */
   focus: readonly Rect[];
+  /** size in CSS pixels and pixel density for a canvas that is not on the page */
+  size?: { w: number; h: number; dpr: number };
 }
 
-/** Draw one scope into `canvas` (sized by CSS). */
+/** Draw one scope into `canvas` (sized by CSS or by `size`). */
 export function drawScope(canvas: HTMLCanvasElement, px: Uint8ClampedArray, w: number, h: number, o: ScopeOptions) {
-  const dpr = Math.min(2, window.devicePixelRatio || 1), cw = canvas.clientWidth, ch = canvas.clientHeight;
+  const dpr = o.size?.dpr ?? Math.min(2, window.devicePixelRatio || 1), cw = o.size?.w ?? canvas.clientWidth, ch = o.size?.h ?? canvas.clientHeight;
   if (!cw || !ch) return;
   if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) { canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr); }
   const ctx = canvas.getContext('2d')!;

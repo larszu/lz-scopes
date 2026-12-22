@@ -1,6 +1,9 @@
 // Shading simulator (simulator.html): a game around the paint model of Touch Shading for practising
 // without a camera. The page keeps the state, draws picture and scopes and shows the exercises; what
 // counts as solved is decided in levels.ts, the picture is calculated in camera.ts and scene.ts.
+//
+// Two ways to look at the same exercise: the control room in 3D (world.ts, screens.ts) and a flat page
+// with picture, scope and knobs. The flat page is also what a device without WebGL 2 gets.
 
 import '../ui/tokens.css';
 import '../ui/components.css';
@@ -8,7 +11,7 @@ import './simulator.css';
 import { button, field, segmented, select } from '../ui/controls';
 import { h, type Kid } from '../ui/dom';
 import { LANGS, LANG_NAMES, lang, num, setLangPref, t, type Key, type Lang } from '../i18n';
-import { applyScheme, applyTheme, currentSignet, isScheme, storedTheme } from '../theme';
+import { SIGNET, neutralInterface } from '../theme';
 import {
   CONTROL_IDS, DAY, NEUTRAL, exposure, referenceSetup, renderCamera, type ControlId, type Controls, type Light,
 } from './camera';
@@ -18,15 +21,18 @@ import {
 } from './levels';
 import { controlName, knobText, makeKnob, type Knob } from './knobs';
 import { loadProgress, record, saveProgress } from './progress';
-import { REGIONS, renderScene, type Scene, type SceneId } from './scene';
+import { PLATE_H as H, PLATE_W as W, REGIONS, makeScene, type Scene, type SceneId } from './scene';
 import { drawScope } from './scopes';
+import { drawScreens } from './screens';
+import type { Place, World } from './world';
+import plateStudio from './assets/plate-studio.png?url';
+import plateWindow from './assets/plate-window.png?url';
 
 /** Set by vite.simulator.config.ts for the single-file build. */
 declare const __SIM_STANDALONE__: boolean | undefined;
 const STANDALONE = typeof __SIM_STANDALONE__ !== 'undefined' && __SIM_STANDALONE__;
 const APP_URL = STANDALONE ? 'https://larszu.github.io/lz-scopes/' : './index.html';
 
-const W = 640, H = 360;
 type View = 'cam1' | 'cam2' | 'split';
 const k = (s: string) => t(`shsim.${s}` as Key);
 
@@ -44,7 +50,14 @@ let live: LiveRun | null = null;
 let anim = 0;
 
 const scenes = new Map<SceneId, Scene>();
-const sceneOf = (id: SceneId): Scene => { let s = scenes.get(id); if (!s) scenes.set(id, (s = renderScene(id, W, H))); return s; };
+const sceneOf = (id: SceneId): Scene => scenes.get(id)!;
+async function loadScene(id: SceneId, url: string) {
+  const i = new Image();
+  i.src = url; await i.decode();
+  const c = h('canvas', { width: W, height: H }).getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' })!;
+  c.drawImage(i, 0, 0);
+  scenes.set(id, makeScene(id, c.getImageData(0, 0, W, H).data));
+}
 const px1 = new Uint8ClampedArray(W * H * 4), px2 = new Uint8ClampedArray(W * H * 4), shown = new Uint8ClampedArray(W * H * 4);
 let refKey = '';
 
@@ -67,31 +80,92 @@ dock.append(actionRow, results);
 const liveBar = h('div', { class: 'livebar', hidden: true });
 const knobs = new Map<ControlId, Knob>();
 
+// ------------------------------------------------------------------ the room in 3D
+
+const VIEW_KEY = 'lz-scopes.simulator.view';
+const wanted = () => { const q = new URLSearchParams(location.search).get('view'); if (q) return q; try { return localStorage.getItem(VIEW_KEY); } catch { return null; } };
+let world: World | null = null, in3d = wanted() !== '2d', worldFailed = false;
+const roomCanvas = h('canvas', { class: 'world', tabindex: 0, role: 'application', 'aria-label': k('w.room') });
+const roomTip = h('div', { class: 'roomtip', 'aria-hidden': 'true', hidden: true }), roomHint = h('p', { class: 'roomhint' }), roomLoad = h('p', { class: 'roomload', role: 'status' }, k('w.loading'));
+const placeBar = h('div', { class: 'bar2 places' });
+const roomBars = h('div', { class: 'roombars' });
+const room = h('section', { class: 'room', 'aria-label': k('w.room') });
+const stage = h('div', { class: 'stage' });
+
+async function startWorld() {
+  if (world || worldFailed) return;
+  try {
+    const { World } = await import('./world');
+    world = new World(roomCanvas, {
+      turn: (c, v) => { turn(c, v); syncKnobs(); hintSeen(); },
+      wipe: setWipe,
+      place: () => renderPlaces(),
+      point: (hit) => {
+        roomTip.hidden = !hit;
+        if (!hit) return;
+        roomTip.replaceChildren(...hit.ids.map((c) => h('span', null, controlName(c), ' ', h('b', null, knobText(c, controls[c])))), ...(hit.usable ? [] : [h('span', { class: 'off' }, k('w.unused'))]));
+        roomTip.style.transform = `translate(${Math.round(Math.min(hit.x + 18, room.clientWidth - 190))}px, ${Math.round(Math.max(8, hit.y - 46))}px)`;
+      },
+    });
+    if (import.meta.env.DEV || new URLSearchParams(location.search).has('probe')) Object.assign(window, { simWorld: world });
+    layoutWorld();
+    await world.load();
+    roomLoad.hidden = true;
+    world.setUsable(ex.controls);
+    invalidate();
+  } catch (e) {
+    console.warn('3D room not available:', e);
+    world?.dispose(); world = null; worldFailed = true;
+    set3d(false, false);
+  }
+}
+function set3d(on: boolean, keep = true) {
+  in3d = on;
+  if (keep) try { localStorage.setItem(VIEW_KEY, on ? '3d' : '2d'); } catch { /* private mode */ }
+  build(); renderAll();
+  if (on) void startWorld();
+}
+/** The room fills the window; the task on the left and the knobs below cover a part of it. */
+function layoutWorld() {
+  if (!in3d || !world) return;
+  document.documentElement.style.setProperty('--head-h', `${levelBar.offsetTop + levelBar.offsetHeight}px`);
+  const wide = innerWidth > 1099, r = room.getBoundingClientRect(), bars = roomBars.getBoundingClientRect().bottom - r.top;
+  room.parentElement?.style.setProperty('--bars-h', `${bars}px`);
+  const left = wide ? (document.querySelector('.side')?.getBoundingClientRect().right ?? 0) : 0;
+  world.resize(r.width, r.height, left, wide ? Math.max(0, r.bottom - panel.getBoundingClientRect().top) : 0, bars);
+}
+let hinted = false;
+function hintSeen() { if (!hinted) { hinted = true; roomHint.hidden = true; } }
+const PLACE_KEYS: [string, Place][] = [['4', 'seat'], ['5', 'monitor'], ['6', 'scopes'], ['7', 'panel'], ['8', 'laptop'], ['9', 'room']];
+function renderPlaces() {
+  keepFocus(placeBar, () => placeBar.replaceChildren(segmented(world?.place ?? 'seat', PLACE_KEYS.map(([key, p]) => [p, k(`w.p.${p}`), `${k(`w.p.${p}`)} (${key})`] as const), (p) => world?.go(p as Place), k('w.places'))));
+}
+
 function build() {
   document.title = `${k('title')} · LZ Scopes`;
-  applyTheme(storedTheme());
-  let scheme: unknown;
-  try { scheme = JSON.parse(localStorage.getItem('lz-scopes.v1') ?? 'null')?.scheme; } catch { /* default */ }
-  applyScheme(isScheme(scheme) ? scheme : 'dark');
+  neutralInterface({});
   document.getElementById('sim')!.replaceChildren(
     h('header', { class: 'top' },
-      h('img', { class: 'signet', src: currentSignet(), alt: 'LZ' }),
+      h('img', { class: 'signet', src: SIGNET, alt: 'LZ' }),
       h('div', { class: 'names' }, h('h1', null, k('title')), h('span', { class: 'tagline' }, k('tagline'))),
       h('span', { class: 'spacer' }),
+      !worldFailed && segmented(in3d ? '3d' : '2d', [['3d', '3D', k('w.to3d')], ['2d', '2D', k('w.to2d')]], (v) => set3d(v === '3d'), k('w.mode')),
       segmented(lang(), LANGS.map((l) => [l, l.toUpperCase(), LANG_NAMES[l]] as const), (l) => setLangPref(l as Lang), k('lang')),
       h('a', { class: 'toapp', href: APP_URL }, k('toApp'))),
     levelBar,
-    h('main', null,
-      h('section', { class: 'side' }, task, dock),
-      h('div', { class: 'stage' },
-        h('section', { class: 'box', 'aria-label': k('view') }, viewBar, picBox),
-        h('section', { class: 'box', 'aria-label': k('scope') }, scopeBar, scopeCanvas), liveBar),
-      h('div', { class: 'below' }, explain, panel,
-        h('details', { class: 'disclosure keys' }, h('summary', null, k('keys')),
-          h('p', null, k('keysText')), h('p', null, KEYS.map(([key, c]) => [h('kbd', null, key.length > 1 ? `${k('shiftKey')} ${key.slice(1)}` : key), ` ${controlName(c)}  `])),
-          h('p', null, k('keysView')), h('p', null, k('centreHint'))),
-        h('p', { class: 'hint note' }, k('note')))));
+    h('main', null, h('section', { class: 'side' }, task, dock, in3d && help()), stage, h('div', { class: 'below' }, !in3d && explain, panel, !in3d && help())));
+  document.getElementById('sim')!.classList.toggle('w3d', in3d);
+  roomHint.textContent = k('w.hint'); roomHint.hidden = hinted;
+  if (in3d) {
+    roomBars.replaceChildren(placeBar, h('div', { class: 'views' }, viewBar, scopeBar));
+    room.replaceChildren(roomCanvas, roomBars, roomTip, roomHint, roomLoad);
+    stage.replaceChildren(room, liveBar);
+  } else stage.replaceChildren(h('section', { class: 'box', 'aria-label': k('view') }, viewBar, picBox), h('section', { class: 'box', 'aria-label': k('scope') }, scopeBar, scopeCanvas), liveBar);
+  layoutWorld();
 }
+const help = () => h('details', { class: 'disclosure keys' }, h('summary', null, k('keys')),
+  h('p', null, k('keysText')), h('p', null, KEYS.map(([key, c]) => [h('kbd', null, key.length > 1 ? `${k('shiftKey')} ${key.slice(1)}` : key), ` ${controlName(c)}  `])),
+  h('p', null, k('keysView')), in3d && h('p', null, k('w.keys')), h('p', null, k('centreHint')), h('p', { class: 'hint note' }, k('note')));
 
 /** Letters that pick a knob; '^X' = with Shift. */
 const KEYS: [string, ControlId][] = [
@@ -243,8 +317,11 @@ function open(id: string) {
   view = 'cam2'; scope = ex.scope; ghost = ex.ghost; loupe = !!ex.loupe;
   try { history.replaceState(null, '', `#${ex.id}`); } catch { /* file:// in some browsers */ }
   air.hidden = true; liveBar.hidden = true;
-  renderLevels(); renderTask(); renderDock(); renderPanel(); renderBars(); invalidate();
+  world?.setUsable(ex.controls);
+  if (world && world.place !== 'seat') world.go('seat');
+  renderAll();
 }
+function renderAll() { renderLevels(); renderTask(); renderDock(); renderPanel(); renderBars(); renderPlaces(); layoutWorld(); invalidate(); }
 
 function turn(c: ControlId, v: number) {
   controls = { ...controls, [c]: v };
@@ -299,7 +376,6 @@ function startLive(demo: boolean) {
   view = 'cam2'; air.hidden = false; liveBar.hidden = false;
   renderBars(); renderDock();
   // phone: picture and scope stick to the top, so scroll until the knobs lie right below them
-  const stage = liveBar.parentElement!;
   if (innerWidth <= 700 && getComputedStyle(stage).position === 'sticky') window.scrollTo({ top: scrollY + panel.getBoundingClientRect().top - stage.offsetHeight });
   anim = requestAnimationFrame(liveStep);
 }
@@ -344,6 +420,7 @@ function invalidate() { if (!pending) pending = requestAnimationFrame(() => { pe
 
 function render() {
   const s = sceneOf(ex.scene), key = `${ex.scene}:${ex.refKnee}`;
+  if (!s) return; // the pictures are still loading
   if (key !== refKey) { renderCamera(s, referenceSetup(ex.refKnee), px1); refKey = key; }
   renderCamera(s, setupOf(ex, controls, light()), px2);
   let out = view === 'cam1' ? px1 : px2;
@@ -354,8 +431,23 @@ function render() {
     for (let y = 0; y < H; y++) shown.set(px1.subarray(y * W * 4, y * W * 4 + n), y * W * 4);
     out = shown;
   }
+  if (in3d) { if (world) renderRoom(out); return; }
   picture.getContext('2d')!.putImageData(new ImageData(out as Uint8ClampedArray<ArrayBuffer>, W, H), 0, 0);
   drawScope(scopeCanvas, out, W, H, { kind: scope, loupe, ghost: ghost && view !== 'cam1' ? px1 : null, focus: ex.focus.map((f) => REGIONS[f]) });
+}
+
+let frameNo = 0;
+function renderRoom(out: Uint8ClampedArray) {
+  const w = world!, onAir = running();
+  w.setValues(controls); w.setWipe(view === 'split');
+  w.setTally('rcp1', onAir ? 'off' : 'air'); w.setTally('rcp2', onAir ? 'air' : 'preview'); w.setTally('multi', 'off');
+  w.setTally('monitor', view === 'cam1' ? (onAir ? 'off' : 'air') : onAir ? 'air' : 'preview');
+  const status = live && !live.done ? `${t('shsim.live.time', { s: Math.ceil(LIVE.duration - live.t) })} · ${k(live.level ? (live.neutral ? 'live.good' : 'live.neutral') : 'live.level')}`
+    : result?.solved ? k('result.solved') : k('w.practice');
+  drawScreens(w.screens, {
+    w: W, h: H, px1, px2, out, view, wipe, scope, loupe, ghost, focus: ex.focus, controls, usable: ex.controls, make: ex.camera, onAir, status,
+    task: ex.id === 'free' ? k('free') : k(`l.${ex.id}.name`),
+  }, onAir && frameNo++ % 3 !== 0, (id) => w.touch(id));
 }
 
 // ------------------------------------------------------------------ wipe, keyboard
@@ -384,15 +476,21 @@ document.addEventListener('keydown', (e) => {
   const act: Record<string, () => void> = {
     1: () => setView('cam1'), 2: () => setView('cam2'), 3: () => setView('split'),
     W: () => setScope('wave'), P: () => setScope('parade'), V: () => setScope('vector'), Z: () => { loupe = !loupe; renderBars(); invalidate(); },
+    ...Object.fromEntries(PLACE_KEYS.map(([n, p]) => [n, () => in3d && world?.go(p)])),
   };
   act[key]?.();
 });
 
-build();
-new ResizeObserver(() => {
+const sized = new ResizeObserver(() => {
   // knobs that get the focus must not end up behind the picture (it sticks to the top on phones)
-  document.documentElement.style.setProperty('--stage-h', `${liveBar.parentElement!.offsetHeight}px`);
-  invalidate();
-}).observe(scopeCanvas);
+  document.documentElement.style.setProperty('--stage-h', `${stage.offsetHeight}px`);
+  layoutWorld(); invalidate();
+});
+for (const el of [scopeCanvas, room, panel, stage]) sized.observe(el);
 addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id !== ex.id && (id === 'free' || levelById(id))) open(id); });
+roomCanvas.addEventListener('pointerdown', () => setTimeout(hintSeen, 2500));
+
+await Promise.all([loadScene('studio', plateStudio), loadScene('window', plateWindow), document.fonts?.ready]);
+build();
 open(location.hash.slice(1) || (LEVELS.find((l) => !progress[l.id as LevelId]?.stars)?.id ?? LEVELS[0].id));
+if (in3d) void startWorld();

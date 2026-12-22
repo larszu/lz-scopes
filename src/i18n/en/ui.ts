@@ -6,6 +6,7 @@ export default {
   'ui.rate': 'Frame rate',
   'ui.depth': 'Preview',
   'ui.delay': 'Delay',
+  'ui.track': 'Audio track',
   'ui.sound': 'Audio metering',
   'ui.transport': 'Transport',
   'ui.codec': 'Format',

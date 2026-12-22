@@ -124,4 +124,25 @@ describe('bridge: PTS and local audio devices (#24)', () => {
     expect(anchors).toEqual([[0, 1], [2048, 2]]); // continuous frame: no anchor; jump: new anchor
     expect(lastProblem('Input #0, rtsp\n[rtsp @ 0x1] method DESCRIBE failed: 404 Not Found\nExiting')).toContain('404');
   });
+  it('picture and sound lines printed into each other (two ffmpeg threads): nothing is lost', async () => {
+    // @ts-expect-error plain JS module
+    const { PtsTracker } = await import('../server/index.mjs');
+    const sound = (n: number) => `n:${n} pts:${n * 1920} pts_time:${n * 0.04} fmt:s16 channels:2 chlayout:stereo rate:48000 nb_samples:1920 checksum:73C05097 `;
+    const picture = (n: number) => `n: ${String(n).padStart(3)} pts: ${String(n).padStart(6)} pts_time:${n * 0.04}    duration:      1 duration_time:0.04    fmt:yuv420p cl:left sar:1/1 s:320x180 i:P iskey:0 type:P `;
+    const A = '[Parsed_ashowinfo_0 @ 0x70f042580] [info] ', V = '[Parsed_showinfo_1 @ 0x70f0425c0] [info] ', end = 'plane_checksums: [ 73C05097 ]\n';
+    const run = (text: string) => {
+      const anchors: [number, number][] = [], t = new PtsTracker(48000, (i: number, p: number) => anchors.push([i, p]));
+      const rest = t.feed(text);
+      return { anchors, pictures: Array.from({ length: 4 }, (_, n) => t.videoPts(n)), rest };
+    };
+    // frame 1: the picture lands in the sound line; frame 2: the other way round
+    const mixed = run(A + sound(0) + end + V + picture(0) + '\n' + A + sound(1) + picture(1) + end + V + picture(2) + sound(2) + '\n' + A + sound(3) + end + V + picture(3) + '\n');
+    expect(mixed.anchors).toEqual([[0, 0]]); // every sample counted: no jump, no second anchor
+    expect(mixed.pictures).toEqual([0, 0.04, 0.08, 0.12]);
+    // two sound lines unreadable: their samples are counted all the same (they used to shift the sound by 80 ms)
+    expect(run(A + sound(0) + end + A + sound(3) + end).anchors).toEqual([[0, 0]]);
+    // two showinfo filters: a record without its prefix could belong to either, so it is left out
+    const two = run(`[Parsed_showinfo_0 @ 0x1] ${picture(0)}\n[Parsed_showinfo_3 @ 0x2] ${picture(0)}\n` + A + sound(0) + picture(1) + end);
+    expect(two.pictures).toEqual([0, undefined, undefined, undefined]);
+  });
 });

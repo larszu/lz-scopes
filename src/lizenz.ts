@@ -135,7 +135,8 @@ export function openLizenzDialog(bridgeHttp?: () => string) {
       pick.input,
     ],
     actions: [
-      h('a', { class: 'btn', href: KAUFEN, target: '_blank', rel: 'noopener' }, t('lizenz.kaufen')),
+      // no way to buy before the shop is open: the licence duty is switched on together with it
+      pflicht() ? h('a', { class: 'btn', href: KAUFEN, target: '_blank', rel: 'noopener' }, t('lizenz.kaufen')) : null,
       button(t('lizenz.einspielen'), () => pick.pick(), { variant: 'primary' }),
     ],
   });

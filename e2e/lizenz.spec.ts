@@ -15,6 +15,13 @@ test('Lizenzpflicht aus: nichts gesperrt, Pro nur leise markiert', async () => {
   await expect(page.locator('#add button[data-add-kind="decklink"]')).toHaveAttribute('data-pro', 'Pro');
   await expect(page.locator('#add button[data-add-kind="stream"]')).not.toHaveAttribute('data-pro', /./);
   await until(async () => (await a.state()).sources.some((s) => s.kind === 'pattern' && s.status === 'live'), 30_000, 'Testbild läuft');
+  // no way to buy before the shop is open
+  await menuClick(a, 'lizenz');
+  const dlg = page.locator('dialog#lizenz');
+  await expect(dlg.locator('[data-lizenz-frei]')).toBeVisible();
+  await expect(dlg.locator('a.btn')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dlg).toBeHidden();
 });
 
 test('Vorschau Lizenzpflicht: Pro-Quellen sichtbar mit Schloss, starten nicht; Lizenzdialog zeigt Free', async () => {

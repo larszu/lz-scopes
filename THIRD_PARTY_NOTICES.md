@@ -25,6 +25,8 @@ Every desktop installer ships this list together with a table of all npm package
 | [Capacitor](https://github.com/ionic-team/capacitor) (@capacitor/core, /ios, /cli) | 8.5.2 | MIT, text in [licenses/capacitor-LICENSE.txt](licenses/capacitor-LICENSE.txt) | iOS/iPadOS app | native shell around the web build (`ios/`, docs/ios.md) |
 | [@capacitor-community/bluetooth-le](https://github.com/capacitor-community/bluetooth-le) | 8.3.0 | MIT, text in [licenses/capacitor-bluetooth-le-LICENSE.txt](licenses/capacitor-bluetooth-le-LICENSE.txt) | iOS/iPadOS app | CoreBluetooth shim (`src/native/webBluetooth.ts`); no meter currently uses it |
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) | 1.4.4 | MIT, text in [licenses/qrcode-generator-LICENSE.txt](licenses/qrcode-generator-LICENSE.txt) | web + desktop | QR code of the phone page (`src/greenscreen/qr.ts`, #284); bundled into the UI build |
+| [three.js](https://github.com/mrdoob/three.js) | 0.188.0 | MIT, text in [licenses/three-LICENSE.txt](licenses/three-LICENSE.txt) | web + desktop | 3D control room of the shading simulator (`src/simulator/world.ts`); bundled into the UI build |
+| Head model “Noah” by [Grab3D](https://grab3d.com/models/anatomy/human-head/) | – | CC0 | web + desktop | presenter in the camera pictures of the shading simulator (`src/simulator/assets/plate-*.png`, rendered pictures only, no model data) |
 | [bonjour-service](https://github.com/onlxltd/bonjour-service) with multicast-dns, dns-packet, thunky, @leichtgewicht/ip-codec, fast-deep-equal | 1.4.4 | MIT, text in [licenses/bonjour-service-LICENSE.txt](licenses/bonjour-service-LICENSE.txt) (dependencies: MIT, notices in their packages) | bridge (desktop / `npm start`) | announces `_lz-scopes._tcp` for the iOS app (`server/bonjour.mjs`) |
 | [lz-camera-bridge](https://github.com/larszu/lz-camera-bridge) (`packages/bridge`, bundled to `electron/camera-bridge.cjs` by `scripts/build-camera-bridge.mjs`, tag in `scripts/camera-bridge.json`) | 2.6.0 | proprietary, © Lars Zumpe (same author) | desktop app | built-in camera bridge for Touch Shading; bundles [ws](https://github.com/websockets/ws) (MIT), [bonjour-service](https://github.com/onlxltd/bonjour-service) (MIT, see its row), [atem-connection](https://github.com/Sofie-Automation/sofie-atem-connection) 3.10.3 (MIT, text in [licenses/atem-connection-LICENSE.txt](licenses/atem-connection-LICENSE.txt); with p-queue, p-lazy, threadedclass, eventemitter3, wavefile and its codecs, debug, exit-hook – all MIT – and tslib (0BSD); its native freetype2 is replaced by a stub, so ATEM multiviewer labels are unavailable) and [ssh2](https://github.com/mscdex/ssh2) 1.17.0 (MIT, text in [licenses/ssh2-LICENSE.txt](licenses/ssh2-LICENSE.txt); with asn1 (MIT), bcrypt-pbkdf (BSD-3-Clause), tweetnacl (Unlicense), safer-buffer (MIT), notices in their packages) |
 | [serialport](https://github.com/serialport/node-serialport) with @serialport/bindings-cpp, /stream, /parser-*, node-gyp-build, node-addon-api, debug, ms | 12.0.0 | MIT, text in [licenses/serialport-LICENSE.txt](licenses/serialport-LICENSE.txt) (dependencies: MIT, notices in their packages) | desktop app | serial cameras and VISCA over RS-232/422 in the built-in camera bridge; native N-API prebuilds, unpacked from the archive |
@@ -126,7 +128,7 @@ TypeScript, Vite, Vitest, electron-builder, concurrently, `@types/*`: MIT or Apa
 
 ## npm packages in the app (generated from package-lock.json)
 
-55 packages. Licences: MIT 46, Apache-2.0 4, ISC 2, Python-2.0 1, BlueOak-1.0.0 1, 0BSD 1.
+56 packages. Licences: MIT 47, Apache-2.0 4, ISC 2, Python-2.0 1, BlueOak-1.0.0 1, 0BSD 1.
 
 | Package | Version | Licence | Shipped in |
 |---|---|---|---|
@@ -179,6 +181,7 @@ TypeScript, Vite, Vitest, electron-builder, concurrently, `@types/*`: MIT or Apa
 | sax | 1.6.1 | BlueOak-1.0.0 | desktop app (node_modules) |
 | semver | 7.7.4 | ISC | desktop app (node_modules) |
 | serialport | 12.0.0 | MIT | desktop app (node_modules) |
+| three | 0.188.0 | MIT | UI build (bundled) |
 | thunky | 1.1.0 | MIT | desktop app (node_modules) |
 | tiny-typed-emitter | 2.1.0 | MIT | desktop app (node_modules) |
 | tslib | 2.8.1 | 0BSD | UI build (bundled) |

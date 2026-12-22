@@ -19,7 +19,8 @@ export default defineConfig({
       '/clock': { target: 'ws://127.0.0.1:4192', ws: true },
     },
   },
-  build: { target: 'es2022' },
+  // two pages: the app and the shading simulator (src/simulator)
+  build: { target: 'es2022', rollupOptions: { input: ['index.html', 'simulator.html'] } },
   // version for Settings → Über / Lizenzen (src/menu/pages.ts)
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
 });

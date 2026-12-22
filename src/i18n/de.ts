@@ -28,6 +28,7 @@ import render from './de/render';
 import scene from './de/scene';
 import scope from './de/scope';
 import shading from './de/shading';
+import shsim from './de/shsim';
 import source from './de/source';
 import testmedia from './de/testmedia';
 import native from './de/native';
@@ -77,6 +78,7 @@ export const de: Record<Key, Msg> = {
   ...scene,
   ...scope,
   ...shading,
+  ...shsim,
   ...source,
   ...testmedia,
   ...native,

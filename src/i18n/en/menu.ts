@@ -64,6 +64,7 @@ export default {
   'menu.src.audio': 'Audio',
   'menu.layoutN': 'Layout {name}',
   'menu.manual': 'Manual: Inputs (Resolve, Window, Folder, Capture Cards)',
+  'menu.simulator': 'Practise: Shading Simulator',
   'menu.scopes': 'Scopes',
   'key.space': 'Space',
   'key.home': 'Home',

@@ -1,5 +1,6 @@
 node_modules
 dist
+dist-simulator
 .DS_Store
 release
 public/mediapipe

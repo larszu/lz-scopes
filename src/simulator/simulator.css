@@ -185,6 +185,11 @@ tr.ok .tick { color: var(--meas-ok); } tr.bad .tick { color: var(--err-text); }
 .roombars .seg, .roombars .bar2 > .btn { background: color-mix(in srgb, var(--surface-1) 88%, transparent); }
 .roomtip { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; padding: 5px 10px; border-radius: var(--radius-m); background: rgba(20, 20, 20, .92); color: #eee; pointer-events: none; white-space: nowrap; font-size: 14px; }
 .roomtip b { font-family: var(--mono); margin-left: 4px; } .roomtip .off { color: #aaa; font-size: var(--fs-sm); }
+.cross { position: absolute; left: -15px; top: -15px; width: 30px; height: 30px; pointer-events: none; }
+.cross::before { content: ''; position: absolute; left: 11px; top: 11px; width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .7); }
+.cross.on::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #fff; }
+.cross.held::after { background: rgba(255, 255, 255, .28); }
+.pilothelp { position: absolute; margin: 0; right: 12px; bottom: 12px; padding: 8px 12px; border-radius: var(--radius-m); background: rgba(20, 20, 20, .86); color: #ddd; pointer-events: none; max-width: 70ch; }
 .roomhint, .roomload { position: absolute; margin: 0; padding: 8px 12px; border-radius: var(--radius-m); background: rgba(20, 20, 20, .86); color: #ddd; pointer-events: none; }
 .roomhint { right: 12px; bottom: 12px; max-width: 46ch; }
 .roomload { left: 50%; top: 45%; transform: translateX(-50%); }
@@ -203,7 +208,7 @@ tr.ok .tick { color: var(--meas-ok); } tr.bad .tick { color: var(--err-text); }
   .w3d .side .keys { margin-top: 0; }
   .w3d .below { position: absolute; z-index: 2; left: 342px; right: 12px; bottom: 12px; display: flex; justify-content: center; pointer-events: none; }
   .w3d .rcp { padding: 6px 10px; background: color-mix(in srgb, var(--surface-1) 92%, transparent); max-width: 100%; }
-  .w3d .roomhint { bottom: 104px; right: auto; left: calc(342px + (100% - 354px) / 2); transform: translateX(-50%); max-width: 62ch; width: max-content; }
+  .w3d .roomhint, .w3d .pilothelp { bottom: 104px; right: auto; left: calc(342px + (100% - 354px) / 2); transform: translateX(-50%); max-width: 62ch; width: max-content; }
   .w3d .livebar { position: absolute; z-index: 2; left: 342px; top: calc(var(--bars-h, 44px) + 8px); width: 330px; padding: 10px 12px; border-radius: var(--radius-m); background: color-mix(in srgb, var(--surface-1) 94%, transparent); }
   /* knobs as a strip: the hand is on the panel in the room, this is for exact steps and the keyboard */
   .w3d .desk { gap: 6px; align-items: center; }
@@ -227,5 +232,5 @@ tr.ok .tick { color: var(--meas-ok); } tr.bad .tick { color: var(--err-text); }
   .w3d .roombars .bar2 { flex-wrap: nowrap; flex: none; } .w3d .roombars .places { flex: 0 1 auto; }
   .top h1 { min-width: 74px; } .top .toapp { white-space: normal; font-size: var(--fs-sm); line-height: 1.15; }
   .w3d .side .keys { display: none; }
-  .w3d .roomhint { display: none; }
+  .w3d .roomhint, .w3d .pilothelp { display: none; }
 }

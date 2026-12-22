@@ -49,6 +49,9 @@ export interface WorldEvents {
   place(p: Place): void;
 }
 
+/** What is under the crosshair: controls of the part, those the exercise uses, or a screen and the place on it. */
+export interface Aim { ids: ControlId[]; use: ControlId[]; screen?: ScreenId; u: number }
+
 interface MeshInfo { name: string; tex: string | null; n: number; lo: V3; span: V3; pos: number; idx: number; ni: number; uv?: number; col?: number; at?: V3 }
 
 /** Bytes behind a URL; data: URLs are decoded here, a page under a strict policy may not fetch them. */
@@ -223,6 +226,21 @@ export class World {
     this.goal.yaw += dx * k; this.goal.pitch = Math.max(-1.35, Math.min(1.1, this.goal.pitch + dy * k));
     this.wake();
   }
+  /** Turn the head at once, in radians (mouse look, gamepad). */
+  face(yaw: number, pitch: number) {
+    for (const v of [this.cur, this.goal]) { v.yaw += yaw; v.pitch = Math.max(-1.35, Math.min(1.1, v.pitch + pitch)); }
+    this.wake();
+  }
+  /** Middle of the part of the canvas that the page does not cover, in CSS pixels. */
+  get centre() { const { w, h, left, bottom, top } = this.size; return { x: left + (w - left) / 2, y: top + (h - top - bottom) / 2 }; }
+  /** What the crosshair is on. A usable control close by counts as hit: knobs are small from the seat. */
+  aim(reach = 34): Aim | null {
+    const { x, y } = this.centre, near = this.usable.map((c) => ({ c, at: this.locate(c) })).map(({ c, at }) => ({ c, d: at ? Math.hypot(at.x - x, at.y - y) : Infinity })).sort((a, b) => a.d - b.d)[0];
+    const hit = this.pickAt(x, y);
+    if (hit.use.length) return { ids: hit.ids, use: hit.use, u: 0 };
+    if (near && near.d < reach) return { ids: [near.c], use: [near.c], u: 0 };
+    return hit.ids.length || hit.screen ? { ids: hit.ids, use: [], screen: hit.screen, u: hit.u } : null;
+  }
   /** Steps in centimetres: forward along the view direction on the floor, right, up. */
   walk(forward: number, right: number, up = 0) {
     const { p, yaw } = this.goal, s = Math.sin(yaw), c = Math.cos(yaw);
@@ -248,8 +266,11 @@ export class World {
   }
   private ray = new Raycaster();
   private pick(e: { clientX: number; clientY: number }) {
-    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-    this.ray.setFromCamera(new Vector2((x / r.width) * 2 - 1, 1 - (y / r.height) * 2), this.camera);
+    const r = this.canvas.getBoundingClientRect();
+    return this.pickAt(e.clientX - r.left, e.clientY - r.top);
+  }
+  private pickAt(x: number, y: number) {
+    this.ray.setFromCamera(new Vector2((x / this.size.w) * 2 - 1, 1 - (y / this.size.h) * 2), this.camera);
     const h = this.ray.intersectObjects(this.hits, false)[0];
     const part = h?.object.userData.part as string | undefined, ids = part ? this.idsOf(part) : [];
     return { x, y, ids, use: ids.filter((c) => this.usable.includes(c)), screen: h?.object.userData.screen as ScreenId | undefined, u: h?.uv?.x ?? 0 };
@@ -260,7 +281,7 @@ export class World {
     let grab: { id: ControlId | null; use: ControlId[]; x: number; y: number; v: number } | null = null, moved = 0, down: ReturnType<World['pick']> | null = null, pinch = 0;
     const point = (h: ReturnType<World['pick']> | null, ids = h?.ids ?? []) => this.on.point(h && ids.length ? { ids, usable: h.use.length > 0, x: h.x, y: h.y } : null);
     c.addEventListener('pointerdown', (e) => {
-      if (e.button) return;
+      if (e.button || document.pointerLockElement === c) return;
       c.setPointerCapture(e.pointerId); c.focus({ preventScroll: true }); e.preventDefault();
       fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (fingers.size === 2) { grab = null; this.wiping = false; const [a, b] = [...fingers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); return; }

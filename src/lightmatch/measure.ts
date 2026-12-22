@@ -1,0 +1,72 @@
+// Measuring a white surface for the lamp colour match: mean of a patch of the camera picture as
+// linear XYZ. The camera's own white balance is part of the measurement on purpose – what has to
+// match is the look on this camera, not the number of a meter.
+
+import { GAMUTS, mul3, rgbToXyzMatrix, signalToLinear } from '../color';
+import type { Space } from '../deltae';
+import type { Source } from '../sources';
+import { spaceOf } from '../match/panel';
+import { LampError, type Xyz } from './engine';
+
+/** x, y, width, height as fractions of the picture */
+export type Patch = [number, number, number, number];
+export const DEFAULT_PATCH: Patch = [0.44, 0.42, 0.12, 0.16];
+
+export interface PatchReading { rgb: [number, number, number]; xyz: Xyz; clipped: boolean; dark: boolean }
+
+/** Signal R′G′B′ triples of a patch → reading. Averaged in linear light. */
+export function readingOf(rgb: ArrayLike<number>, space: Space): PatchReading {
+  const n = Math.floor(rgb.length / 3), lin = [0, 0, 0], sig = [0, 0, 0];
+  let clip = 0;
+  for (let i = 0; i < n; i++) {
+    const c = [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]], l = signalToLinear(c, space.transfer, space.hlgLw);
+    for (let k = 0; k < 3; k++) { lin[k] += l[k] / n; sig[k] += c[k] / n; }
+    if (Math.max(...c) >= 0.985) clip++;
+  }
+  const xyz = mul3(rgbToXyzMatrix(GAMUTS[space.gamut]), lin) as Xyz;
+  return { rgb: sig as [number, number, number], xyz, clipped: clip > n * 0.02, dark: n === 0 || Math.max(...sig) < 0.08 };
+}
+
+/** Target "what the camera calls white": equal R′G′B′, at the brightness of `y`. */
+export function neutralXyz(space: Space, y = 0.5): Xyz {
+  const w = mul3(rgbToXyzMatrix(GAMUTS[space.gamut]), [1, 1, 1]);
+  return w.map((v) => (v / w[1]) * y) as Xyz;
+}
+
+/** Patch in source pixels [x0, y0, x1, y1). */
+export function patchPixels(p: Patch, w: number, hh: number): [number, number, number, number] {
+  const x0 = Math.max(0, Math.min(w - 1, Math.floor(p[0] * w))), y0 = Math.max(0, Math.min(hh - 1, Math.floor(p[1] * hh)));
+  return [x0, y0, Math.max(x0 + 1, Math.min(w, Math.ceil((p[0] + p[2]) * w))), Math.max(y0 + 1, Math.min(hh, Math.ceil((p[1] + p[3]) * hh)))];
+}
+
+let canvas: HTMLCanvasElement | null = null;
+
+/** Reads only the patch, at most about 64 × 64 samples. */
+export function samplePatch(s: Source, p: Patch): PatchReading | null {
+  if (!s.ready || !s.width || !s.height) return null;
+  const [x0, y0, x1, y1] = patchPixels(p, s.width, s.height), w = x1 - x0, hh = y1 - y0;
+  if (s.data) {
+    const dec = s.decoder(), sx = Math.max(1, Math.floor(w / 64)), sy = Math.max(1, Math.floor(hh / 64)), out: number[] = [];
+    for (let y = y0; y < y1; y += sy) for (let x = x0; x < x1; x += sx) { const c = dec(s.data, (y * s.width + x) * 4); out.push(c[0], c[1], c[2]); }
+    return readingOf(out, spaceOf(s));
+  }
+  if (!s.element) return null;
+  const cw = Math.min(64, w), ch = Math.min(64, hh);
+  canvas ??= document.createElement('canvas');
+  canvas.width = cw; canvas.height = ch;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(s.element, x0, y0, w, hh, 0, 0, cw, ch);
+  const d = ctx.getImageData(0, 0, cw, ch).data, out: number[] = [];
+  for (let i = 0; i < d.length; i += 4) out.push(d[i] / 255, d[i + 1] / 255, d[i + 2] / 255);
+  return readingOf(out, spaceOf(s));
+}
+
+/** One reading of the source for the loop; what makes it unusable is an error with a reason. */
+export function readSource(s: Source | undefined, p: Patch): PatchReading {
+  const r = s && samplePatch(s, p);
+  if (!r) throw new LampError('no-picture');
+  if (s.frozen) throw new LampError('frozen');
+  if (r.clipped) throw new LampError('clipped');
+  if (r.dark) throw new LampError('dark');
+  return r;
+}

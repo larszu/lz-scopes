@@ -7,6 +7,8 @@
 // Panels, sources and layout presets are 1-based numbers or names/ids, as a user
 // sees them; the main window resolves them.
 
+import { fixturesText, parseFixtures } from './lightcmd.mjs';
+
 /** Codecs of the 10-bit output stream (server/out10.mjs, src/deep.ts). */
 export const CODECS10 = ['hevc10', 'hevc422', 'v210', 'prores'];
 
@@ -53,6 +55,9 @@ export const COMMANDS = {
   'probe.list': 'Read measuring points and signal values by panel',
   'probe.set': 'Set panel, point (1..9), normalized x/y, optional name',
   'probe.delete': 'Delete point (1..9) in a picture panel',
+  'light.reference': 'Lamp colour match: measure the reference light with the settings of the dialog (Output → Match lamps)',
+  'light.match': 'Lamp colour match: match the lamps to the reference: fixtures (e.g. 101 Thru 104, optional; none = as in the dialog)',
+  'light.stop': 'Lamp colour match: stop, the best try stays',
   'roi.clear': 'Clear the measuring frame and measuring point: source (optional; none = all)',
   'pattern.select': 'Select a test pattern: pattern (id or name), source (optional)',
   'pattern.next': 'Next test pattern: source (optional)',
@@ -203,6 +208,13 @@ export function validateCommand(raw) {
           if (typeof c.name !== 'string' || /[\x00-\x1f]/.test(c.name) || c.name.length > 24) return fail('name: max. 24 characters');
           out.name = c.name.trim();
         }
+      }
+      break;
+    case 'light.reference': case 'light.stop': break;
+    case 'light.match':
+      if (c.fixtures !== undefined && c.fixtures !== '') {
+        const ranges = parseFixtures(typeof c.fixtures === 'number' ? String(c.fixtures) : c.fixtures);
+        if (!ranges) errors.push('fixtures: numbers and ranges, e.g. 101 Thru 104 + 110'); else out.fixtures = fixturesText(ranges);
       }
       break;
     case 'roi.clear': check(optRef('source')); break;

@@ -53,6 +53,7 @@ import { startOwnRtp } from './rtsp.mjs';
 import { announce } from './bonjour.mjs';
 import { cameraBridges } from './cameraBridges.mjs';
 import { CompanionRegistry, companionHttp } from './companionApi.mjs';
+import { LightDesk, lightdeskHttp } from './lightdesk.mjs';
 import { recordRoots, freeBytes } from './record.mjs';
 import { StreamRecorder, handleUploadSocket } from './recorder.mjs';
 import { REC_URL, listRecordings, startPlayback } from './playback.mjs';
@@ -1374,6 +1375,17 @@ function startNdi(ws, params, url) {
 let ST2110 = null;
 // Companion modules for live shading (#274): <configDir>/companion-modules.json once startBridge knows the profile
 let COMPANION = null;
+/** lighting desk of the lamp colour match; a trigger from it goes to the main window like a control command */
+let LIGHTDESK = null;
+const lightDesk = () => (LIGHTDESK ??= new LightDesk({
+  onCommand: async (raw) => {
+    const lock = sperre('abgleich'), v = validateCommand(raw);
+    if (lock) throw new Error(lock.message);
+    if (!v.ok) throw new Error(v.error);
+    const r = await sendToApp(v.command);
+    if (!r.ok) throw new Error(r.error);
+  },
+}));
 const companion = () => (COMPANION ??= new CompanionRegistry({}));
 // module processes never outlive LZ Scopes
 process.once('exit', () => { for (const it of COMPANION?.items.values() ?? []) it.conn.child?.kill(); });
@@ -1616,6 +1628,7 @@ const server = createServer((req, res) => {
   if (path === '/api/lizenz') return handleLizenz(req, res);
   // Free/Pro: whole areas of the API that belong to one Pro function
   const proArea = path === '/api/companion' || path.startsWith('/api/companion/') ? 'companion'
+    : path === '/api/lightdesk' || path.startsWith('/api/lightdesk/') ? 'abgleich'
     : path === '/api/camera-bridges' ? 'camera-bridge'
       : path === '/api/qc/sqlite' ? 'qc-log'
         : path.startsWith('/api/st2110') ? 'st2110'
@@ -1623,6 +1636,7 @@ const server = createServer((req, res) => {
   const proLock = sperre(proArea);
   if (proLock) { res.writeHead(403, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); return res.end(JSON.stringify({ ok: false, error: proLock.message, code: proLock.code, params: proLock.params })); }
   if (path === '/api/companion' || path.startsWith('/api/companion/')) return companionHttp(companion(), accessProblem)(req, res, path);
+  if (path === '/api/lightdesk' || path.startsWith('/api/lightdesk/')) return lightdeskHttp(lightDesk(), accessProblem)(req, res, path);
   if (path === '/api/camera-bridges') {
     // LZ Camera Bridges found via DNS-SD (server/cameraBridges.mjs) – names and addresses only
     return cameraBridges().then((list) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(list)); });
@@ -2219,7 +2233,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
         try { nmos = await st2110().startNmos({ port: nmosPort, registry: nmosRegistry }); } catch (e) { console.warn(`NMOS node not started: ${e.message}`); }
       }
       ok({ port: p, bonjour: mdns?.name ?? null, nmos: nmos ? nmos.port : null, close: () => {
-        mdns?.stop(); server.close(); ST2110?.stop(); void COMPANION?.stopAll(); stopStreamProcesses();
+        mdns?.stop(); server.close(); ST2110?.stop(); void COMPANION?.stopAll(); void LIGHTDESK?.disconnect(); stopStreamProcesses();
         // the permanent monitors and the trap socket end with the bridge
         ptpMon?.stop(); ptpMon = null; ptpKey = ''; rtpMon?.stop(); rtpMon = null; rtpKey = ''; trapSender?.stop(); trapSender = null;
         // open sockets end too, and with them their ffmpeg processes (stream, playback, recording)

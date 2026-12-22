@@ -65,6 +65,7 @@ import { isBlackmagicCamera, watchDevices, type Found } from './deviceScan';
 import { openLedTool } from './led/ui';
 import { mountOpple } from './opple/ui';
 import { lightStore } from './opple/store';
+import type { LampMatchState } from './lightmatch/ui';
 import { lightControlState } from './opple/target';
 import { isLight, LIGHT_SCOPES, lightPanelSettings } from './opple/panelSettings';
 import { ledSettings, pictureSize } from './led/wall';
@@ -3533,6 +3534,9 @@ function execute(c: Command): unknown {
           yPrime:rgb ? probeYcbcr(...rgb,s.colorspace).y : null };
       });
     }
+    case 'light.reference': case 'light.match': case 'light.stop':
+      if (gesperrtFunktion('abgleich')) throw new Error(gesperrtText('abgleich'));
+      return lampMatch().then((m) => m.lampCommand(lampHost, c.cmd, c.fixtures as string | undefined));
     case 'roi.clear':
       for (const s of c.source !== undefined ? [need(findSource(c.source), `Source ${c.source} not found`)] : sources) clearMeasurements(s);
       save();
@@ -3779,6 +3783,8 @@ function controlState() {
     recording: recordingState(),
     /** light measurement (#184, src/opple/target.ts): target, latest reading, distance to the target */
     light: lightControlState(lightStore()),
+    /** lamp colour match (src/lightmatch), null until it was used */
+    lampMatch: lampState?.() ?? null,
     /** global settings (command "setting"): key, kind, value, choices or range */
     settings: describeSettings(REMOTE_SETTINGS),
   };
@@ -3935,6 +3941,14 @@ setInterval(followTick, 250);
 setInterval(syncTiles, 1000);
 if (camFollow() !== 'off') ensureFollowLink();
 registerMenuCommand('output', { id: 'tonegen', label: `${t('main.toneGen')} …` }, () => genDialog.open());
+// lamp colour match (src/lightmatch): Output → Match lamps …, and the control commands light.*
+const lampHost = { sources: () => sources, active: () => activeSource() ?? undefined, bridgeHttp: () => bridgeUrl().replace(/^ws/, 'http') };
+let lampState: (() => LampMatchState) | null = null;
+const lampMatch = () => import('./lightmatch/ui').then((m) => { lampState = m.lampMatchState; return m; });
+registerMenuCommand('output', { id: 'lampmatch', label: t('lm.menu') }, () => {
+  if (gesperrtFunktion('abgleich')) return alertHud(gesperrtText('abgleich'));
+  void lampMatch().then((m) => m.openLampMatch(lampHost));
+});
 registerMenuCommand('scopes', { id: 'lightmeter', label: `${t('main.lightMeter')} …` }, () => oppleDialog.open());
 registerMenuCommand('scopes', { id: 'avclip', label: t('avclip.menu'), title: t('avclip.menuTitle') }, openAvClip);
 registerMenuCommand('scopes', { id: 'cameras', label: SHADING_T.camMenu, title: SHADING_T.camMenuTitle }, () => { void shading.openCameras(); });

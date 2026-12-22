@@ -114,3 +114,25 @@ test('Scope-Hilfe: „?“ im Panelkopf öffnet die Karte, Menü schaltet sie au
   await menuClick(a, 'help:toggle');
   await expect(q.first()).toBeVisible();
 });
+
+test('Hilfe → Üben: Shading-Simulator öffnet ein Fenster der App', async () => {
+  // the page asks for ./simulator.html with window.open; without the branch in electron/main.cjs
+  // the main process would hand the address to the system browser and no window would appear
+  const opening = a.app.waitForEvent('window');
+  await menuClick(a, 'simulator');
+  const sim = await opening;
+  expect(new URL(sim.url()).pathname).toBe('/simulator.html');
+  await expect(sim.locator('h1')).toHaveText('Shading-Simulator', { timeout: 60_000 });
+  // the mouse for looking around: the page may take the pointer, the main process allows pointerLock
+  await sim.locator('#sim').click({ position: { x: 5, y: 5 } });
+  expect(await sim.evaluate(() => new Promise<boolean>((ok) => {
+    // requestPointerLock answers with an event, not with its return value
+    const el = document.querySelector('canvas') ?? document.body;
+    const end = (got: boolean) => { if (got) document.exitPointerLock(); ok(got); };
+    document.addEventListener('pointerlockchange', () => end(document.pointerLockElement === el), { once: true });
+    document.addEventListener('pointerlockerror', () => end(false), { once: true });
+    setTimeout(() => end(false), 10_000);
+    el.requestPointerLock();
+  }))).toBe(true);
+  await sim.close();
+});

@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # LZ Scopes' own minimal ffmpeg build: FFmpeg + x264 + x265 (10 bit) + libsrt + librist + mbedTLS + zlib,
-# everything static, GPLv3, no nonfree. Optional with LZS_FFMPEG_JPEGXS=1: SVT-JPEG-XS (JPEG XS
+# everything static, GPLv3, no nonfree.
+# With LZS_FFMPEG_LICENSE=lgpl: the LGPL-2.1-or-later build for apps that must not ship GPL code
+# (LZ Loops, LZ Streamer, LZ Transition Designer): no --enable-gpl, no x264/x265, no librist, no nonfree,
+# LGPL-3.0-or-later because of mbedTLS (Apache-2.0, needs --enable-version3);
+# instead libsnappy (HAP encoder) and the system encoders – VideoToolbox (macOS), Media Foundation
+# + NVENC + AMF (Windows), NVENC (Linux). NVENC/AMF are headers only, the drivers are loaded at run
+# time. Revision suffix "lgpl", e.g. ffmpeg-9.0.2-lgpl1-darwin-arm64.zip. Optional with LZS_FFMPEG_JPEGXS=1: SVT-JPEG-XS (JPEG XS
 # decoder for ST 2110-22 and VSF TR-07, #233) – not in the release build until the JPEG XS patent
 # question is settled (docs/research/ffmpeg-lizenz.md). Sources and checksums: sources.txt (same folder).
 #
@@ -27,7 +33,14 @@ SRC="$BASE/sources"
 WORK="$BASE/$TARGET"
 PREFIX="$WORK/prefix"
 LZS_REV="lzs3" # bump when the build changes without a new FFmpeg version
+LICENSE_MODE="${LZS_FFMPEG_LICENSE:-gpl}"
+case "$LICENSE_MODE" in
+  gpl) ;;
+  lgpl) LZS_REV="lgpl1" ;; # bump when the LGPL build changes without a new FFmpeg version
+  *) echo "LZS_FFMPEG_LICENSE: gpl oder lgpl" >&2; exit 1 ;;
+esac
 JPEGXS="${LZS_FFMPEG_JPEGXS:-0}"
+[[ $JPEGXS == 1 && $LICENSE_MODE == lgpl ]] && { echo "JPEG XS nur im GPL-Testbau" >&2; exit 1; }
 [[ $JPEGXS == 1 ]] && LZS_REV="${LZS_REV}jxs" # never mistaken for the release build
 JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 
@@ -37,6 +50,15 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -
 # url "git+<repo>#<commit>": the archive is made from that commit with `git archive`
 # (forge archives such as GitLab's are not byte-stable); the commit hash is the check.
 mkdir -p "$SRC" "$OUT"
+# the sources of this build only (they go into BUILD-INFO.txt and the release)
+SOURCES="$BASE/sources-$LICENSE_MODE.txt"
+grep -v '^#' "$HERE/sources.txt" | grep . | while IFS='|' read -r file _rest; do
+  case "$LICENSE_MODE:$file" in
+    lgpl:x264-*|lgpl:x265*|lgpl:librist-*|lgpl:SVT-JPEG-XS-*) ;;
+    gpl:snappy-*|gpl:nv-codec-headers-*|gpl:AMF-headers-*) ;;
+    *) echo "$file|$_rest" ;;
+  esac
+done > "$SOURCES"
 while IFS='|' read -r file url sum _lic; do
   [[ -z "$file" || "$file" == \#* ]] && continue
   if [[ "$url" == git+* ]]; then
@@ -53,10 +75,10 @@ while IFS='|' read -r file url sum _lic; do
   [[ -f "$SRC/$file" ]] || curl -fsSL --retry 3 -o "$SRC/$file" "$url"
   got="$(sha256 "$SRC/$file")"
   [[ "$got" == "$sum" ]] || { echo "SHA-256 $file: $got, erwartet $sum" >&2; exit 1; }
-done < "$HERE/sources.txt"
+done < "$SOURCES"
 [[ "$TARGET" == --sources-only ]] && { echo "Quellen → $SRC"; exit 0; }
 # archive of a library by name prefix (ffmpeg, x264, x265, srt, mbedtls, zlib, SVT-JPEG-XS)
-srcfile() { echo "$SRC/$(grep -v '^#' "$HERE/sources.txt" | cut -d'|' -f1 | grep -m1 "^$1[-_]")"; }
+srcfile() { echo "$SRC/$(cut -d'|' -f1 "$SOURCES" | grep -m1 "^$1[-_]")"; }
 FFVER="$(basename "$(srcfile ffmpeg)" .tar.xz)"; FFVER="${FFVER#ffmpeg-}"
 
 rm -rf "$WORK"; mkdir -p "$WORK/build" "$PREFIX"
@@ -113,6 +135,7 @@ cmake -S "$WORK/build/$d" -B "$WORK/build/$d/b" "${CMAKE_ARGS[@]}" -DENABLE_PROG
 cmake --build "$WORK/build/$d/b" -j"$JOBS" && cmake --install "$WORK/build/$d/b"
 
 # ---- librist (the same mbedcrypto as libsrt, no HTTP tools or shared host dependencies)
+if [[ $LICENSE_MODE == gpl ]]; then
 d=$(unpack librist)
 RIST_ARGS=(--wrap-mode=nodownload)
 if [[ $TARGET == win32-x64 ]]; then
@@ -147,6 +170,7 @@ extra="-lmbedcrypto"
 [[ $TARGET == win32-x64 ]] && extra="$extra -liphlpapi -lws2_32 -lbcrypt -lwinpthread"
 sed -i.bak "s/^Libs.private:.*/& $extra/" "$pc" && rm -f "$pc.bak"
 grep -q '^Libs.private:' "$pc" || echo "Libs.private: $extra" >> "$pc"
+fi
 
 # ---- libsrt
 d=$(unpack srt)
@@ -159,6 +183,7 @@ sed -i.bak "s|^Libs.private:.*|& $extra|" "$PREFIX/lib/pkgconfig/srt.pc" && rm -
 grep -q '^Libs.private:' "$PREFIX/lib/pkgconfig/srt.pc" || echo "Libs.private: $extra" >> "$PREFIX/lib/pkgconfig/srt.pc"
 cat "$PREFIX/lib/pkgconfig/srt.pc"
 
+if [[ $LICENSE_MODE == gpl ]]; then
 # ---- x264 (8 bit, H.264 push and the WebCodecs path)
 d=$(unpack x264)
 (cd "$WORK/build/$d" && ./configure --prefix="$PREFIX" --enable-static --enable-pic --disable-cli --disable-opencl \
@@ -178,6 +203,37 @@ if [[ $TARGET == win32-x64 ]]; then
   FF_ARGS+=(--extra-ldflags="-static-libgcc -static-libstdc++")
 fi
 grep -h "^Libs" "$PREFIX/lib/pkgconfig/x265.pc" "$PREFIX/lib/pkgconfig/srt.pc"
+FF_ARGS+=(--enable-gpl --enable-version3 --enable-librist --enable-libx264 --enable-libx265)
+else
+# ---- LGPL build: snappy (HAP), NVENC/AMF headers, system encoders
+# libsrt is C++: link libstdc++ statically into the Windows exe (Linux: system libstdc++ as before)
+if [[ $TARGET == win32-x64 ]]; then
+  # as in the GPL build: srt.pc must not name the shared libgcc_s
+  sed -i.bak -E "s/(^| )-lgcc_s( |$)/ /g; s/(^| )-lgcc_s( |$)/ /g" "$PREFIX/lib/pkgconfig/srt.pc" && rm -f "$PREFIX/lib/pkgconfig/srt.pc.bak"
+  FF_ARGS+=(--extra-ldflags="-static-libgcc -static-libstdc++")
+fi
+d=$(unpack snappy)
+cmake -S "$WORK/build/$d" -B "$WORK/build/$d/b" "${CMAKE_ARGS[@]}" -DSNAPPY_BUILD_TESTS=OFF -DSNAPPY_BUILD_BENCHMARKS=OFF
+cmake --build "$WORK/build/$d/b" -j"$JOBS" && cmake --install "$WORK/build/$d/b"
+# --enable-version3: mbedTLS (TLS, SRT encryption) is Apache-2.0, so the result is LGPL-3.0-or-later
+FF_ARGS+=(--enable-version3 --enable-libsnappy)
+if [[ $TARGET == darwin-* ]]; then
+  # ffmpeg's snappy check links -lstdc++, which macOS no longer has; libc++ does the job
+  echo 'void lzs_empty(void){}' | $CC -x c -c - -o "$WORK/empty.o"
+  ar rc "$PREFIX/lib/libstdc++.a" "$WORK/empty.o" && FF_ARGS+=(--extra-libs=-lc++)
+fi
+if [[ $TARGET == win32-x64 || $TARGET == linux-* ]]; then
+  d=$(unpack nv-codec-headers)
+  make -C "$WORK/build/$d" PREFIX="$PREFIX" install
+  FF_ARGS+=(--enable-ffnvcodec --enable-nvenc)
+fi
+if [[ $TARGET == win32-x64 ]]; then
+  d=$(unpack AMF-headers)
+  cp -R "$WORK/build/$d/AMF" "$PREFIX/include/"
+  # mfenc and AMF need the D3D11 hardware context (ffmpeg 9.0 no longer builds h264_mf without it)
+  FF_ARGS+=(--enable-d3d11va --enable-dxva2 --enable-amf --enable-mediafoundation)
+fi
+fi
 
 # ---- SVT-JPEG-XS (JPEG XS, BSD-2-Clause-Patent; on x86 with Google's cpuinfo, BSD-2-Clause)
 # ffmpeg 9.0 wants SvtJpegxs >= 0.10.0. Library only: no apps, no tests, no LTO (static archive
@@ -202,6 +258,7 @@ fi
 
 # ---- FFmpeg
 d=$(unpack ffmpeg)
+if [[ $LICENSE_MODE == gpl ]]; then
 # Report the receiver's own per-flow counters without recording peer addresses or secrets.
 python3 - "$WORK/build/$d/libavformat/librist.c" <<'STATS'
 from pathlib import Path
@@ -229,10 +286,11 @@ s = s.replace(a, r'''static int lzs_stats(void *opaque, const struct rist_stats 
 '''+a)
 p.write_text(s.replace(b,'rist_stats_callback_set(s->ctx, 1000, lzs_stats, NULL);\n        '+b))
 STATS
+fi
 (cd "$WORK/build/$d" && ./configure --prefix="$PREFIX" --pkg-config=pkg-config --pkg-config-flags=--static \
   --extra-version="$LZS_REV" --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib" \
-  --enable-gpl --enable-version3 --disable-autodetect --disable-debug --disable-doc --disable-ffplay \
-  --enable-zlib --enable-mbedtls --enable-librist --enable-libsrt --enable-libx264 --enable-libx265 "${FF_ARGS[@]}" \
+  --disable-autodetect --disable-debug --disable-doc --disable-ffplay \
+  --enable-zlib --enable-mbedtls --enable-libsrt "${FF_ARGS[@]}" \
   || { tail -50 ffbuild/config.log; exit 1; })
 make -C "$WORK/build/$d" -j"$JOBS"
 make -C "$WORK/build/$d" install
@@ -248,9 +306,10 @@ conf="$(grep -m1 'FFMPEG_CONFIGURATION' "$WORK/build/$d/config.h" | sed 's/^#def
   echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(uname -sm), compiler: $($CC --version | head -1)"
   echo "build script: scripts/ffmpeg-build/build.sh of github.com/larszu/lz-scopes"
   echo; echo "configuration: $conf"; echo; echo "sources (SHA-256 checked):"
-  grep -v '^#' "$HERE/sources.txt" | grep . | cut -d'|' -f1,3,4 | sed 's/|/  /g'
+  cut -d'|' -f1,3,4 "$SOURCES" | sed 's/|/  /g'
 } > "$pkg/BUILD-INFO.txt"
 if grep -q -- '--enable-nonfree' "$pkg/BUILD-INFO.txt"; then echo "nonfree im Build" >&2; exit 1; fi
+if [[ $LICENSE_MODE == lgpl ]] && grep -Eq -- '--enable-(gpl|nonfree|libx26[45]|libfdk)' <<<"$conf"; then echo "GPL im LGPL-Build" >&2; exit 1; fi
 zipname="ffmpeg-$FFVER-$LZS_REV-$TARGET.zip"
 rm -f "$OUT/$zipname"
 (cd "$pkg" && zip -q -9 "$OUT/$zipname" ./*)

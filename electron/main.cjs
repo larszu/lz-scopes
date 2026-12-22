@@ -87,6 +87,9 @@ async function createWindow() {
     width: 1512, height: 900, minWidth: 900, minHeight: 560,
     // menu bar visible on Windows/Linux (app menu, #53); macOS shows it in the system bar
     title: 'LZ Scopes', backgroundColor: '#262626', autoHideMenuBar: false, show: !HIDDEN,
+    // Linux carries the window/taskbar icon in the window itself (macOS and Windows take it from
+    // the bundle). dist/icons/icon-512.png comes from public/icons and is inside the package.
+    ...(process.platform === 'linux' ? { icon: path.join(dist, 'icons', 'icon-512.png') } : {}),
     webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.cjs') },
   });
   // renderer crash: ask to reload or quit instead of leaving an empty window (electron/crash.cjs)

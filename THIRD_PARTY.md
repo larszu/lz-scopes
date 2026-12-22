@@ -114,7 +114,7 @@ TypeScript, Vite, Vitest, electron-builder, concurrently, `@types/*`: MIT or Apa
 
 ## Own works
 
-- **Logo and trademark of Lars Zumpe Medienproduktion** (`docs/brand/`, `src/brand/`, `build/icon.png`, `public/icons/`): signet, logo and app icon, unchanged files from the Brand Kit 2.0. Own trademark of Lars Zumpe, **not free to use**: no permission of the licence covers them (see [LICENSE](LICENSE), section 10).
+- **Logo and trademark of Lars Zumpe Medienproduktion** (`docs/brand/`, `src/brand/`, `build/icon.*`, `public/icons/`, the launcher icons under `android/app/src/main/res/` and `ios/App/App/Assets.xcassets/AppIcon.appiconset/`): signet and logo are unchanged files from the Brand Kit 2.0, the app icon and the favicons come from the icon family [larszu/lz-icons](https://github.com/larszu/lz-icons). Own trademark of Lars Zumpe, **not free to use**: no permission of the licence covers them (see [LICENSE](LICENSE), section 10).
 - **LZ display test images** (`public/patterns/lz-display/`, 20 images, 1920 x 1080): own work of Lars Zumpe Medienproduktion.
 - **Test patterns** generated in code (`src/patterns.ts`): own work. Pictures and logos users upload stay in their own browser profile (IndexedDB) and are not part of the app. Standards such as SMPTE RP 219 / EBU R 95 / ITU-R BT.709 are referenced by name only.
 - Research notes in `docs/research/` cite third-party projects and standards by link and summary.

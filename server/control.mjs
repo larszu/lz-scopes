@@ -48,6 +48,7 @@ export const COMMANDS = {
   'panel.captions': 'Captions on a picture panel (#235): panel, captions (off, cc1–cc4, s1–s6, tt = newest teletext subtitle page, tt:801 = that page)',
   'layout.preset': 'Layout preset: preset (1–6, id such as lc or label such as 2×2)',
   'layout.load': 'Load a saved layout configuration: name',
+  'workspace.link': 'The arrangement of the window as the end of a link (#ws=…), its sources by name; changes nothing (result: name, link)',
   'panel.scope': 'Scope of a panel: panel, scope',
   'panel.maximize': 'Maximise a panel: panel, mode toggle|on|off (off without panel = back)',
   'freeze': 'Freeze: mode toggle|on|off',
@@ -64,7 +65,7 @@ export const COMMANDS = {
   'pattern.prev': 'Previous test pattern: source (optional)',
   'ndi.start': 'Start or reconnect the saved NDI output (slot clean or scopes)',
   'ndi.stop': 'Stop the NDI output (slot clean or scopes)',
-  'output.open': 'Open an output: name, view grid|panel|clean|overlay, panel, source, scene, bg picture|black, display, fullscreen, stream, target, codec (10 bit: hevc10|hevc422|v210|prores)',
+  'output.open': 'Open an output: name, view grid|panel|clean|overlay, panel, source, scene, bg picture|black, display, fullscreen, stream, target, codec (10 bit: hevc10|hevc422|v210|prores), hidden (desktop app: no window on the screen, only its stream)',
   'output.close': 'Close an output: name (none = all)',
   'scene.select': 'Select an overlay scene: scene (name or id), output (optional; none = all overlay outputs and the default)',
   'stream.start': 'Start the stream of an output: output (optional), stream (name), target (optional push target), codec (optional, 10 bit)',
@@ -146,7 +147,7 @@ export function validateCommand(raw) {
   // target window of the app (several browsers or screens on one bridge); without it the main window
   if (c.window !== undefined && c.window !== '') { if (!name(c.window)) errors.push('window: only letters, digits, _ and - (max. 40)'); else out.window = c.window; }
   switch (cmd) {
-    case 'state': break;
+    case 'state': case 'workspace.link': break;
     case 'source.select': check(reqRef('source')); check(optRef('panel')); break;
     case 'source.split': {
       check(reqRef('source'));
@@ -235,6 +236,8 @@ export function validateCommand(raw) {
         if (!(isStr(c.display) || typeof c.display === 'number') || !/^\d{1,12}$/.test(String(c.display))) errors.push('display: display id'); else out.display = String(c.display);
       }
       if (c.fullscreen !== undefined && typeof c.fullscreen !== 'boolean') errors.push('fullscreen: true/false'); else out.fullscreen = c.fullscreen ?? true;
+      // without its stream a hidden window would be of no use to anyone
+      if (c.hidden !== undefined && typeof c.hidden !== 'boolean') errors.push('hidden: true/false'); else if (c.hidden) { if (c.stream) out.hidden = true; else errors.push('hidden needs stream'); }
       check(optName('stream')); check(optTarget()); check(optCodec());
       if (out.target && !out.stream) errors.push('target needs stream');
       break;

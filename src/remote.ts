@@ -23,7 +23,8 @@ export type Executor = (c: Command) => unknown | Promise<unknown>;
 export function connectRemote(bridgeUrl: () => string, execute: Executor, state: () => unknown) {
   let ws: WebSocket | null = null, retry = 1000, last = '';
   const open = () => {
-    const q = `role=app${windowName() ? `&window=${windowName()}` : ''}${shareToken() ? `&token=${shareToken()}` : ''}`;
+    // an iPad calls itself "Macintosh"; the touch screen tells it apart in the list of the computer
+    const q = `role=app${windowName() ? `&window=${windowName()}` : ''}${shareToken() ? `&token=${shareToken()}&touch=${navigator.maxTouchPoints > 1 ? 1 : 0}` : ''}`;
     try { ws = new WebSocket(`${bridgeUrl()}/control?${q}`); } catch { return later(); }
     ws.onopen = () => { retry = 1000; last = ''; publish(); };
     ws.onclose = () => { ws = null; later(); };

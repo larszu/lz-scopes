@@ -43,6 +43,7 @@ Every command is a JSON object with `cmd`. Panels, sources, presets and scenes c
 | `panel.follow` | `panel`, `follow` (picture panel whose source – and split – this panel shows; `0` = its own source again) |
 | `layout.preset` | `preset`: 1–6, id (`lc`) or label (`2x2`, `Colorist`) |
 | `layout.load` | `name` of a saved layout configuration |
+| `workspace.link` | – changes nothing; answers with the arrangement and the sources of the window as the end of a link (`result.link` = `#ws=…`, `result.name`) |
 | `panel.scope` | `panel`, `scope` (`picture`, `wf-luma`, `wf-color`, `wf-skin`, `wf-rgb`, `parade`, `yrgb`, `ycbcr`, `vector`, `hls`, `cie`, `diamond`, `cube`, `surface`, `satlum`, `chplot`, `minmax`, `timeline`, `strip`, `qclog`, `hist`, `stats`, `tiles`, `noise`, `wshading`, `skinall`, `chart`, `drift`, `greenscreen`, `audio-meter`, `audio-loudness`, `audio-spectrum`, `audio-phase`, `audio-check`, `audio-surround`, `audio-field`, `audio-spl`, `audio-rta`, `audio-room`, `clock`, `genlock`, `sdi`, `ipnet` (packet timing ST 2110)) |
 | `panel.maximize` | `panel`, `mode` `toggle`\|`on`\|`off`; `off` without `panel` = restore |
 | `freeze` | `mode` `toggle`\|`on`\|`off`; all sources at the same moment of the scene (measured latency taken out) |
@@ -53,7 +54,7 @@ Every command is a JSON object with `cmd`. Panels, sources, presets and scenes c
 | `roi.clear` | `source` optional (without = all): delete measuring frame and measuring point |
 | `pattern.select` | `pattern` (id or name), `source` optional (otherwise the first test pattern source) |
 | `pattern.next`, `pattern.prev` | `source` optional |
-| `output.open` | `name`, `view` (`overlay` default, `grid`, `panel`, `clean`), `panel`, `source`, `scene`, `bg` `picture`\|`black`, `display` (screen id), `fullscreen` (default `true`), `stream`, `target`, `codec` (10-bit stream: `hevc10`, `hevc422`, `v210`, `prores`; needs `target`) |
+| `output.open` | `name`, `view` (`overlay` default, `grid`, `panel`, `clean`), `panel`, `source`, `scene`, `bg` `picture`\|`black`, `display` (screen id), `fullscreen` (default `true`), `stream`, `target`, `codec` (10-bit stream: `hevc10`, `hevc422`, `v210`, `prores`; needs `target`), `hidden` (desktop app: no window on the screen, only its stream; needs `stream`) |
 | `output.close` | `name` optional (without = all) |
 | `scene.select` | `scene`; `output` optional (without = default and all open overlay outputs) |
 | `stream.start` | `stream` (name → `/out/<stream>.mjpeg`), `output` optional (otherwise the first open output; if none is open, an overlay window opens), `target` optional (`rtmp://`, `srt://`, `rtsp://`, `udp://`, `tcp://`, `rtp://`), `codec` optional (10 bit, as for `output.open`; without it MJPEG; a 10-bit codec cannot go over RTMP) |

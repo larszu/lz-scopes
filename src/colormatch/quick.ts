@@ -16,6 +16,7 @@ import { measureChart, type Patches } from './measure';
 import { runMatch } from './engine';
 import type { ColorMatchHost } from './ui';
 import type { Source } from '../sources';
+import { newId } from '../scene';
 
 const chart = chartDef('classic24');
 const signature = (s: string) => (/ursa/i.test(s) ? 'ursa' : /\bf[ -]?5\b/i.test(s) ? 'f5' : '');
@@ -161,7 +162,7 @@ export function quickMatch(host: ColorMatchHost, preferred?: number, pair?: { re
       const patches = points ? measureChart(frame, points, chart) : [];
       if (!validClassic(patches)) throw Error(t('cm.detectFail', { name: s.name }));
       const next: Screenshot = {
-        id: crypto.randomUUID(),
+        id: newId(),
         time,
         camera,
         cameraMode: c?.mode,

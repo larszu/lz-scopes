@@ -29,7 +29,7 @@ Limits: 8 bit, the camera's own compression; no sound; `rtsps://` only via the b
 
 ## Bridge on the network
 
-The quick way on a Mac: **Output → Share with iPad …** in LZ Scopes opens the bridge to the local network for as long as the share is on, announces it and shows a QR code – see [docs/ipad-share.md](ipad-share.md). What follows is the permanent way, for a bridge that should always be reachable.
+The quick way on a Mac: **Output → Share with iPad …** in LZ Scopes opens the bridge to the local network for as long as the share is on and shows a QR code for Safari (the app itself cannot pair with a share yet) – see [docs/ipad-share.md](ipad-share.md). What follows is the permanent way, for a bridge that should always be reachable.
 
 On the computer with the sources:
 

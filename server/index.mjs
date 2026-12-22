@@ -44,14 +44,16 @@ import { CONSENT_HEADERS, OriginStore, clockAccess, consentLang, consentPage, de
 import { ffmpegCandidates, ffmpegFor, ffmpegInfo, noFfmpegMessage } from './ffmpeg.mjs';
 import { BridgeError, bmsg, field, toMsg } from './messages.mjs';
 import { phoneInfo, phonePage } from './phone.mjs';
-import { TabletShare, tabletInfo, tabletPage } from './tablet.mjs';
+import { OUTPUT_IDLE_MS, TABLET_OUTPUTS, TabletShare, tabletInfo } from './tablet.mjs';
+import { tabletPage } from './tabletPage.mjs';
 
 export { ffmpegCandidates, ffmpegInfo };
 import { FlvH264Demuxer } from './flv.mjs';
 import { handleOut10 } from './out10.mjs';
 import { readStamp, stampAge } from './stamp.mjs';
 import { startOwnRtp } from './rtsp.mjs';
-import { announce, shouldAnnounce } from './bonjour.mjs';
+import { announce } from './bonjour.mjs';
+import { acceptSocket, guardRequest, guardUpgrade } from './guard.mjs';
 import { cameraBridges } from './cameraBridges.mjs';
 import { CompanionRegistry, companionHttp } from './companionApi.mjs';
 import { LightDesk, lightdeskHttp } from './lightdesk.mjs';
@@ -1748,7 +1750,7 @@ const handleRequest = (req, res) => {
   }
   if (path === '/api/outputs') {
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
-    return res.end(JSON.stringify([...outputs.entries()].map(([name, o]) => ({ name, url: `/out/${name}.mjpeg`, viewers: o.clients.size, target: o.target || null }))));
+    return res.end(JSON.stringify([...outputs.entries()].map(([name, o]) => ({ name, url: `/out/${name}.mjpeg`, viewers: o.clients.size + o.sockets.size, target: o.target || null }))));
   }
   if (path === '/phone') {
     // slim page for a phone in the LAN: output picture + social safe zones (server/phone.mjs, #284)
@@ -1764,11 +1766,15 @@ const handleRequest = (req, res) => {
   if (pairCode) {
     // short address for typing by hand instead of scanning: the pairing code leads to the page
     const paired = SHARE.tokenForCode(pairCode[1]);
-    if (!paired) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('Pairing code unknown - read it again in LZ Scopes (Output > Share with iPad)\n'); }
+    if (!paired) {
+      // the page itself answers, with the field to type the code again
+      res.writeHead(404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(tabletPage(consentLang(req.headers['accept-language']), SHARE.codeBurnt ? 'burnt' : 'wrong'));
+    }
     res.writeHead(302, { location: `/tablet?k=${paired}`, 'cache-control': 'no-store' });
     return res.end();
   }
-  if (path === '/api/tablet' || path === '/api/tablet/ping') return handleTablet(req, res, path);
+  if (['/api/tablet', '/api/tablet/ping', '/api/tablet/workspace'].includes(path)) return handleTablet(req, res, path);
   if (path === '/safe-zones.json') {
     // the masks shared with lz-resolve-tools (public/safe-zones.json, docs/safe-zones.md)
     const file = [join(DIST, 'safe-zones.json'), fileURLToPath(new URL('../public/safe-zones.json', import.meta.url))].find((f) => existsSync(f));
@@ -1788,14 +1794,15 @@ const handleRequest = (req, res) => {
   let decoded;
   try { decoded = decodeURIComponent(path); } catch { res.writeHead(400); return res.end(); }
   let file = normalize(join(DIST, decoded));
-  if (!file.startsWith(DIST)) { res.writeHead(403); return res.end(); }
+  // with the separator: "…/dist-other/file" starts with "…/dist" too
+  if (file !== DIST && !file.startsWith(DIST + sep)) { res.writeHead(403); return res.end(); }
   if (!existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html');
   if (!existsSync(file)) { res.writeHead(500); return res.end('dist missing – run `npm run build` first'); }
   res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
   createReadStream(file).pipe(res);
 };
 
-const server = createServer(handleRequest);
+const server = createServer(guardRequest(handleRequest));
 
 const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 wss.on('connection', (ws, req) => {
@@ -1807,7 +1814,7 @@ wss.on('connection', (ws, req) => {
 });
 
 // ---- outputs: the UI sends JPEG frames of an output window; served as MJPEG and optionally pushed
-/** @type {Map<string, { frame: Buffer | null, clients: Set<import('node:http').ServerResponse>, ff: import('node:child_process').ChildProcess | null, target: string }>} */
+/** @type {Map<string, { frame: Buffer | null, clients: Set<import('node:http').ServerResponse>, sockets: Set<import('ws').WebSocket>, ff: import('node:child_process').ChildProcess | null, target: string }>} */
 const outputs = new Map();
 const outWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 40 * 1024 * 1024 }); // 10-bit UHD: 3840·2160·4 B
 
@@ -1824,8 +1831,9 @@ outWss.on('connection', (ws, req) => {
   const name = (q.get('name') ?? '').replace(/[^\w-]/g, '').slice(0, 40) || 'out';
   const fps = Math.min(60, Math.max(1, Number(q.get('fps')) || 25));
   const target = q.get('target') ?? '';
-  const out = outputs.get(name) ?? { frame: null, clients: new Set(), ff: null, target: '' };
+  const out = outputs.get(name) ?? { frame: null, clients: new Set(), sockets: new Set(), ff: null, target: '' };
   outputs.set(name, out);
+  closeWhenIdle(name);
   const msg = (type, m) => ws.readyState === ws.OPEN && ws.send(JSON.stringify({ type, ...toMsg(m) }));
   const fmt = target ? pushFormat(target) : null;
   if (target && !fmt) msg('error', bmsg('push.scheme', 'Push target only rtmp(s)://, srt://, rtsp://, udp://'));
@@ -1854,11 +1862,13 @@ outWss.on('connection', (ws, req) => {
       res.write(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`);
       res.write(frame); res.write('\r\n');
     }
+    for (const c of out.sockets) if (c.bufferedAmount <= frame.length * 2) c.send(frame);
     if (out.ff?.stdin.writable && out.ff.stdin.writableLength < frame.length * 3) out.ff.stdin.write(frame);
   });
   ws.on('close', () => {
     out.ff?.stdin.end(); out.ff?.kill('SIGTERM'); out.ff = null;
     for (const res of out.clients) res.end();
+    for (const c of out.sockets) c.close();
     outputs.delete(name);
   });
 });
@@ -1868,7 +1878,33 @@ function serveMjpeg(name, res) {
   if (!out) { res.writeHead(404); return res.end('no output with this name'); }
   res.writeHead(200, { 'content-type': 'multipart/x-mixed-replace; boundary=frame', 'cache-control': 'no-cache', 'access-control-allow-origin': '*' });
   out.clients.add(res);
-  res.on('close', () => out.clients.delete(res));
+  res.on('close', () => { out.clients.delete(res); closeWhenIdle(name); });
+}
+
+/**
+ * The same pictures over a WebSocket (/out/<name>, one JPEG per message). For a viewer that has to
+ * know whether a picture is new: an MJPEG response that has died leaves the last one standing in
+ * the browser, without an error – on a monitor nobody would notice (#355).
+ */
+const viewWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 });
+viewWss.on('connection', (ws, name) => {
+  const out = outputs.get(name);
+  if (!out) return ws.close();
+  out.sockets.add(ws);
+  if (out.frame) ws.send(out.frame);
+  ws.on('close', () => { out.sockets.delete(ws); closeWhenIdle(name); });
+});
+
+/** An output window opened for an iPad belongs to it: nobody has watched for a while → close it again. */
+const idleTimers = new Map();
+function closeWhenIdle(name) {
+  if (!Object.values(TABLET_OUTPUTS).includes(name)) return;
+  clearTimeout(idleTimers.get(name));
+  idleTimers.set(name, setTimeout(() => {
+    idleTimers.delete(name);
+    const out = outputs.get(name);
+    if (out && !out.clients.size && !out.sockets.size && !out.target) void sendToApp({ cmd: 'output.close', name });
+  }, OUTPUT_IDLE_MS).unref());
 }
 
 // ---- clock: passive PTP monitor and ST 2110 RTP check (server/ptp.mjs), WebSocket /clock
@@ -2042,14 +2078,16 @@ const meterWss = new WebSocketServer({ noServer: true, perMessageDeflate: false,
 const uploadWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
 const ctlWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 256 * 1024 });
 
-/** The pairing cookie of a shared page (#355): set in shareCookie(), sent by every later request. */
+/** The pairing cookie of a shared page (#355): set by the share listener, sent by every later request. */
 const SHARE_COOKIE = 'lzs_share';
 const cookieToken = (req) => /(?:^|;\s*)lzs_share=([a-f0-9]{32})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1] ?? null;
 const presentedToken = (req) => {
   const auth = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1];
   const q = new URL(req.url ?? '', 'http://x').searchParams;
-  // `k` is what the QR code carries, `token` what the control API documents; the cookie follows both
-  return auth ?? q.get('token') ?? q.get('k') ?? cookieToken(req);
+  // `token` is what the control API documents, `k` what the QR code carries. An address can outlive
+  // its share (an icon on the Home Screen) while the cookie is new: the one that is valid counts.
+  const all = [auth, q.get('token'), q.get('k'), cookieToken(req)];
+  return all.find((t) => SHARE.accepts(t)) ?? all.find((t) => t != null) ?? null;
 };
 const accessProblem = (req) => {
   const presented = presentedToken(req);
@@ -2060,36 +2098,41 @@ const accessProblem = (req) => {
 
 // ---- share with an iPad (#355, server/tablet.mjs): a second listener of this bridge on the local
 // network, switched on from the app. The pages and the control API are the same; only the listen
-// address, the Bonjour announcement and the pairing token come from here.
+// address and the pairing token come from here.
 /** Preferred port of the share listener: the bridge's port + 1 (LZS_SHARE_PORT overrides). */
 const sharePort = () => Number(process.env.LZS_SHARE_PORT) || (server.address()?.port ?? 4192) + 1;
 /**
- * What the share listener hands out without the pairing token (#355): the iPad page, the short
- * address and the files of the app itself. Everything that carries pictures, recordings, devices
- * or control – /api/…, /out/…, /rec/…, /allow, /metrics and every WebSocket – needs the token of
- * the QR code. The loopback bridge keeps its own rules; this gate exists only on the share port.
+ * What the share port hands out without the pairing token: the iPad page, the short address and
+ * the icons of that page. Everything else – the app, pictures, devices, control, and whatever
+ * route the bridge gains next – needs the token of the QR code, as does every WebSocket.
  */
-const shareNeedsToken = (path) => /^\/(api|out|rec|allow|metrics)(\/|$)/.test(path);
+const shareOpen = (path) => /^\/(tablet|ipad|t\/[^/]{1,32}|icons\/[\w.-]+)$/.test(path);
 const shareRequest = (req, res) => {
   const presented = presentedToken(req);
-  const paired = SHARE.accepts(presented);
-  if (!paired && shareNeedsToken(new URL(req.url ?? '', 'http://x').pathname)) {
-    res.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    return res.end(JSON.stringify({ ok: false, error: 'Pairing token missing or stale – scan the QR code again (LZ Scopes: Output > Share with iPad)' }));
+  if (SHARE.accepts(presented)) {
+    // The page carries the token in its address; from there the cookie rides along with every later
+    // request – stream sockets, output pictures, the control API – instead of one URL after another.
+    if (presented !== cookieToken(req)) res.setHeader('set-cookie', `${SHARE_COOKIE}=${presented}; Path=/; SameSite=Strict; HttpOnly`);
+  } else if (!shareOpen(new URL(req.url ?? '/', 'http://x').pathname)) {
+    // a person (address typed without the code, Home Screen icon of an earlier share) lands on the
+    // page that says how to pair; a script gets the plain refusal
+    const page = req.method === 'GET' && /\btext\/html\b/.test(req.headers.accept ?? '');
+    res.writeHead(page ? 302 : 403, { ...(page ? { location: '/tablet' } : { 'content-type': 'application/json' }), 'cache-control': 'no-store' });
+    return res.end(page ? '' : JSON.stringify({ ok: false, error: 'Pairing token missing or stale – scan the QR code again (LZ Scopes: Output > Share with iPad)' }));
   }
-  // The page carries the token in its address; from there the cookie rides along with every later
-  // request – stream sockets, output pictures, the control API – instead of one URL after another.
-  if (paired && presented !== cookieToken(req)) res.setHeader('set-cookie', `${SHARE_COOKIE}=${presented}; Path=/; Max-Age=86400; SameSite=Lax; HttpOnly`);
-  handleRequest(req, res);
+  return handleRequest(req, res);
 };
 const shareUpgrade = (req, socket, head) => {
   if (!SHARE.accepts(presentedToken(req))) return socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
   handleUpgrade(req, socket, head);
 };
+/** Told when the share goes on or off (desktop shell: covered windows have to keep running then). */
+let onShare = () => {};
 const SHARE = new TabletShare({
+  onChange: (on) => onShare(on),
   open: async (port) => {
-    const s = createServer(shareRequest);
-    s.on('upgrade', shareUpgrade);
+    const s = createServer(guardRequest(shareRequest));
+    s.on('upgrade', guardUpgrade(shareUpgrade));
     /** @type {Set<import('node:net').Socket>} */
     const conns = new Set();
     s.on('connection', (c) => { conns.add(c); c.on('close', () => conns.delete(c)); });
@@ -2103,14 +2146,9 @@ const SHARE = new TabletShare({
     try { await listen(port); } catch { await listen(0); }
     // once it listens, an accept failure (EMFILE …) must not end the process
     s.on('error', (e) => console.warn(`share listener: ${e.message}`));
-    const shared = s.address().port;
-    // Bonjour only when the bridge itself does not announce: two services of the same name clash
-    const mdns = shouldAnnounce(LISTEN_HOST) ? null : await announce({ port: shared, host: '0.0.0.0' });
     return {
-      port: shared,
-      bonjour: mdns?.name ?? null,
-      stop: async () => {
-        await mdns?.stop();
+      port: s.address().port,
+      stop: () => {
         s.close();
         // open pages (and their WebSockets) of the tablets end with the share
         for (const c of conns) c.destroy();
@@ -2125,15 +2163,22 @@ const peerIp = (req) => String(req.socket.remoteAddress ?? '').replace(/^::ffff:
 
 /**
  * GET /api/tablet (state for the dialog) and POST /api/tablet ({ on: true|false }) – the switch
- * belongs to this computer, so both are local only. GET /api/tablet/ping is the heartbeat of a
- * paired tablet, so the dialog can show which devices are there.
+ * belongs to this computer, so both are local only. A paired tablet has two routes of its own:
+ * /api/tablet/ping, its heartbeat (with `mode` it shows up in the dialog, with `bye` it leaves,
+ * without either it only asks whether its token still counts), and /api/tablet/workspace, the
+ * layout and the sources of the main window, for a second screen that has none of its own yet.
  */
-function handleTablet(req, res, path) {
+async function handleTablet(req, res, path) {
   const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
-  if (path === '/api/tablet/ping') {
+  if (path !== '/api/tablet') {
     if (!SHARE.accepts(presentedToken(req))) return send(401, { ok: false, error: 'Not paired' });
-    const q = new URL(req.url ?? '/', 'http://x').searchParams;
-    SHARE.seen({ ip: peerIp(req), mode: q.get('mode') ?? '', agent: req.headers['user-agent'] ?? '' });
+    if (path === '/api/tablet/workspace') {
+      const r = await sendToApp({ cmd: 'workspace.link' });
+      return send(r.ok ? 200 : 503, { ok: !!r.ok, link: r.result?.link ?? '' });
+    }
+    const q = new URL(req.url ?? '/', 'http://x').searchParams, who = { id: q.get('id') ?? '', ip: peerIp(req) };
+    if (q.has('bye')) SHARE.forget(who);
+    else SHARE.seen({ ...who, mode: q.get('mode') ?? '', agent: req.headers['user-agent'] ?? '', touch: q.get('touch') === '1' });
     return send(200, { ok: true });
   }
   const problem = controlAccess({ remote: req.socket.remoteAddress, origin: req.headers.origin, host: req.headers.host });
@@ -2147,9 +2192,9 @@ function handleTablet(req, res, path) {
     let m;
     try { m = JSON.parse(body); } catch { return send(400, { ok: false, error: 'Invalid JSON' }); }
     try {
-      if (m?.on === false) await SHARE.stop(); else if (m?.on === true) await SHARE.start(sharePort());
+      if (m?.on === false) await SHARE.stop(); else if (m?.on === true) await SHARE.start(sharePort(), { token: m.token });
       else return send(400, { ok: false, error: 'on: true or false' });
-    } catch (e) { return send(500, { ok: false, error: `Share not started: ${String(e?.message ?? e)}` }); }
+    } catch (e) { return send(500, { ok: false, error: String(e?.message ?? e) }); }
     send(200, { ok: true, ...tabletInfo(SHARE) });
   });
 }
@@ -2228,12 +2273,13 @@ ctlWss.on('connection', (ws, req) => {
     appClients.add(ws);
     // a window of a paired iPad belongs in the share's device list, for as long as it is connected
     // (#355): the second screen never calls the heartbeat – it is the app itself from here on
-    let beat = null;
     if (SHARE.accepts(presentedToken(req))) {
-      const seen = () => SHARE.seen({ ip: peerIp(req), mode: 'screen', agent: req.headers['user-agent'] ?? '' });
+      const who = { id: `screen${++seq}`, ip: peerIp(req) };
+      const touch = new URL(req.url ?? '', 'http://x').searchParams.get('touch') === '1';
+      const seen = () => SHARE.seen({ ...who, mode: 'screen', agent: req.headers['user-agent'] ?? '', touch });
       seen();
-      beat = setInterval(seen, 10_000);
-      ws.on('close', () => { clearInterval(beat); SHARE.forget({ ip: peerIp(req), mode: 'screen' }); });
+      const beat = setInterval(seen, 5000);
+      ws.on('close', () => { clearInterval(beat); SHARE.forget(who); });
     }
     if (!ws.windowName) broadcast({ type: 'connected', connected: true });
     ws.on('message', (data, isBinary) => {
@@ -2283,34 +2329,41 @@ const handleUpgrade = (req, socket, head) => {
       socket.end(`HTTP/1.1 ${problem.status} ${problem.status === 401 ? 'Unauthorized' : 'Forbidden'}\r\n\r\n`);
       return;
     }
-    return ctlWss.handleUpgrade(req, socket, head, (ws) => ctlWss.emit('connection', ws, req));
+    return acceptSocket(ctlWss, req, socket, head, (ws) => ctlWss.emit('connection', ws, req));
   }
   if (path === '/ndi-out') {
     const problem = controlAccess({ remote:req.socket.remoteAddress, origin:req.headers.origin, host:req.headers.host });
     if (problem || !req.headers.origin || sperre('ndi')) return socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
-    return ndiWss.handleUpgrade(req,socket,head, ws => sendNdi(ws,new URL(req.url,'http://x').searchParams,helperPath('lz-ndi')));
+    return acceptSocket(ndiWss, req, socket, head, (ws) => sendNdi(ws,new URL(req.url,'http://x').searchParams,helperPath('lz-ndi')));
   }
   if (path === '/meter') {
     // spotread drives measuring hardware: only the local app (same origin, loopback)
     const problem = controlAccess({ remote: req.socket.remoteAddress, origin: req.headers.origin, host: req.headers.host });
     if (problem) { socket.end(`HTTP/1.1 ${problem.status} Forbidden\r\n\r\n`); return; }
-    return meterWss.handleUpgrade(req, socket, head, (ws) => handleMeterSocket(ws));
+    return acceptSocket(meterWss, req, socket, head, (ws) => handleMeterSocket(ws));
   }
   if (path === '/clock') {
     // network details (interfaces, grandmaster) only for the local UI of the same origin
     const problem = clockAccess({ remote: req.socket.remoteAddress, origin: req.headers.origin, host: req.headers.host, store: ORIGINS });
     if (problem) { socket.end(`HTTP/1.1 ${problem.status} Forbidden\r\n\r\n`); return; }
-    return clockWss.handleUpgrade(req, socket, head, (ws) => clockWss.emit('connection', ws, req));
+    return acceptSocket(clockWss, req, socket, head, (ws) => clockWss.emit('connection', ws, req));
   }
   if (path === '/record-upload') {
     const allowed = !accessProblem(req);
-    return uploadWss.handleUpgrade(req, socket, head, (ws) => handleUploadSocket(ws, new URL(req.url ?? '', 'http://x').searchParams, { roots: RECORD_ROOTS, allowed, pro: () => sperre('aufnahme') }).catch(() => ws.close()));
+    return acceptSocket(uploadWss, req, socket, head, (ws) => handleUploadSocket(ws, new URL(req.url ?? '', 'http://x').searchParams, { roots: RECORD_ROOTS, allowed, pro: () => sperre('aufnahme') }).catch(() => ws.close()));
+  }
+  const view = /^\/out\/([\w-]+)$/.exec(path);
+  if (view) {
+    // unlike an <img>, a page can read the pixels a socket brings: paired tablets and our own pages, no other website
+    const problem = accessProblem(req);
+    if (problem) return socket.end(`HTTP/1.1 ${problem.status} Forbidden\r\n\r\n`);
+    return acceptSocket(viewWss, req, socket, head, (ws) => viewWss.emit('connection', ws, view[1]));
   }
   const target = path === '/stream' ? wss : path === '/out' ? outWss : null;
   if (!target) return socket.destroy();
-  target.handleUpgrade(req, socket, head, (ws) => target.emit('connection', ws, req));
+  acceptSocket(target, req, socket, head, (ws) => target.emit('connection', ws, req));
 };
-server.on('upgrade', handleUpgrade);
+server.on('upgrade', guardUpgrade(handleUpgrade));
 
 /** GET /allow?origin=… shows the consent page; POST adds or removes an origin. */
 function handleAllow(req, res) {
@@ -2352,7 +2405,8 @@ export function stopStreamProcesses() {
   }
 }
 
-export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false, controlToken, watchDirs, recordDirs, mediaFiles, configDir, allowOrigins = [], nmosPort = Number(process.env.LZS_NMOS_PORT) || 0, nmosRegistry = process.env.LZS_NMOS_REGISTRY ?? '' } = {}) {
+export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false, controlToken, watchDirs, recordDirs, mediaFiles, configDir, allowOrigins = [], nmosPort = Number(process.env.LZS_NMOS_PORT) || 0, nmosRegistry = process.env.LZS_NMOS_REGISTRY ?? '', onShare: shared } = {}) {
+  if (shared) onShare = shared;
   if (dist) DIST = resolve(dist);
   ORIGINS = new OriginStore(configDir ? join(configDir, 'allowed-origins.json') : defaultOriginsFile());
   for (const o of allowOrigins) ORIGINS.allowTemporarily(o);
@@ -2387,7 +2441,7 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
         // the permanent monitors and the trap socket end with the bridge
         ptpMon?.stop(); ptpMon = null; ptpKey = ''; rtpMon?.stop(); rtpMon = null; rtpKey = ''; trapSender?.stop(); trapSender = null;
         // open sockets end too, and with them their ffmpeg processes (stream, playback, recording)
-        for (const w of [wss, outWss, clockWss, meterWss, uploadWss, ctlWss]) for (const c of w.clients) c.terminate();
+        for (const w of [wss, outWss, viewWss, clockWss, meterWss, uploadWss, ctlWss]) for (const c of w.clients) c.terminate();
       } });
     });
   });

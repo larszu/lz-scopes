@@ -29,6 +29,8 @@ export function outcome(r: LampMatchResult, run: Run): string {
   if (r.stopped) return t(Number.isFinite(r.delta.duv) ? 'lm.stopped' : 'lm.halted');
   const { duv, ev } = r.delta, right = duv <= TOL, p = { fixtures: run.fixtures, target: run.target, from: num(r.before.duv, 4), to: num(duv, 4), ev: num(Math.abs(ev), 1) };
   const parts = [t(r.reached ? 'lm.done' : right ? (ev < 0 ? 'lm.tooDark' : 'lm.tooBright') : duv <= ALMOST ? 'lm.almost' : 'lm.notReached', p)];
+  if (right && !r.reached && ev < 0 && r.full) parts.push(t('lm.closer'));
+  if (!right && run.level && Math.abs(ev) > 0.1) parts.push(t(ev < 0 ? 'lm.andDarker' : 'lm.andBrighter', p));
   if (!right && r.limits.length) parts.push(t('lm.limits', { list: r.limits.join(', ') }));
   if (r.dead.length) parts.push(t('lm.dead', { list: r.dead.join(', ') }));
   if (r.shift !== null && r.shift > SHIFT) parts.push(t('lm.shift', { d: num(r.shift, 3) }));
@@ -41,9 +43,10 @@ export function outcome(r: LampMatchResult, run: Run): string {
 /** Codes of server/lightdesk.mjs and src/lightmatch/desk.ts that have a sentence of their own */
 const DESK_CODES = ['no-bridge', 'elsewhere', 'no-desk', 'protected', 'host', 'port', 'prefix', 'listen-port', 'protect'];
 
-export function errorText(e: unknown, desk: DeskId | null = null): string {
+/** `meter`: a light meter measures, no camera */
+export function errorText(e: unknown, desk: DeskId | null = null, meter = false): string {
   const code = (e as { code?: unknown } | null)?.code, text = e instanceof Error ? e.message : String(e);
-  if (e instanceof LampError) return t((e.code === 'no-response' && desk ? `lm.err.no-response-${desk}` : `lm.err.${e.code}`) as Key, { p: num(Math.min(1, e.value ?? 0) * 100, 0) });
+  if (e instanceof LampError) return t((e.code === 'no-response' && desk ? `lm.err.no-response-${desk}` : e.code === 'unsteady' && meter ? 'lm.err.unsteady-meter' : `lm.err.${e.code}`) as Key, { p: num(Math.min(1, e.value ?? 0) * 100, 0) });
   if (code === 'send') return t('lm.err.send', { text });
   return typeof code === 'string' && DESK_CODES.includes(code) ? t(`lm.err.${code}` as Key) : text;
 }

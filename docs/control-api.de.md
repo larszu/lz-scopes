@@ -19,7 +19,7 @@ Neben dem Hauptfenster können weitere Fenster der App an dieselbe Bridge angesc
 
 ## Zugriff
 
-- Ohne Token nur von `127.0.0.1` / `::1`.
+- Ohne Token nur von `127.0.0.1` / `::1`, und die aufgerufene Adresse muss `localhost`, `127.0.0.1` oder `[::1]` heißen. Eigene Namen aus der hosts-Datei und Proxys brauchen ein Token.
 - Mit Token jeder, der es mitschickt: `Authorization: Bearer <token>` oder `?token=<token>`. Token setzen: `LZS_CONTROL_TOKEN=<token>` (Desktop-App und `npm start`) oder `--control-token <token>`. Damit Companion auf einem anderen Rechner die Bridge überhaupt erreicht, muss sie außerdem auf dem Netz lauschen: `LZS_HOST=0.0.0.0` (App) bzw. `--host 0.0.0.0`.
 - Webseiten fremder Herkunft werden abgewiesen (Origin-Prüfung, nur `application/json`).
 
@@ -49,7 +49,7 @@ Jeder Befehl ist ein JSON-Objekt mit `cmd`. Panels, Quellen, Vorlagen und Szenen
 | `qc.clear` | – (QC-Protokoll leeren; Zustand `qc`: `active`, `total`, `last`) |
 | `light.reference` | – (Lampen angleichen: Frontlicht als Referenz messen, mit den Einstellungen des Dialogs). Antwortet, wenn sie fertig ist, meist nach 2 s, spätestens nach etwa 7 s (mit Lichtmesser später) |
 | `light.match` | `fixtures` optional (`101 Thru 104 + 110`; ohne = wie im Dialog): Lampen an die Referenz angleichen; hat niemand eine gemessen, an das Weiß der Kamera. Antwortet, sobald es läuft, der Fortschritt steht in `state.lampMatch` |
-| `light.stop` | – (anhalten, der beste Versuch bleibt). Ohne `window` geht es an alle Hauptfenster; die beiden darüber gehen an das mit dem laufenden Abgleich |
+| `light.stop` | – (anhalten, der beste Versuch bleibt). Ohne `window` geht es an alle Fenster; die beiden darüber gehen an das mit dem laufenden Abgleich, sonst an das mit offenem Dialog, und nehmen Kamera und Messfläche, die zuletzt am Rechner gewählt wurden |
 | `roi.clear` | `source` optional (ohne = alle): Messrahmen und Messpunkt löschen |
 | `pattern.select` | `pattern` (id oder Name), `source` optional (sonst erste Testbild-Quelle) |
 | `pattern.next`, `pattern.prev` | `source` optional |
@@ -95,7 +95,7 @@ Antwort: `{ ok, result?, error?, state }`. `error` ist ein englischer Text, der 
   "audio": { "source": "Kamera 1", "momentary": -22.8, "shortTerm": -23.1, "integrated": -23.0, "lra": 4.2, "maxTP": -2.1,
              "paused": false, "seconds": 312, "avOffsetMs": 12.5, "ident": "EBU-Stereo-Ident (R 49)", "identProblems": [] },
   "generator": { "running": false, "signal": "sine", "level": -18, "freq": 1000, "channels": 2 },
-  "lampMatch": { "running": false, "reference": "Kamera 1", "fixtures": "101 Thru 104", "tries": 7, "duv": 0.0011, "reached": true },
+  "lampMatch": { "open": true, "running": false, "reference": "Kamera 1, 14:05", "fixtures": "101 Thru 104", "tries": 7, "duv": 0.0011, "reached": true },
   "light": { "target": { "schema": "lz-scopes.light-target/1", "label": "Key", "place": "Stage left", "note": "", "time": "2026-11-24T10:00:00.000Z", "device": "LM3",
              "lux": 1200, "quantity": "lx", "ev100": 8.91, "x": 0.4232, "y": 0.3990, "u": 0.2435, "v": 0.5165, "cct": 3200, "duv": 0 },
              "latest": { "…": "same fields, without label/place/note" }, "delta": { "duv": 0.0042, "cct": 180, "duvDiff": 0.0011, "ev": -0.35 }, "points": 12 },
@@ -108,6 +108,8 @@ Antwort: `{ ok, result?, error?, state }`. `error` ist ein englischer Text, der 
 ```
 
 Namen (Quellen, Szenen, Testbilder, Ident) stehen so da, wie die App sie zeigt; selbst vergebene Namen bleiben, wie eingegeben.
+
+`lampMatch` (Lampen angleichen) ist `null`, bis der Dialog in diesem Fenster zum ersten Mal offen war. `reference` ist ein Anzeigetext, kein Schlüssel.
 
 `outside` ist der Anteil der aktiven Quelle außerhalb des Zielfarbraums eines offenen CIE-Panels (#181; `null`, wenn keines offen ist), `far` der Teil deutlich außerhalb – dieselbe Regel wie die Gamut-Warnung in der Bildansicht. `clip`, `yMin`, `yMax` sind Prozent (0,1-genau) der aktiven Quelle – das ist die Quelle, die die meisten sichtbaren Panels zeigen. Ohne Statistik stehen sie auf `null`. `audio` gilt für die aktive Quelle mit Ton (sonst die erste mit Ton), Werte in LUFS/LU/dBTP auf 0,1 gerundet, `avOffsetMs` nach ITU-R BT.1359-1 (+ = Ton vor Bild), `null` ohne Messwert. Dauermessung (#236): `avMeanMs`, `avMinMs`, `avMaxMs`, `avDriftMsPerHour` (Steigung der Ausgleichsgeraden über die letzte Stunde, `null` vor 2 min und 10 Paaren), `avPairs`, `avBeyondDetect`/`avBeyondAccept` (Paare außerhalb der Grenzen von BT.1359-1), `avSince` (ms seit Epoche). `nonPcm` listet SMPTE-ST-337-Daten in Kanalpaaren (#234): `pair` (1 = Kanäle 1/2), `type` (Name nach ST 338, z. B. Dolby E), `dataType`, `bits`, `stream`, bei AC-3/E-AC-3 zusätzlich `codec` (`E-AC-3 + JOC` bei Dolby Atmos), `mode`, `dialnorm`, `objects` (Objektzahl von JOC); bei Dolby E `dolbyE` (`programs` z. B. `5.1+2`, `config`, `channels`, `fps`); `sadm` eine im Paar gefundene S-ADM-Zusammenfassung (ST 2116, heuristisch). `audio.sadm` ist die S-ADM-Zusammenfassung aus 2110-41 Fast Metadata desselben `st2110:`-Service (`programmes`, `objects`, `channels` nach typeDefinition, `frameType`). Quellen `dolbye:<Paar>:<16|20|24>` sind von der Bridge dekodierte Dolby-E-Programme; der Browser schickt das Paar auf demselben Socket hoch (binär s16le/s24le). `layoutName` ist die zuletzt geladene Layout-Konfiguration bzw. die Beschriftung der Vorlage. `light` (#184) ist die Lichtmessung: `target` der als Ziel gemerkte Punkt (★ im Lichtmesser; `null` ohne Ziel), `latest` die letzte Messung des aktiven Geräts, `delta` letzte Messung minus Ziel (Δu′v′ CIE 1976, ΔCCT in K, ΔDuv, Helligkeit in EV). `ev100` ist EV bei ISO 100 mit der Lichtmess-Konstante C = 250 (flacher Empfänger, ISO 2720). Andere Werkzeuge (light-planner für die Leuchten, camera-bridge für den Farbabgleich der Kamera) lesen das Ziel hier; das in der App kopierte bzw. gespeicherte Ziel-JSON hat dieselben Felder und dazu das Spektrum bei Spektrometer-Messungen.
 

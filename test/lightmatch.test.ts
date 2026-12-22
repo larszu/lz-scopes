@@ -190,6 +190,15 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     'viermal so hell wie das Frontlicht': [{ strength: 4 }],
     'zwanzigmal so hell wie das Frontlicht': [{ strength: 20 }],
     'nur ein Viertel so hell wie das Frontlicht': [{ strength: 0.25 }],
+    // a usual camera curve makes every dimmer curve look steeper
+    'Rec.-709-Kamera, steile Kurve, sechsmal so hell': [{ dimmer: true, curve: 2.2, strength: 6 }, { rec709: true }, 50, true],
+    'Rec.-709-Kamera, steile Kurve, zehnmal so hell': [{ dimmer: true, curve: 2.4, strength: 10 }, { rec709: true }, 50, true],
+    'Dimmer mit Mindestlicht': [{ dimmer: true, strength: 10, dim: (v) => (v > 0 ? 0.01 + 0.99 * v * v : 0) }, {}, 50, true],
+    'Dimmer mit Mindestlicht, Farben linear': [{ dimmer: true, strength: 10, curve: 1, dim: (v) => (v > 0 ? 0.01 + 0.99 * v * v : 0) }, {}, 50, true],
+    'Dimmer logarithmisch wie bei DALI': [{ dimmer: true, strength: 2.5, dim: (v) => (v > 0 ? 10 ** (3 * v - 3) : 0) }, {}, 50, true],
+    'Dimmer mit Totzone': [{ dimmer: true, strength: 8, dim: (v) => Math.max(0, (v - 0.05) / 0.95) ** 1.6 }, {}, 50, true],
+    'Dimmer reagiert 500 ms nach den Farben': [{ dimmer: true, strength: 4, dimLate: 500 }, {}, 50, true],
+    'Farben reagieren 500 ms nach dem Dimmer': [{ dimmer: true, strength: 4, dimLate: -500 }, {}, 50, true],
   };
   for (const [name, [l, c, b, level]] of Object.entries(works)) it(`gleicht an: ${name}`, async () => {
     const r = await real(l, c, b, level);
@@ -230,6 +239,8 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     'Automatik hat sich schon angepasst, langsam': ['unsteady', {}, { awb: 6000, adapted: true }],
     'Automatik hat sich schon angepasst, sehr langsam': ['unsteady', { flicker: 0.01, fade: 300 }, { awb: 17_000, adapted: true, delay: 1500 }, 100],
     'Automatik, lange Überblendung und Verzug': ['unsteady', { cmy: true, fade: 2500 }, { awb: 2900, delay: 2500, fps: 50 }, 30],
+    'Automatik hat sich schon angepasst und rührt sich lange nicht': ['unsteady', {}, { awb: 1500, adapted: true, awbWait: 6000 }],
+    'Automatik, die im Dunkeln stillhält, und die Lampe war dunkel': ['unsteady', { latency: 135, curve: 2.29, bits: 16, invert: true, strength: 0.45, dimmer: true }, { fps: 12.5, delay: 800, noise: 0.004, awb: 390 }, 30],
     'anderes Licht geht mittendrin an': ['unsteady', {}, { ambient: 0.1, ambientAt: 3500 }],
     'Belichtung auf Automatik, die Helligkeit soll passen': ['unsteady', {}, { ae: 800 }, 50, true],
     'Belichtung auf Automatik am Anschlag, die Lampe hat kaum noch Reserve': ['unsteady', { dimmer: true, strength: 0.17 }, { ae: 200 }, 50, true],
@@ -250,7 +261,7 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     let normal = 0;
     for (let i = 0; i < 400; i++) {
       const l: RigOptions = { latency: Math.round(rnd() * 250), curve: 1 + rnd() * 1.4, fade: pick(0, 0, 300, 1000, 2500), smooth: pick(0, 0, 0, 500), bits: pick(0, 8, 16), loseEvery: pick(0, 0, 0, 4, 7), flicker: pick(0, 0.005, 0.01), invert: rnd() < 0.12, cmy: rnd() < 0.12, deaf: rnd() < 0.04 };
-      const c: CamOptions = { fps: pick(5, 12.5, 25, 30, 50, 60), delay: pick(0, 40, 100, 300, 800, 1500, 2500, 3500, 6000), noise: rnd() * 0.006, key: rnd() < 0.12, ambient: pick(0, 0, 0.01, 0.04), curve: rnd() < 0.2,
+      const c: CamOptions = { fps: pick(5, 12.5, 25, 30, 50, 60), delay: pick(0, 40, 100, 300, 800, 1500, 2500, 3500, 6000), noise: rnd() * 0.006, key: rnd() < 0.12, ambient: pick(0, 0, 0.01, 0.04), curve: rnd() < 0.2, rec709: i % 3 === 0,
         ...(rnd() < 0.4 ? { awb: 300 * 10 ** (rnd() * 1.8), adapted: rnd() < 0.5 } : {}), ...(rnd() < 0.06 ? { stallAt: rnd() * 8000, stallFor: pick(500, 1500, 4000, Infinity) } : {}) };
       const before = pick(0, 30, 50, 100), r = await real(l, c, before), what = `${r.code || 'reached'} ${r.off.toFixed(4)} ${JSON.stringify([l, c, before])}`;
       if (r.reached && r.off > (c.key ? 0.005 : 0.003)) wrong.push(what);
@@ -261,7 +272,7 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     expect(wrong).toEqual([]);
     expect(failed).toEqual([]);
     expect(normal).toBeGreaterThan(80);
-  }, 60_000);
+  }, 90_000);
   it('150 Zufallsfälle mit Dimmer, Helligkeit und Lampen vom Bruchteil bis zum Zwanzigfachen des Frontlichts', async () => {
     let seed = 7919;
     const rnd = () => { seed = (seed * 16_807) % 2_147_483_647; return seed / 2_147_483_647; }, pick = <T,>(...l: T[]) => l[Math.floor(rnd() * l.length)];
@@ -269,7 +280,7 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     let normal = 0;
     for (let i = 0; i < 150; i++) {
       const l: RigOptions = { latency: Math.round(rnd() * 250), curve: 1 + rnd() * 1.4, fade: pick(0, 0, 300, 1000, 2500), smooth: pick(0, 0, 0, 500), bits: pick(0, 8, 16), loseEvery: pick(0, 0, 0, 0, 7), flicker: pick(0, 0.005, 0.01), invert: rnd() < 0.3, cmy: rnd() < 0.25, strength: 0.4 * 50 ** rnd(), dimmer: true };
-      const c: CamOptions = { fps: pick(12.5, 25, 30, 50, 60), delay: pick(0, 40, 100, 300, 800, 1500, 2500), noise: rnd() * 0.006, ambient: pick(0, 0, 0.01, 0.04), curve: rnd() < 0.15,
+      const c: CamOptions = { fps: pick(12.5, 25, 30, 50, 60), delay: pick(0, 40, 100, 300, 800, 1500, 2500), noise: rnd() * 0.006, ambient: pick(0, 0, 0.01, 0.04), curve: rnd() < 0.15, rec709: i % 3 === 0,
         ...(rnd() < 0.2 ? { awb: 300 * 10 ** (rnd() * 1.8), adapted: rnd() < 0.5 } : {}), ...(rnd() < 0.2 ? { ae: 300 * 10 ** (rnd() * 1.3) } : {}) };
       const before = pick(0, 30, 50, 100), r = await real(l, c, before, true), what = `${r.code || 'reached'} ${r.off.toFixed(4)} ${r.ev.toFixed(2)} EV ${JSON.stringify([l, c, before])}`;
       if (r.reached && (r.off > 0.003 || r.ev > 0.2)) wrong.push(what);
@@ -281,7 +292,7 @@ describe('Lampen-Abgleich: wie im echten Betrieb', () => {
     expect(wrong).toEqual([]);
     expect(failed).toEqual([]);
     expect(normal).toBeGreaterThan(30);
-  }, 60_000);
+  }, 90_000);
   it('schickt nichts, solange das Bild steht, und nennt Fremdlicht, Verzug und Überblendzeit', async () => {
     expect(await real({}, { stallAt: 0 })).toMatchObject({ code: 'frozen', sent: [] });
     const r = await real({ fade: 1000 }, { delay: 500, ambient: 0.05 });
@@ -351,13 +362,16 @@ describe('Lampen-Abgleich: Frontlicht messen', () => {
 describe('Lampen-Abgleich: was dasteht', () => {
   afterEach(() => setLang('en'));
   const d = (duv: number, ev = 0) => ({ duv, ev, du: 0, dv: 0 });
-  const r: LampMatchResult = { values: {}, delta: d(0.0012), before: d(0.045), reached: true, stopped: false, dead: [], limits: [], open: 95, latencyMs: 100, settleMs: 0, stray: 0, shift: 0 };
+  const r: LampMatchResult = { values: {}, delta: d(0.0012), before: d(0.045), reached: true, stopped: false, dead: [], limits: [], open: 95, full: true, latencyMs: 100, settleMs: 0, stray: 0, shift: 0 };
   const run: Run = { fixtures: '101 Thru 104', target: 'das Frontlicht', level: false, dimmer: false, desk: 'ma3' };
   it('nennt Leuchten, Ziel und was als Nächstes zu tun ist', () => {
     setLang('de');
     const say = (x: Partial<LampMatchResult>, o: Partial<Run> = {}) => outcome({ ...r, ...x }, { ...run, ...o });
     expect(say({})).toBe('101 Thru 104 angeglichen an das Frontlicht: Δu′v′ 0,0450 → 0,0012. Die Werte stehen im Programmer; am Pult als Preset speichern.');
-    expect(say({}, { desk: 'eos' })).toContain('Color Palette');
+    expect(say({}, { desk: 'eos' })).toContain('101 Thru 104 Record Only Color Palette');
+    // the colour pool of the grandMA3 and the colour palettes of the Eos do not take the dimmer
+    expect(say({}, { dimmer: true })).toContain('All-Preset');
+    expect(say({}, { desk: 'eos', dimmer: true })).toContain('101 Thru 104 Record Only Preset');
     expect(say({}, { desk: null })).not.toContain('speichern');
     expect(say({ stopped: true, reached: false })).toBe('Angehalten. Der beste Versuch bleibt auf den Lampen.');
     // stopped before anything was tried: there is no best try
@@ -366,6 +380,11 @@ describe('Lampen-Abgleich: was dasteht', () => {
     const weak = say({ reached: false, delta: d(0.001, -1.3), limits: ['Dimmer'] });
     expect(weak).toMatch(/Farbe passt .* 1,3 EV dunkler als das Frontlicht/);
     expect(weak).not.toContain('Anschlag');
+    expect(weak).toContain('näher stellen');
+    // the dimmer is still half closed: something else went wrong, no lamp has to be moved
+    expect(say({ reached: false, delta: d(0.001, -1.3), full: false })).not.toContain('näher');
+    expect(say({ reached: false, delta: d(0.004, 0.33) }, { level: true })).toMatch(/fast angeglichen.*0,3 EV heller/);
+    expect(say({ reached: false, delta: d(0.004, 0.33) })).not.toContain('EV');
     expect(say({ reached: false, delta: d(0.03), limits: ['ColorRGB_B'] })).toMatch(/das Frontlicht ist nicht erreicht.*Am Anschlag: ColorRGB_B/);
     expect(say({ reached: false, delta: d(0.004) })).toContain('fast angeglichen');
     expect(say({ shift: 0.012 })).toContain('um Δu′v′ 0,012 daneben');
@@ -380,6 +399,7 @@ describe('Lampen-Abgleich: was dasteht', () => {
     expect(errorText(new LampError('no-response'), 'eos')).toContain('OSC RX');
     expect(errorText(new LampError('no-response'))).toBe('Die Lampen reagieren nicht.');
     expect(errorText(new LampError('stray', 0.62), 'ma3')).toContain('(62 %)');
+    expect(errorText(new LampError('unsteady'), 'ma3', true)).toMatch(/^Der Lichtmesser(?!.*Kamera)/);
     for (const code of ['dark', 'clipped', 'bright', 'no-picture', 'frozen', 'unsteady'] as const) expect(errorText(new LampError(code), 'eos')).toMatch(/^[A-ZÄÖÜ].*\.$/);
     for (const code of ['no-bridge', 'elsewhere', 'no-desk', 'protected', 'host', 'port', 'prefix', 'listen-port', 'protect']) expect(errorText(new DeskError('English sentence', code))).not.toMatch(/English|lm\./);
     expect(errorText(new DeskError('EHOSTUNREACH', 'send'))).toContain('EHOSTUNREACH');
@@ -402,6 +422,9 @@ describe('Lampen-Abgleich: Messfläche', () => {
   it('die Referenz gehört zu der Kamera, wie sie beim Messen eingestellt war', () => {
     const s = new Source('stream', 'Kamera 1', { transfer: 'sdr', colorspace: '709' }), was = stampOf(s);
     s.name = 'Kamera links';
+    expect(stampOf(s)).toBe(was);
+    // the menus write what was the default before
+    s.settings.decodeMatrix = 'auto'; s.settings.decodeRange = 'auto';
     expect(stampOf(s)).toBe(was);
     s.settings.transfer = 'slog3';
     expect(stampOf(s)).not.toBe(was);

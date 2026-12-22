@@ -31,7 +31,7 @@ class Refused extends Error {}
 
 const SIM = 'sim', METER = 'meter';
 /** from this signal on many cameras compress the colours (knee) */
-const HOT = 0.82;
+const HOT = 0.78;
 /** ms for which Color Match stays locked where Stop has just been: a second press is not a new start */
 const REST_MS = 800;
 const tone = (duv: number): 'ok' | 'warn' | 'bad' => (duv <= TOL ? 'ok' : duv <= ALMOST ? 'warn' : 'bad');
@@ -157,7 +157,7 @@ export function openLampMatch(host: LampMatchHost, command = false) {
   const status = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' });
   const live = h('div', { class: 'lm-live' }), result = h('div', { class: 'cm-kpis' }), list = h('div', { class: 'lm-list' }), logBox = h('div', { class: 'lm-log' });
   const say = (text: string) => { status.textContent = text; };
-  const why = (e: unknown) => errorText(e, via === SIM ? null : cfg.desk);
+  const why = (e: unknown) => errorText(e, via === SIM ? null : cfg.desk, via === METER);
   /** started from the desk, the result shows there too; without a grandMA3 the bridge drops it */
   const tellDesk = (text: string) => { if (via !== SIM && connected()) void deskApi(host.bridgeHttp(), 'say', { text }).catch(() => {}); };
 

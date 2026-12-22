@@ -19,7 +19,7 @@ Besides the main window, more windows of the app can be connected to one bridge 
 
 ## Access
 
-- Without a token, only from `127.0.0.1` / `::1`.
+- Without a token, only from `127.0.0.1` / `::1`, and the address called must be `localhost`, `127.0.0.1` or `[::1]`. Names of your own in the hosts file and proxies need a token.
 - With a token, anyone who sends it: `Authorization: Bearer <token>` or `?token=<token>`. Set the token with `LZS_CONTROL_TOKEN=<token>` (desktop app and `npm start`) or `--control-token <token>`. For Companion on another computer to reach the bridge at all, it must also listen on the network: `LZS_HOST=0.0.0.0` (app) or `--host 0.0.0.0`.
 - Web pages of a foreign origin are rejected (origin check, `application/json` only).
 
@@ -49,7 +49,7 @@ Every command is a JSON object with `cmd`. Panels, sources, presets and scenes c
 | `qc.clear` | – (clear the QC log; state `qc`: `active`, `total`, `last`) |
 | `light.reference` | – (match lamps: measure the front light as the reference, with the settings of the dialog). Answers when it is done, usually after 2 s, at most after about 7 s (with a light meter later) |
 | `light.match` | `fixtures` optional (`101 Thru 104 + 110`; without = as in the dialog): match the lamps to the reference; if nobody measured one, to the white of the camera. Answers as soon as it runs, progress is in `state.lampMatch` |
-| `light.stop` | – (stop, the best try stays). Without `window` it goes to all main windows; the two above go to the one with a running match |
+| `light.stop` | – (stop, the best try stays). Without `window` it goes to all windows; the two above go to the one with a running match, otherwise to the one with the dialog open, and take the camera and measuring area last chosen at the computer |
 | `roi.clear` | `source` optional (without = all): delete measuring frame and measuring point |
 | `pattern.select` | `pattern` (id or name), `source` optional (otherwise the first test pattern source) |
 | `pattern.next`, `pattern.prev` | `source` optional |
@@ -95,7 +95,7 @@ Answer: `{ ok, result?, error?, state }`. `error` is an English text naming the 
   "audio": { "source": "Camera 1", "momentary": -22.8, "shortTerm": -23.1, "integrated": -23.0, "lra": 4.2, "maxTP": -2.1,
              "paused": false, "seconds": 312, "avOffsetMs": 12.5, "ident": "EBU stereo ident (R 49)", "identProblems": [] },
   "generator": { "running": false, "signal": "sine", "level": -18, "freq": 1000, "channels": 2 },
-  "lampMatch": { "running": false, "reference": "Camera 1", "fixtures": "101 Thru 104", "tries": 7, "duv": 0.0011, "reached": true },
+  "lampMatch": { "open": true, "running": false, "reference": "Camera 1, 02:05 PM", "fixtures": "101 Thru 104", "tries": 7, "duv": 0.0011, "reached": true },
   "light": { "target": { "schema": "lz-scopes.light-target/1", "label": "Key", "place": "Stage left", "note": "", "time": "2026-11-24T10:00:00.000Z", "device": "LM3",
              "lux": 1200, "quantity": "lx", "ev100": 8.91, "x": 0.4232, "y": 0.3990, "u": 0.2435, "v": 0.5165, "cct": 3200, "duv": 0 },
              "latest": { "…": "same fields, without label/place/note" }, "delta": { "duv": 0.0042, "cct": 180, "duvDiff": 0.0011, "ev": -0.35 }, "points": 12 },
@@ -108,6 +108,8 @@ Answer: `{ ok, result?, error?, state }`. `error` is an English text naming the 
 ```
 
 Names (sources, scenes, patterns, ident) appear as they are shown in the app; user-defined names stay as entered.
+
+`lampMatch` (match lamps) is `null` until the dialog was open in this window for the first time. `reference` is a text for display, not a key.
 
 `outside` is the share of the active source outside the target gamut of an open CIE panel (#181; `null` without such a panel), `far` the part clearly outside – the same rule as the gamut warning in the picture. `clip`, `yMin`, `yMax` are percentages (to 0.1) of the active source – the source shown by most visible panels. Without statistics they are `null`. `audio` refers to the active source with audio (otherwise the first one with audio); values in LUFS/LU/dBTP rounded to 0.1, `avOffsetMs` according to ITU-R BT.1359-1 (+ = audio ahead of picture), `null` without a reading. Long-run history (#236): `avMeanMs`, `avMinMs`, `avMaxMs`, `avDriftMsPerHour` (least-squares slope over the last hour, `null` before 2 min and 10 pairs), `avPairs`, `avBeyondDetect`/`avBeyondAccept` (pairs beyond the BT.1359-1 limits), `avSince` (ms since epoch). `nonPcm` lists SMPTE ST 337 data found in channel pairs (#234): `pair` (1 = channels 1/2), `type` (ST 338 name, e.g. Dolby E), `dataType`, `bits`, `stream`, and for AC-3/E-AC-3 `codec` (`E-AC-3 + JOC` for Dolby Atmos), `mode`, `dialnorm`, `objects` (JOC object count); for Dolby E `dolbyE` (`programs` e.g. `5.1+2`, `config`, `channels`, `fps`); `sadm` an S-ADM summary found in the pair (ST 2116, heuristic). `audio.sadm` is the S-ADM summary from 2110-41 Fast Metadata of the same `st2110:` service (`programmes`, `objects`, `channels` by typeDefinition, `frameType`). Sources `dolbye:<pair>:<16|20|24>` are Dolby E programs decoded by the bridge; the browser uploads the pair on the same socket (binary s16le/s24le). `layoutName` is the last loaded layout configuration or the label of the preset. `light` (#184) is the light measurement: `target` the point remembered as target (★ in the light meter; `null` without one), `latest` the latest reading of the active meter, `delta` the latest reading minus the target (Δu′v′ CIE 1976, ΔCCT K, ΔDuv, brightness in EV). `ev100` is EV at ISO 100 with the incident-light constant C = 250 (flat receptor, ISO 2720). Other tools (light-planner for fixtures, camera-bridge for camera paint) read the target here; the copied/saved target JSON in the app has the same fields plus the spectrum of spectrometer readings.
 

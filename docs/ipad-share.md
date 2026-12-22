@@ -53,7 +53,8 @@ Remote control and the picture go through the control API and therefore count as
 
 ## Limits
 
-- Tested with unit tests (`test/tablet.test.ts`) and with the desktop app and a second browser window in the place of the iPad (`e2e/share.spec.ts`). **Not yet tested with a real iPad.**
+- Tested with unit tests (`test/tablet.test.ts`) and with the desktop app and a second browser window in the place of the iPad (`e2e/share.spec.ts`). All three jobs were opened in Safari in the iPad simulator (iPadOS 27.3). **Not yet tested with a real iPad over Wi-Fi.**
+- **A computer without a graphics card** (virtual machine, remote desktop) renders “Picture with overlays” very slowly: measured on a test server, one picture every 4 s with a single panel in the main window and every 5 to 20 s with six. Fewer panels on the computer make it faster.
 - **Second screen and capture cards:** a DeckLink or AJA card can be opened by one window only. If the computer is already showing it, use “Picture with overlays”.
 - **Sources that live in the computer's own window** (webcam, screen capture, a file from the disk) cannot be handed to the second screen. “Picture with overlays” shows them.
 - The second screen itself cannot use the iPad's camera, microphone or a capture card on the iPad: Safari allows that only over `https://`, and an address in the local network has no certificate.

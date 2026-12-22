@@ -53,7 +53,8 @@ Fernbedienung und Bild laufen über die Control-API und zählen damit zu den Pro
 
 ## Grenzen
 
-- Geprüft mit Unit-Tests (`test/tablet.test.ts`) und mit der Desktop-App und einem zweiten Browserfenster anstelle des iPads (`e2e/share.spec.ts`). **Noch nicht mit einem echten iPad geprüft.**
+- Geprüft mit Unit-Tests (`test/tablet.test.ts`) und mit der Desktop-App und einem zweiten Browserfenster anstelle des iPads (`e2e/share.spec.ts`). Alle drei Aufgaben liefen in Safari im iPad-Simulator (iPadOS 27.3). **Noch nicht mit einem echten iPad über WLAN geprüft.**
+- **Ein Rechner ohne Grafikkarte** (virtuelle Maschine, Fernzugriff) rechnet „Bild mit Overlays“ sehr langsam: gemessen auf einem Testserver alle 4 s ein Bild bei einem Panel im Hauptfenster, alle 5 bis 20 s bei sechs. Weniger Panels am Rechner machen es schneller.
 - **Zweiter Bildschirm und Capture-Karten:** Eine DeckLink- oder AJA-Karte lässt sich nur in einem Fenster öffnen. Zeigt der Rechner sie schon, „Bild mit Overlays“ nehmen.
 - **Quellen, die nur im Fenster des Rechners leben** (Webcam, Bildschirmaufnahme, eine Datei von der Platte), lassen sich nicht an den zweiten Bildschirm geben. „Bild mit Overlays“ zeigt sie.
 - Der zweite Bildschirm selbst kann Kamera, Mikrofon oder eine Capture-Karte am iPad nicht nutzen: Safari erlaubt das nur über `https://`, und eine Adresse im lokalen Netz hat kein Zertifikat.

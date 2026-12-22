@@ -52,7 +52,7 @@ const k = (s: string) => t(`shsim.${s}` as Key);
 // ------------------------------------------------------------------ state
 
 let progress = loadProgress();
-let ex: Exercise = LEVELS[0];
+let ex: Exercise = LEVELS[0], opened = false;
 let controls: Controls = { ...ex.start };
 let view: View = 'cam2', scope: ScopeKind = 'wave', loupe = false, ghost = false, wipe = 0.5;
 /** The two devices of the control room: what is on air and where the pictures go. */
@@ -471,6 +471,7 @@ function open(id: string) {
   cancelAnimationFrame(anim); anim = 0;
   live = null;
   ex = id === 'free' ? freeExercise(free.seed, free.camera, free.scene) : levelById(id) ?? LEVELS[0];
+  opened = true;
   controls = { ...ex.start };
   hintsShown = 0; solutionShown = false; result = null;
   view = 'cam2'; scope = ex.scope; ghost = ex.ghost; loupe = !!ex.loupe;
@@ -654,7 +655,14 @@ function invalidate() { if (!pending) pending = requestAnimationFrame(() => { pe
 
 function render() {
   const s = sceneOf(ex.scene), key = `${ex.scene}:${ex.refKnee}`;
-  if (!s) return; // the pictures are still loading
+  if (!opened) return; // nothing chosen yet: exercise 1 must not flash up before the one in the address
+  if (!s) {
+    // the pictures are still loading: black, not the picture of the exercise before
+    for (const p of [px1, px2]) new Uint32Array(p.buffer).fill(0xff000000);
+    refKey = '';
+    show(px2);
+    return;
+  }
   const moving = run()?.focus;
   if (moving) {
     // camera 1 stands next to camera 2 and is ridden right; where only the multiview shows it, every third picture is enough
@@ -671,6 +679,11 @@ function render() {
     for (let y = 0; y < H; y++) shown.set(px1.subarray(y * W * 4, y * W * 4 + n), y * W * 4);
     out = shown;
   }
+  show(out);
+}
+
+/** Puts the finished picture on the page or on the screens of the room, with its scope. */
+function show(out: Uint8ClampedArray) {
   if (in3d) { if (world) renderRoom(out); return; }
   picture.getContext('2d')!.putImageData(new ImageData(out as Uint8ClampedArray<ArrayBuffer>, W, H), 0, 0);
   drawScope(scopeCanvas, out, W, H, { kind: scope, loupe, ghost: ghost && view !== 'cam1' ? px1 : null, focus: focusRects() });

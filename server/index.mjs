@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { FrameAssembler } from './frames.mjs';
 import { cropFilter, cropPixels as tileCropPixels, parseCrop, parseTiles, tileGraph, tileMagic, tileOutputArgs } from './tiles.mjs';
-import { BRIDGE_COMMANDS, COMMANDS, controlAccess, isLoopback as isLoopbackAddr, validateCommand } from './control.mjs';
+import { BRIDGE_COMMANDS, COMMANDS, controlAccess, isLoopback as isLoopbackAddr, isLoopbackHost, validateCommand } from './control.mjs';
 import { applyDecodeOverride, deviceInputArgs, deviceOptions, formatListArgs, parseDeviceUrl, parseFormatList, pickPixfmt } from './devices.mjs';
 import { ristInput, ristCounters } from './rist.mjs';
 import { sendNdi } from './ndi-output.mjs';
@@ -53,6 +53,7 @@ import { startOwnRtp } from './rtsp.mjs';
 import { announce } from './bonjour.mjs';
 import { cameraBridges } from './cameraBridges.mjs';
 import { CompanionRegistry, companionHttp } from './companionApi.mjs';
+import { fixturesText, parseFixtures } from './lightcmd.mjs';
 import { LightDesk, lightdeskHttp } from './lightdesk.mjs';
 import { recordRoots, freeBytes } from './record.mjs';
 import { StreamRecorder, handleUploadSocket } from './recorder.mjs';
@@ -1399,15 +1400,20 @@ let ST2110 = null;
 let COMPANION = null;
 /** lighting desk of the lamp colour match; a trigger from it goes to the main window like a control command */
 let LIGHTDESK = null;
+/** <configDir>/lightdesk.json: the connection is taken up again at the next start */
+let LIGHTDESK_FILE = '';
 const lightDesk = () => (LIGHTDESK ??= new LightDesk({
+  file: LIGHTDESK_FILE,
   onCommand: async (raw) => {
     const lock = sperre('abgleich'), v = validateCommand(raw);
     if (lock) throw new Error(lock.message);
     if (!v.ok) throw new Error(v.error);
-    const r = await sendToApp(v.command);
+    const r = await commandApp(v.command);
     if (!r.ok) throw new Error(r.error);
   },
 }));
+/** The app quits in the middle of a lamp match: a promise until the lamps are back, null when there is nothing to do. */
+export const releaseLamps = () => (LIGHTDESK?.back.size ? LIGHTDESK.restore() : null);
 const companion = () => (COMPANION ??= new CompanionRegistry({}));
 // module processes never outlive LZ Scopes
 process.once('exit', () => { for (const it of COMPANION?.items.values() ?? []) it.conn.child?.kill(); });
@@ -1658,7 +1664,7 @@ const server = createServer((req, res) => {
   const proLock = sperre(proArea);
   if (proLock) { res.writeHead(403, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); return res.end(JSON.stringify({ ok: false, error: proLock.message, code: proLock.code, params: proLock.params })); }
   if (path === '/api/companion' || path.startsWith('/api/companion/')) return companionHttp(companion(), accessProblem)(req, res, path);
-  if (path === '/api/lightdesk' || path.startsWith('/api/lightdesk/')) return lightdeskHttp(lightDesk(), accessProblem)(req, res, path);
+  if (path === '/api/lightdesk' || path.startsWith('/api/lightdesk/')) return lightdeskHttp(lightDesk(), (r) => (localApp(r) ? null : accessProblem(r)))(req, res, path);
   if (path === '/api/camera-bridges') {
     // LZ Camera Bridges found via DNS-SD (server/cameraBridges.mjs) – names and addresses only
     return cameraBridges().then((list) => { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(list)); });
@@ -2039,18 +2045,37 @@ const accessProblem = (req) => controlAccess({
   origin: req.headers.origin, host: req.headers.host,
 });
 
+/**
+ * The app on this computer, which has no token to show. What a proxy on this computer passes on comes
+ * from somewhere else.
+ */
+const localApp = (req) => isLoopbackHost(req.headers.host)
+  && !req.headers['x-forwarded-for'] && !req.headers.forwarded
+  && !controlAccess({ remote: req.socket.remoteAddress, origin: req.headers.origin, host: req.headers.host });
+
 /** Window name of an app connection ('' = the main window); set when it connects (/control?role=app&window=name). */
 const windowOf = (ws) => ws.windowName ?? '';
-/** The window a command goes to: the named one, or without a name the most recent main window (#238). */
-function targetWindow(win = '') {
+const matching = (ws) => !!states.get(ws)?.lampMatch?.running;
+/** fixtures a window is matching, written as in LightDesk.back */
+const matchedBy = (ws) => { const r = matching(ws) && parseFixtures(states.get(ws).lampMatch.fixtures); return r ? fixturesText(r) : ''; };
+/**
+ * The window a command goes to: the named one, or without a name the most recent main window (#238).
+ * light.*: the one with a running lamp match, whatever its name, then the one with the dialog open.
+ */
+function targetWindow(win = '', cmd = '') {
   const all = [...appClients].filter((w) => windowOf(w) === win);
-  return all[all.length - 1] ?? null;
+  const lamps = !win && cmd.startsWith('light.') ? [...appClients].find(matching) ?? all.findLast((w) => states.get(w)?.lampMatch?.open) : null;
+  return lamps ?? all.at(-1) ?? null;
 }
+/** ms until a window has to answer; measuring the front light waits for calm light and for slow light meters */
+const ANSWER_MS = { 'light.reference': 70_000, 'light.match': 15_000 };
 const windowNames = () => [...new Set([...appClients].map(windowOf).filter(Boolean))];
 
 /** Forward a validated command to a window of the app (default: the main window); resolves with its reply. */
-export function sendToApp(command, timeoutMs = 4000, win = '') {
-  const app = targetWindow(win);
+export function sendToApp(command, timeoutMs = ANSWER_MS[command.cmd] ?? 4000, win = '') {
+  const app = targetWindow(win, command.cmd);
+  // Stop goes to every window, so that it never misses the one with the match
+  if (command.cmd === 'light.stop' && !win) for (const w of appClients) if (w !== app) w.send(JSON.stringify({ type: 'command', id: `c${++seq}`, command }));
   if (!app) return Promise.resolve({ ok: false, status: win ? 404 : 503, error: win ? `No LZ Scopes window "${win}" connected (open the app with ?window=${win})` : 'No LZ Scopes main window connected' });
   const id = `c${++seq}`;
   return new Promise((ok) => {
@@ -2058,6 +2083,13 @@ export function sendToApp(command, timeoutMs = 4000, win = '') {
     pending.set(id, (reply) => { clearTimeout(timer); ok(reply); });
     app.send(JSON.stringify({ type: 'command', id, command }));
   });
+}
+
+/** … and Stop reaches the lamps in any case: a window that hangs cannot put them back. */
+async function commandApp(command, win = '') {
+  const reply = await sendToApp(command, undefined, win);
+  if (command.cmd === 'light.stop' && !reply.ok && (!win || reply.status === 504)) await LIGHTDESK?.restore();
+  return reply;
 }
 
 async function runControl(raw) {
@@ -2074,7 +2106,7 @@ async function runControl(raw) {
   }
   // `window` picks the target window of the app and is not part of the command the window sees
   const { window: win = '', ...command } = v.command;
-  const reply = await sendToApp(command, 4000, win);
+  const reply = await commandApp(command, win);
   const state = win ? states.get(targetWindow(win)) ?? null : controlState();
   return { status: reply.ok ? 200 : reply.status ?? 422, body: { ok: reply.ok, ...(reply.error ? { error: reply.error } : {}), ...(reply.result !== undefined ? { result: reply.result } : {}), state, ...(win ? { window: win } : {}) } };
 }
@@ -2124,6 +2156,9 @@ ctlWss.on('connection', (ws, req) => {
       else if (m.type === 'result' && pending.has(m.id)) { const done = pending.get(m.id); pending.delete(m.id); done(m); }
     });
     ws.on('close', () => {
+      // A page that is gone (closed, reloaded, crashed) cannot put its lamps back. One that only lost
+      // this connection is here again by then (src/remote.ts) and says that it goes on matching.
+      setTimeout(() => { for (const g of LIGHTDESK?.back.keys() ?? []) if (![...appClients].some((w) => matchedBy(w) === g)) void LIGHTDESK.restore(g); }, 3000);
       appClients.delete(ws); states.delete(ws);
       if (![...appClients].some((c) => !windowOf(c)) && !ws.windowName) { appState = null; broadcast({ type: 'connected', connected: false }); }
     });
@@ -2237,15 +2272,19 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
   OPS.on(applyOps);
   if (configDir && !ST2110) ST2110 = hookSt2110(new St2110Service({ dir: join(configDir, 'st2110') }));
   LIZENZ_DIR = configDir;
+  if (configDir) LIGHTDESK_FILE = join(configDir, 'lightdesk.json');
   if (configDir && !COMPANION) COMPANION = new CompanionRegistry({ configDir, modulesDir: process.env.LZS_COMPANION_MODULES || undefined });
   DEV = dev;
   LISTEN_HOST = host;
   return new Promise((ok, fail) => {
-    server.once('error', fail);
-    server.listen(port, host, async () => {
+    // a port in use: without this the next attempt would run it a second time
+    server.once('error', (e) => { server.off('listening', up); fail(e); });
+    server.listen(port, host, up);
+    async function up() {
       const p = server.address().port;
       // licence file of this bridge (<configDir>/lizenz.lzlizenz) and LZ_LIZENZPFLICHT
       await ladeLizenz(configDir).catch((e) => console.warn(`licence not read: ${e.message}`));
+      if (LIGHTDESK_FILE && !sperre('abgleich')) void lightDesk().resume();
       // the iPhone/iPad app finds a bridge that listens on the network via Bonjour (server/bonjour.mjs)
       const mdns = await announce({ port: p, host });
       applyOps();
@@ -2261,11 +2300,16 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
         // open sockets end too, and with them their ffmpeg processes (stream, playback, recording)
         for (const w of [wss, outWss, clockWss, meterWss, uploadWss, ctlWss]) for (const c of w.clients) c.terminate();
       } });
-    });
+    }
   });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // ended in the middle of a lamp match: the lamps come back first (the desktop app: electron/main.cjs)
+  for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.once(sig, () => {
+    stopStreamProcesses();
+    void Promise.race([releaseLamps(), new Promise((ok) => { setTimeout(ok, 1000); })]).then(() => process.exit(code));
+  });
   const port = Number(arg('port', process.env.PORT ?? 4192)), host = arg('host', process.env.HOST ?? '127.0.0.1');
   const allowOrigins = args.flatMap((a, i) => (a === '--allow-origin' && args[i + 1] ? [args[i + 1]] : []));
   // --media-file <file>: release a file as the input `file:<name>` (the desktop app does this

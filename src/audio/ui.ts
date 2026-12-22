@@ -19,6 +19,7 @@ import { avCalibration, calibratedLead, onAvCalibration, setAvCalibration } from
 import { monitorSink } from '../sources';
 import { lang, t } from '../i18n';
 import { button, checkbox, download, field, filePicker, h, hint, numberInput, row, select, textInput, type Kid } from '../ui';
+import { dolbyEPairs } from './dolbyeLink';
 
 
 // ---------------------------------------------------------------- generator
@@ -256,8 +257,8 @@ export function audioRow(s: Source, rerender: () => void): Node | null {
     s.canMonitor && button('🎧', () => { s.setMonitor(!s.monitoring); rerender(); }, { small: true, pressed: s.monitoring, title: s.kind === 'stream' ? t('audio.row.monitorStream') : t('audio.row.monitorDefault') }),
   )];
   // Dolby E in a pair of a bridge source: decode its programs through the bridge (#234)
-  if (s.kind === 'stream' && dolbyEDecoder) {
-    const de = a.s337.result(a.fs).filter((b) => b.dataType === 28);
+  if (dolbyEDecoder) {
+    const de = dolbyEPairs(s);
     if (de.length) rows.push(row(...de.map((b) => button(t('audio.row.decodeDolbyE', { pair: `${b.pair * 2 + 1}/${b.pair * 2 + 2}`, programs: b.dolbyE?.programs ?? '?' }),
       () => dolbyEDecoder?.(s, b.pair, b.bits, b.dolbyE?.programs ?? ''), { small: true, title: t('audio.row.decodeDolbyETitle') }))));
   }

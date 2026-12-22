@@ -43,6 +43,8 @@ import stagePano from './assets/stage.webp?url';
 declare const __SIM_STANDALONE__: boolean | undefined;
 const STANDALONE = typeof __SIM_STANDALONE__ !== 'undefined' && __SIM_STANDALONE__;
 const APP_URL = STANDALONE ? 'https://larszu.github.io/lz-scopes/' : './index.html';
+// The laptop has a name of its own on the bridge: commands from Companion or a lighting desk are for the main window.
+const LAPTOP_URL = STANDALONE ? APP_URL : `${APP_URL}?window=simulator`;
 
 type View = 'cam1' | 'cam2' | 'split';
 const k = (s: string) => t(`shsim.${s}` as Key);
@@ -145,14 +147,14 @@ const cross = h('div', { class: 'cross', 'aria-hidden': 'true', hidden: true }),
 // the published one. Nothing is loaded before the lid is opened.
 
 const appFrame = h('iframe', { class: 'lapframe', title: 'LZ Scopes' }) as HTMLIFrameElement;
-const appLoad = button(k('lap.load'), () => { appFrame.src = APP_URL; appBox.classList.add('loaded'); }, { variant: 'primary' });
+const appLoad = button(k('lap.load'), () => { appFrame.src = LAPTOP_URL; appBox.classList.add('loaded'); }, { variant: 'primary' });
 const appBox = h('div', { class: 'lapbox', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': k('lap.open') },
   h('div', { class: 'lapbar' },
     h('b', null, 'LZ Scopes'), h('span', null, STANDALONE ? k('lap.offline') : k('lap.note')), h('span', { class: 'spacer' }),
     button(k('lap.close'), () => closeApp(), { attrs: { 'data-act': 'lap-close' } })),
   h('div', { class: 'lapscreen' }, STANDALONE ? appLoad : null, appFrame));
 function openApp() {
-  if (!STANDALONE && !appFrame.src) { appFrame.src = APP_URL; appBox.classList.add('loaded'); }
+  if (!STANDALONE && !appFrame.src) { appFrame.src = LAPTOP_URL; appBox.classList.add('loaded'); }
   appBox.hidden = false;
   if (pilot.on) pilot.stop();
   world?.hold(true);

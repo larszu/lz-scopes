@@ -20,6 +20,7 @@ import lut from './de/lut';
 import main from './de/main';
 import match from './de/match';
 import colormatch from './de/colormatch';
+import lightmatch from './de/lightmatch';
 import menu from './de/menu';
 import output from './de/output';
 import panel from './de/panel';
@@ -69,6 +70,7 @@ export const de: Record<Key, Msg> = {
   ...main,
   ...match,
   ...colormatch,
+  ...lightmatch,
   ...menu,
   ...output,
   ...panel,

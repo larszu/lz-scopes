@@ -47,6 +47,9 @@ Every command is a JSON object with `cmd`. Panels, sources, presets and scenes c
 | `panel.maximize` | `panel`, `mode` `toggle`\|`on`\|`off`; `off` without `panel` = restore |
 | `freeze` | `mode` `toggle`\|`on`\|`off`; all sources at the same moment of the scene (measured latency taken out) |
 | `qc.clear` | – (clear the QC log; state `qc`: `active`, `total`, `last`) |
+| `light.reference` | – (match lamps: measure the reference light with the settings of the dialog) |
+| `light.match` | `fixtures` optional (`101 Thru 104 + 110`; without = as in the dialog): match the lamps to the reference. Answers at once, progress is in `state.lampMatch` |
+| `light.stop` | – (stop, the best try stays) |
 | `roi.clear` | `source` optional (without = all): delete measuring frame and measuring point |
 | `pattern.select` | `pattern` (id or name), `source` optional (otherwise the first test pattern source) |
 | `pattern.next`, `pattern.prev` | `source` optional |
@@ -92,6 +95,7 @@ Answer: `{ ok, result?, error?, state }`. `error` is an English text naming the 
   "audio": { "source": "Camera 1", "momentary": -22.8, "shortTerm": -23.1, "integrated": -23.0, "lra": 4.2, "maxTP": -2.1,
              "paused": false, "seconds": 312, "avOffsetMs": 12.5, "ident": "EBU stereo ident (R 49)", "identProblems": [] },
   "generator": { "running": false, "signal": "sine", "level": -18, "freq": 1000, "channels": 2 },
+  "lampMatch": { "running": false, "reference": "Camera 1", "fixtures": "101 Thru 104", "tries": 7, "duv": 0.0011, "reached": true },
   "light": { "target": { "schema": "lz-scopes.light-target/1", "label": "Key", "place": "Stage left", "note": "", "time": "2026-11-24T10:00:00.000Z", "device": "LM3",
              "lux": 1200, "quantity": "lx", "ev100": 8.91, "x": 0.4232, "y": 0.3990, "u": 0.2435, "v": 0.5165, "cct": 3200, "duv": 0 },
              "latest": { "…": "same fields, without label/place/note" }, "delta": { "duv": 0.0042, "cct": 180, "duvDiff": 0.0011, "ev": -0.35 }, "points": 12 },

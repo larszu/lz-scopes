@@ -7,9 +7,9 @@ import json, sys
 FILES = {x['path'] for x in json.load(open(sys.argv[1]))['tree'] if x['type'] == 'blob'}
 BASE = 'https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/master/'
 AVATARS = {
-    'playerM': 'Adults/Male_Adult_20', 'playerF': 'Adults/Female_Adult_08', 'director': 'Adults/Female_Adult_14', 'sound': 'Adults/Male_Adult_09',
+    'playerM': 'Adults/Male_Adult_20', 'playerF': 'Adults/Female_Adult_12', 'director': 'Adults/Female_Adult_14', 'sound': 'Adults/Male_Adult_09',
     'presenter': 'Professions/Business_Female_02', 'guest': 'Adults/Male_Adult_08', 'floorManager': 'Adults/Male_Adult_12',
-    'operator1': 'Adults/Male_Adult_11', 'operator2': 'Adults/Female_Adult_12', 'operator3': 'Adults/Male_Adult_04'}
+    'operator1': 'Adults/Male_Adult_11', 'operator2': 'Adults/Female_Adult_08', 'operator3': 'Adults/Male_Adult_04'}
 CLIPS = '''idle_neutral_01 idle_breathe_01 idle_look_around_01 walk_neutral run_neutral sit_table_idle_neutral_01 sit_chair_idle_neutral_01
 sit_table_idle_look_around gestic_talk_neutral_01 gestic_talk_neutral_03 gestic_talk_relaxed_01 gestic_listen_neutral_01 gestic_listen_accept_01 moderate_01
 work_table work_mid claphands_01 wave_01 gestic_presentation_left_01 crouch_idle hold_bag_idle hold_bag_idle_01'''.split()

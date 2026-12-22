@@ -5,6 +5,7 @@ import { Color, HemisphereLight, Mesh, NeutralToneMapping, PMREMGenerator, Persp
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { t, type Key } from '../i18n';
 import { h } from '../ui/dom';
+import { dimDecor, plainLight } from './plain';
 import { CAMS, CREW_AT, FLOOR, LAYER, STATIONS, plugOf, type AreaId, type Block, type CamId, type Footage, type Hit, type MissionCard, type MissionRun, type Speaker, type StationId, type Store, type Touchable, type V3 } from './contract';
 import { createDevices } from './devices';
 import * as mx from './devices/mixer';
@@ -32,10 +33,11 @@ function load(): Saved {
 export interface GameOptions { app: LaptopOptions['app']; appUrl: string; flat: () => void; footage?: () => Promise<Footage | null>; concert?: () => Promise<Concert | null>; /** without a graphics chip: coarser and without shadows */ light?: boolean }
 
 export async function startGame(host: HTMLElement, opt: GameOptions) {
+  if (opt.light) plainLight();
   const saved = load(), save = () => { try { localStorage.setItem(SAVE, JSON.stringify(saved)); } catch { /* private mode */ } };
   const canvas = h('canvas', { class: 'view', tabindex: 0, role: 'application', 'aria-label': k('title') }), renderer = new WebGLRenderer({ canvas, antialias: !opt.light, alpha: true, powerPreference: 'high-performance' });
   renderer.toneMapping = NeutralToneMapping; renderer.shadowMap.enabled = !opt.light; renderer.setClearColor(0x000000, 1); const SHARP = opt.light ? 0.6 : Math.min(devicePixelRatio, 1.5); renderer.setPixelRatio(SHARP);
-  const scene = new Scene(), cam = new PerspectiveCamera(58, 1, 3, 3200), env = new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.background = new Color(0x020203); cam.layers.enable(LAYER.studio);
+  const scene = new Scene(), cam = new PerspectiveCamera(58, 1, 3, 3200), env = opt.light ? null : new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.background = new Color(0x020203); cam.layers.enable(LAYER.studio);
   const sound = createSound(); sound.muted = saved.muted; const s = newGame(), store: Store = { s, changed: (what, detail) => changed(what, detail) };
   const laptop = createLaptop({ app: opt.app, env }), hud = createHud(canvas, laptop.layer, {
     start: (id) => begin(id), go: () => { hud.close(); capture(); }, resume: () => { hud.close(); if (!station) capture(); }, menu: () => menu(), hint: () => hint(), place: (id) => sit(id), stand: () => stand(), use: () => use(),
@@ -46,7 +48,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   // ---------------------------------------------------------------- parts
   const people = await createPeople({ env }); hud.loading(0.45);
   const regie = createRegie({ people, env, sign: { air: k('air'), off: k('off') } }), studio = createStudio({ people, store, env }); hud.loading(0.7);
-  const devices = await createDevices(store, env), amb = new HemisphereLight(0xffffff, 0x8a8f98, 0.35); amb.layers.enable(LAYER.studio); scene.add(regie.root, studio.root, devices.root, laptop.root, amb);
+  const devices = await createDevices(store, env), amb = new HemisphereLight(0xffffff, 0x8a8f98, opt.light ? 4.2 : 0.35); amb.layers.enable(LAYER.studio); scene.add(regie.root, studio.root, devices.root, laptop.root, amb); if (opt.light) { dimDecor(scene); scene.add(new HemisphereLight(0xdfe8f2, 0x6a625a, 2)); }
   const footage = await (opt.footage?.() ?? Promise.resolve(null)).catch(() => null); let concert: Concert | null = null;
   const hall: Concert = { w: PLATE_W, h: PLATE_H, frame: (at) => concert?.frame(at) ?? null }; // it arrives later, the show starts without it
   const feeds = createFeeds({ renderer, scene, cams: studio.cams, footage, concert: hall, light: opt.light }); hud.loading(0.9);

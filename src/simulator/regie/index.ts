@@ -109,8 +109,8 @@ export function createRegie({ people, env = null, sign }: RegieOptions): Regie {
   }
   // light: warm pools on the desks, the cool light of the monitors, red at the door while on air
   const spot = (from: V3, to: V3, e: number, col: number, angle: number, shadow = false) => { const l = new SpotLight(col, 0, 620, angle, 0.85, 1.6); l.intensity = e * 1e4; l.position.set(...(from as [number, number, number])); l.target.position.set(...(to as [number, number, number])); if (shadow) { l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.camera.near = 20; l.shadow.camera.far = 420; l.shadow.bias = -0.0008; l.shadow.normalBias = 1; l.shadow.autoUpdate = true; } root.add(l, l.target); return l; };
-  spot([0, 186, 30], [0, DESK, -110], 0.55, 0xffdfba, 0.85); spot([0, 188, 210], [0, DESK, 90], 0.7, 0xffdcb4, 0.8, true); spot([-120, 186, 190], [-240, F, 60], 0.35, 0xffe6cc, 0.9); spot([200, 188, 160], [290, F, 250], 0.4, 0xffe0c0, 0.8);
-  const glow = new PointLight(0x9cc4ff, 9000, 520, 1.5); glow.position.set(0, 30, -215); root.add(glow); const red = new PointLight(0xff2a18, 0, 240, 1.8); red.position.set(X1 - 26, F + P.h + 8, 250); root.add(red);
+  spot([0, 186, 30], [0, DESK, -110], 0.55, 0xffdfba, 0.85); spot([0, 188, 210], [0, DESK, 90], 0.7, 0xffdcb4, 0.8, true); const decor = [spot([-120, 186, 190], [-240, F, 60], 0.35, 0xffe6cc, 0.9), spot([200, 188, 160], [290, F, 250], 0.4, 0xffe0c0, 0.8)];
+  const glow = new PointLight(0x9cc4ff, 9000, 520, 1.5); glow.position.set(0, 30, -215); root.add(glow); const red = new PointLight(0xff2a18, 0, 240, 1.8); red.position.set(X1 - 26, F + P.h + 8, 250); root.add(red); for (const l of [...decor, glow, red]) l.userData.decor = true;
 
   // crew
   const crew = { director: people.spawn('director'), sound: people.spawn('sound') }; for (const w of ['director', 'sound'] as const) { const { p, yaw } = CREW_AT[w]; crew[w].root.position.set(p[0], p[1], p[2]); crew[w].root.rotation.y = yaw; crew[w].pose('sit'); root.add(crew[w].root); }

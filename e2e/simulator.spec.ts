@@ -184,6 +184,7 @@ test('Showfile: MVR und Kameraliste laden, Lampen und Namen wirken, zurück zur 
 // ------------------------------------------------------------------ the game
 // CI draws it on the processor: few pictures a second, but the same rooms, devices and signals. So the tests wait for
 // states, never for a time, and read the state of the game from window.game. Everything is done with mouse and keys.
+test.describe.configure({ timeout: 300_000 });
 
 type Station = 'shading' | 'mixer' | 'router' | 'laptop' | 'wall';
 interface Game {
@@ -254,7 +255,7 @@ test('Spiel: der Blendenhebel fährt die Blende, ein Druck darauf legt die Kamer
   await ctx.close();
 });
 
-test('Spiel: Bildmischer schneidet und blendet, die Kreuzschiene schaltet erst mit TAKE', async ({ browser }) => {
+test('Spiel: Bildmischer schneidet und blendet', async ({ browser }) => {
   const ctx = await browser.newContext(small), page = await ctx.newPage(), errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await play(page, 'mixer'); await sit(page, 'mixer');
@@ -267,8 +268,14 @@ test('Spiel: Bildmischer schneidet und blendet, die Kreuzschiene schaltet erst m
   await press(page, 'mixer/fn:auto');
   await state(page, (g) => [g.s.mixer.pgm, g.s.mixer.pvw]).toEqual(['cam3', 'cam2']);
   await page.screenshot({ path: join(SHOTS, 'game-mixer.png') });
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
 
-  await sit(page, 'router');
+test('Spiel: die Kreuzschiene schaltet erst mit TAKE', async ({ browser }) => {
+  const ctx = await browser.newContext(small), page = await ctx.newPage(), errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await play(page, 'router'); await sit(page, 'router');
   const led = await page.evaluate(() => window.game!.s.router.out.led);
   await press(page, 'router/out:led'); await press(page, 'router/in:cam4');
   expect(await page.evaluate(() => window.game!.s.router.out.led)).toBe(led);

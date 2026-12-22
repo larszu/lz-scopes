@@ -113,6 +113,7 @@ export function createStudio({ people, store, env = null }: StudioOptions): Stud
     key: lamp([800, 330, -40], seat, 0.5, 0.7, true), fill: lamp([1330, 250, 40], seat, 0.55, 0.9), backL: lamp([760, 380, -700], [950, 30, -430], 0.35, 0.8), backR: lamp([1240, 380, -700], [1090, 30, -430], 0.35, 0.8),
     wood: lamp([800, 380, -280], [650, 60, -580], 0.62, 1), teal: lamp([1230, 390, -260], [1430, 50, -590], 0.6, 1), day: lamp([1470, 150, -640], [1080, 20, -420], 0.62, 1), floor: lamp([1010, 500, 80], [1010, -78, 60], 0.9, 1),
   };
+  for (const n of ['backL', 'backR', 'wood', 'teal', 'floor'] as const) rig[n].l.userData.decor = true;
   const set = (x: { l: SpotLight; full: number }, e: number, c: readonly [number, number, number]) => { x.l.intensity = x.full * e; x.l.color.setRGB(c[0], c[1], c[2]); };
 
   // cameras

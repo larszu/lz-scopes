@@ -40,15 +40,14 @@ export function setMessages(desk, fixtures, values, prefix = '') {
     if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100) throw new Error(`${k}: 0 … 100 %`);
   }
   if (desk === 'eos') {
-    const out = [];
-    for (const n of expand(ranges)) for (const [k, v] of list) out.push({ address: k === 'intens' ? `/eos/chan/${n}/intens` : `/eos/chan/${n}/param/${k}`, args: [round2(v)] });
-    return out;
+    // the address names the channel, no selection involved; all parameters of a channel in one message
+    const param = list.filter(([k]) => k !== 'intens'), level = list.find(([k]) => k === 'intens');
+    return expand(ranges).flatMap((n) => [
+      ...(param.length ? [{ address: `/eos/chan/${n}/param/${param.map(([k]) => k).join('/')}`, args: param.map(([, v]) => round2(v)) }] : []),
+      ...(level ? [{ address: `/eos/chan/${n}/intens`, args: [round2(level[1])] }] : []),
+    ]);
   }
-  const address = `${prefix ? `/${prefix}` : ''}/cmd`;
-  return [
-    { address, args: [`Fixture ${fixturesText(ranges)}`] },
-    ...list.map(([k, v]) => ({ address, args: [`Attribute "${k}" At Absolute PercentFine ${round2(v).toFixed(2)}`] })),
-  ];
+  return [ma3Line(prefix, ranges, list.map(([k, v]) => `Attribute "${k}" At Absolute PercentFine ${round2(v).toFixed(2)}`))];
 }
 
 /** Takes the attributes out of the grandMA3 programmer again: the look underneath comes back. */
@@ -57,9 +56,16 @@ export function releaseMessages(desk, fixtures, attributes, prefix = '') {
   const ranges = parseFixtures(fixtures);
   if (!ranges) throw new Error('fixtures: numbers and ranges, e.g. 101 Thru 104 + 110');
   if (!Array.isArray(attributes) || !attributes.length || attributes.length > 12 || !attributes.every((a) => typeof a === 'string' && ATTR.test(a))) throw new Error('attributes: 1 … 12 names');
-  const address = `${prefix ? `/${prefix}` : ''}/cmd`;
-  return [{ address, args: [`Fixture ${fixturesText(ranges)}`] }, ...attributes.map((a) => ({ address, args: [`Off Attribute "${a}"`] }))];
+  return [ma3Line(prefix, ranges, attributes.map((a) => `Off Attribute "${a}"`))];
 }
+
+/**
+ * On a grandMA3 attribute commands act on whatever is selected at that moment. Selection and
+ * values therefore go in one command line, in one packet: nobody can select something else in
+ * between, and no lost packet can separate them. ClearSelection comes first, so that wrong fixture
+ * numbers leave nothing selected instead of the lamps selected before (perhaps the key light).
+ */
+const ma3Line = (prefix, ranges, commands) => ({ address: `${prefix ? `/${prefix}` : ''}/cmd`, args: [['ClearSelection', `Fixture ${fixturesText(ranges)}`, ...commands].join('; ')] });
 
 const round2 = (v) => Math.round(v * 100) / 100;
 function expand(ranges) {

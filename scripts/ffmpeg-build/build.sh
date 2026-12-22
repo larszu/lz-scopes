@@ -222,7 +222,7 @@ if [[ $TARGET == darwin-* ]]; then
   echo 'void lzs_empty(void){}' | $CC -x c -c - -o "$WORK/empty.o"
   ar rc "$PREFIX/lib/libstdc++.a" "$WORK/empty.o" && FF_ARGS+=(--extra-libs=-lc++)
 fi
-if [[ $TARGET == win32-x64 || $TARGET == linux-x64 ]]; then
+if [[ $TARGET == win32-x64 || $TARGET == linux-* ]]; then
   d=$(unpack nv-codec-headers)
   make -C "$WORK/build/$d" PREFIX="$PREFIX" install
   FF_ARGS+=(--enable-ffnvcodec --enable-nvenc)

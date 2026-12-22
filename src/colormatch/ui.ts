@@ -17,6 +17,7 @@ import { type ChartDef, type ChartId, type ChartSpec } from './charts';
 import { USER_PREFIX, addUserChart, allChartSpecs, chartDef, chartToJson, parseChartJson, removeUserChart } from './chartImport';
 import { detectChart } from './detect';
 import { toFractions } from '../match/chart';
+import { blackmagicTips } from './tips';
 import { defaultCorners, measureChart, summary, type Patches } from './measure';
 import { runMatch, type MatchCamera, type Stage, type Values } from './engine';
 import { BmdRestCamera, BridgeCamera, DesktopViscaTransport, PanasonicCamera, SonyCgiCamera, GuideCamera, GUIDE_PARAMS, ViscaIpCamera, viscaAvailable, type GuideChange } from './adapters';
@@ -243,6 +244,6 @@ export function openColorMatch(host: ColorMatchHost) {
   openModal({
     title: t('cm.title'), size: 'lg', cls: 'colormatch', sticky: true,
     onClose: () => running?.abort(),
-    body: [hint(t('cm.intro')), h('div', { class: 'cm-grid' }, left, right), h('h3', { class: 'kicker' }, t('cm.fields')), kpis, fields],
+    body: [hint(t('cm.intro')), blackmagicTips(), h('div', { class: 'cm-grid' }, left, right), h('h3', { class: 'kicker' }, t('cm.fields')), kpis, fields],
   });
 }

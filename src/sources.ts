@@ -39,7 +39,7 @@ export type SourceKind = 'stream' | 'webcam' | 'screen' | 'file' | 'pattern' | '
  */
 export interface AudioInput { mode: 'device' | 'file' | 'generator' | 'bridge'; deviceId: string; bridgeUrl?: string }
 
-export interface AudioStreamInfo { sampleRate: number; channels: number; format: string; layout?: string; codec?: string }
+export interface AudioStreamInfo { sampleRate: number; channels: number; format: string; layout?: string; codec?: string; track?: string; groups?: { id: string; channels: number }[] }
 
 export interface SourceSettings {
   transfer: 'auto' | Transfer;
@@ -61,6 +61,8 @@ export interface SourceSettings {
   audio?: boolean;
   /** QC metrics of the bridge (TOUT, VREP, broadcast range; #202) – costs CPU in the bridge */
   signalStats?: boolean;
+  /** sound tracks of a file to measure: `1+2`, `3`, `all` (server/tracks.mjs, #362); unset = the first */
+  audioTrack?: string;
   /** bridge capture devices (device:…): explicit mode and raw pixel format, e.g. 1920x1080 / 50 / yuv422p10le */
   device?: { size?: string; rate?: string; pixfmt?: string };
   /** bridge: Y′CbCr → R′G′B′ matrix and range of the ffmpeg conversion ('auto' = tags, else BT.709 above SD) */
@@ -679,6 +681,7 @@ export class Source {
     const width = effectiveWidth(this.settings.width, this.lowLatency, ll.width);
     const q = new URLSearchParams({ url, width: String(width), fps: String(fps), depth: String(depth), transport });
     if (this.settings.audio !== false) q.set('audio', '1');
+    if (this.settings.audioTrack && url.startsWith('file:')) q.set('track', this.settings.audioTrack);
     for (const [k, v] of Object.entries(bridgeInputParams(url, this.settings))) q.set(k, v);
     // H.264 (#16) is 8 bit 4:2:0 and excludes the unclipped Y′CbCr path (#7)
     if (this.settings.codec === 'h264' && workerAvailable()) q.set('codec', 'h264');
@@ -1096,6 +1099,7 @@ export class Source {
     this.name = name;
     this.settings.depth = 16;
     this.settings.yuv ??= true;
+    delete this.settings.audioTrack; // another file, other tracks
     this.connectStream(url, bridge);
   }
 

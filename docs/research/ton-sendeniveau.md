@@ -25,6 +25,6 @@ Stand 02.12.2026.
 - Die Tests im Repo laufen mit synthetischen Bursts und Rahmenköpfen (`test/s337.test.ts`, `test/sendeton.test.ts`); E-AC-3 + JOC und S-ADM sind mit echtem Material ungeprüft.
 - Dolby E: am 22.12.2026 mit echtem Material geprüft, `dolby_e/16-11` aus der FATE-Suite von ffmpeg (5.1, 25 B/s, 16 Bit), als Stereospur in MOV und WAV über die Bridge. Erkennung, Programmkonfiguration und die Spitzenpegel aller sechs Kanäle stimmen mit ffmpeg direkt überein. 20 und 24 Bit, mehrere Programme und eine SDI-Karte sind ungeprüft.
 - ffmpeg liest den Strom erst etwa 5 s, bevor dekodierter Ton kommt; bei 25 B/s hat er 44,8 kHz (1792 Werte je Bild).
-- Dateien: Die Bridge nimmt nur die erste Tonspur (`0:a:0`). Liegt das Paar auf zwei Mono-Spuren (oft bei MXF), wird Dolby E nicht erkannt.
+- Dateien mit Mono-Spuren (`server/tracks.mjs`, #362): Nachbarn werden mit `amerge` samplegenau zu Paaren verbunden, ohne Verstärkung und Abtastratenwandlung. Mit demselben Material in MXF und MOV geprüft (2 und 4 Mono-Spuren, Dolby E auf 1+2 und 3+4, auch nach einem Sprung): Pegel wie die Referenz.
 - DeckLink mit mehr als 16 Kanälen: nur übersetzt, nicht an einer Karte gelaufen.
 - Mehrere Flows: e2e mit zwei erzeugten 12-Kanal-Flows über Loopback (`e2e/sendeton.spec.ts`), nicht mit einem echten Sender.

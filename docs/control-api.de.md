@@ -41,7 +41,7 @@ Jeder Befehl ist ein JSON-Objekt mit `cmd`. Panels, Quellen, Vorlagen und Szenen
 | `panel.group` | `panel`, `group` (`A`, `B`, `C`, `D` oder `none`): Quellengruppe (#238). Die Panels einer Gruppe sind gemeinsam an eine Quelle gebunden – wechselt man sie in einem, wechseln alle; „Alle Panels“ und neue Geräte lassen die Gruppe in Ruhe. `state.panels[].group` zeigt sie |
 | `panel.captions` | `panel` (Bild-Panel), `captions`: `off`, `cc1`–`cc4` (CEA-608), `s1`–`s6` (CEA-708-Dienst), `tt` (neueste Videotext-Untertitelseite), `tt:801` (diese Seite). Untertitel aus dem Ancillary-Strom je Bild im Bild (#235) |
 | `panel.follow` | `panel`, `follow` (Bild-Panel, dessen Quelle samt Split dieses Panel zeigt; `0` = wieder die eigene Quelle) |
-| `layout.preset` | `preset`: 1–6, Kennung (`lc`) oder Beschriftung (`2x2`, `Colorist`) |
+| `layout.preset` | `preset`: 1–8, Kennung (`lc`) oder Beschriftung (`2x2`, `Colorist`) |
 | `layout.load` | `name` einer gespeicherten Layout-Konfiguration |
 | `workspace.link` | – ändert nichts; antwortet mit Anordnung und Quellen des Fensters als Ende eines Links (`result.link` = `#ws=…`, `result.name`) |
 | `panel.scope` | `panel`, `scope` (`picture`, `wf-luma`, `wf-color`, `wf-skin`, `wf-rgb`, `parade`, `yrgb`, `ycbcr`, `vector`, `hls`, `cie`, `diamond`, `cube`, `surface`, `satlum`, `chplot`, `minmax`, `timeline`, `strip`, `qclog`, `hist`, `stats`, `tiles`, `noise`, `wshading`, `skinall`, `chart`, `drift`, `greenscreen`, `audio-meter`, `audio-loudness`, `audio-spectrum`, `audio-phase`, `audio-check`, `audio-surround`, `audio-field`, `audio-spl`, `audio-rta`, `audio-room`, `clock`, `genlock`, `sdi`, `ipnet` (Paket-Timing ST 2110)) |

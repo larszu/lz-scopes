@@ -30,6 +30,10 @@ import scene from './de/scene';
 import scope from './de/scope';
 import shading from './de/shading';
 import shsim from './de/shsim';
+import shdev from './de/shdev';
+import shplay from './de/shplay';
+import shmis from './de/shmis';
+import shlap from './de/shlap';
 import source from './de/source';
 import testmedia from './de/testmedia';
 import native from './de/native';
@@ -81,6 +85,10 @@ export const de: Record<Key, Msg> = {
   ...scope,
   ...shading,
   ...shsim,
+  ...shdev,
+  ...shplay,
+  ...shmis,
+  ...shlap,
   ...source,
   ...testmedia,
   ...native,

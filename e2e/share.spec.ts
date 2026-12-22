@@ -100,7 +100,8 @@ test.describe('ein iPad im Netz', () => {
     const second = async () => (await (await fetch(`${a.base}/api/control?window=ipad`)).json()).state as { layoutName: string; pattern: { id: string } | null; panels: { scope: string }[] } | null;
     const st = await until(async () => { const x = await second(); return x?.pattern?.id === 'diagonal' ? x : null; }, 60_000, 'Quelle des Rechners übernommen');
     expect(st.panels.map((x) => x.scope)).toEqual(before.panels.map((x) => x.scope));
-    expect((await readShare(a)).devices.map((d) => d.mode)).toEqual(['screen']);
+    // the window of the test before was torn down without a goodbye: it goes after the timeout (20 s)
+    await until(async () => (await readShare(a)).devices.map((d) => d.mode).join() === 'screen', 40_000, 'nur der zweite Bildschirm in der Liste');
     await p.close();
   });
 

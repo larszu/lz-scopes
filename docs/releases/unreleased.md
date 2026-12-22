@@ -2,7 +2,7 @@ Notes for the next release (not published; copy to `docs/releases/<tag>.md` when
 
 ## English
 
-- **Match lamps (new, Output menu):** white-balance the camera on your front light, click *Color match*, and LZ Scopes adjusts the other lamps through a grandMA3 or ETC Eos (OSC) until they look the same on camera. A macro on the desk can start it. A simulation shows the process without a desk. Not yet tested on real desks.
+- **Match lamps (new, Output menu):** white-balance the camera on your front light, click *Color match*, and LZ Scopes adjusts the other lamps through a grandMA3 or ETC Eos (OSC) until they look the same on camera. A macro on the desk can start it, and the result shows on the desk too. A simulation shows the process without a desk. Needs grandMA3 1.9.7 or newer. Not yet tested on real desks.
 - **The window no longer stands still when the first picture appears on slow graphics.** Without a graphics card (remote desktop, virtual machine) the picture view took up to 18 seconds to prepare on one processor core, and the whole window waited for it. It now takes about one second.
 - **Scopes come back after a graphics driver reset.** They used to stay black until the app was restarted.
 - **Licence window:** “Buy Pro” appears only once the shop is open. Until then all functions stay unlocked.
@@ -12,7 +12,7 @@ Notes for the next release (not published; copy to `docs/releases/<tag>.md` when
 
 ## Deutsch
 
-- **Lampen angleichen (neu, Menü Ausgabe):** Kamera auf das Frontlicht weißabgleichen, *Color Match* klicken, und LZ Scopes stellt die übrigen Lampen über eine grandMA3 oder ein ETC Eos (OSC) nach, bis sie auf der Kamera gleich aussehen. Auch per Makro am Pult zu starten. Eine Simulation zeigt den Ablauf ohne Pult. Nötig ist grandMA3 1.9.7 oder neuer. An echten Pulten noch ungeprüft.
+- **Lampen angleichen (neu, Menü Ausgabe):** Kamera auf das Frontlicht weißabgleichen, *Color Match* klicken, und LZ Scopes stellt die übrigen Lampen über eine grandMA3 oder ein ETC Eos (OSC) nach, bis sie auf der Kamera gleich aussehen. Auch per Makro am Pult zu starten, das Ergebnis steht dann auch dort. Eine Simulation zeigt den Ablauf ohne Pult. Nötig ist grandMA3 1.9.7 oder neuer. An echten Pulten noch ungeprüft.
 - **Das Fenster steht beim ersten Bild auf langsamer Grafik nicht mehr still.** Ohne Grafikkarte (Fernzugriff, virtuelle Maschine) brauchte die Bildansicht auf einem Prozessorkern bis zu 18 Sekunden Vorbereitung, und das ganze Fenster wartete darauf. Jetzt ist es rund eine Sekunde.
 - **Die Scopes kommen nach einem Reset des Grafiktreibers zurück.** Bisher blieben sie schwarz, bis die App neu gestartet wurde.
 - **Lizenzfenster:** „Pro kaufen“ erscheint erst, wenn der Shop geöffnet ist. Bis dahin bleiben alle Funktionen frei.

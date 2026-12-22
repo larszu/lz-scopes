@@ -28,7 +28,12 @@ test('Lampen angleichen: Simulation bis zur Referenz', async () => {
   await expect(go).toBeDisabled();
   await dlg.getByRole('button', { name: 'Frontlicht messen' }).click();
   await go.click();
-  await expect(dlg.getByText(/Angeglichen: Δu′v′/)).toBeVisible({ timeout: 90_000 });
+  // the focus stays where the hand is, so that Space stops and does not freeze the picture behind
+  await expect(dlg.getByRole('button', { name: 'Stopp' })).toBeFocused();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press('Space');
+  await expect(dlg.getByText(/angeglichen an Frontlicht 3200 K/)).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator('#freeze')).not.toHaveAttribute('aria-pressed', 'true');
   const [from, to] = (await dlg.getByRole('status').textContent())!.match(/([\d,]+) → ([\d,]+)/)!.slice(1).map((v) => Number(v.replace(',', '.')));
   expect(from).toBeGreaterThan(0.02);
   expect(to).toBeLessThanOrEqual(0.002);
@@ -98,7 +103,9 @@ test('Lampen angleichen: vom Pult gestartet, Kamera misst, nur die eigenen Leuch
     await menuClick(a, 'lampmatch');
     const dlg = page.locator('dialog.lampmatch'), status = dlg.getByRole('status');
     await expect.poll(rests).toBe(false);
-    await dlg.getByRole('combobox', { name: 'Messen mit' }).selectOption(cam.id);
+    // the camera is there: it is chosen, and its white is the target without a measurement
+    await expect(dlg.getByRole('combobox', { name: 'Messen mit' })).toHaveValue(cam.id);
+    await expect(dlg.getByText('Referenz: Kamera-Weiß')).toBeVisible();
     await dlg.getByLabel('IP-Adresse des Pults').fill('127.0.0.1');
     await dlg.getByLabel('OSC-Port des Pults').fill(String(ma.address().port));
     await dlg.getByLabel('Geschützte Leuchten').fill('1 Thru 8');
@@ -112,6 +119,7 @@ test('Lampen angleichen: vom Pult gestartet, Kamera misst, nur die eigenen Leuch
 
     fromDesk('/lz/reference');
     await expect(status).toHaveText(/Referenz gespeichert/);
+    await expect(dlg.getByText('Referenz: Kamera-Weiß')).toHaveCount(0);
 
     // front light left on: said, not matched – and the lamp does not stay dark
     scene = 'both';
@@ -123,9 +131,11 @@ test('Lampen angleichen: vom Pult gestartet, Kamera misst, nur die eigenen Leuch
     scene = 'lamp';
     await cover(true);
     fromDesk('/lz/match', '101 Thru 104');
-    await expect(status).toHaveText(/Angeglichen: Δu′v′/, { timeout: 90_000 });
+    await expect(status).toHaveText(/101 Thru 104 angeglichen an das Frontlicht: Δu′v′/, { timeout: 90_000 });
     expect(await seen()).toBe('visible');
     await cover(false);
+    // the operator reads it at the desk
+    await until(async () => /^LZ Scopes: 101 Thru 104 angeglichen an das Frontlicht: duv/.test(desk.history.at(-1) ?? ''), 15_000, 'Ergebnis am Pult');
     if (process.env.LM_SHOT2) await dlg.screenshot({ path: process.env.LM_SHOT2 });
     // not what the app says, but what the lamp shines
     expect(deltaOf(lamp.light(), simKey()).duv).toBeLessThanOrEqual(0.004);
@@ -140,7 +150,9 @@ test('Lampen angleichen: vom Pult gestartet, Kamera misst, nur die eigenen Leuch
     await expect(status).toHaveText(/Angehalten/);
     expect(desk.programmer.get(101)!.ColorRGB_G).toBeGreaterThan(0);
 
-    // protected fixtures: refused by the bridge, nothing reaches the desk
+    // protected fixtures: refused by the bridge, nothing reaches the desk (every command goes out twice)
+    await until(async () => /^LZ Scopes: Angehalten/.test(desk.history.at(-1) ?? ''), 15_000, 'Stopp am Pult');
+    await page.waitForTimeout(500);
     const n = lines;
     await dlg.getByLabel(/Leuchtennummern/).fill('5');
     await dlg.getByRole('button', { name: 'Color Match' }).click();
@@ -148,7 +160,7 @@ test('Lampen angleichen: vom Pult gestartet, Kamera misst, nur die eigenen Leuch
     expect(lines).toBe(n);
 
     // the values go out of the programmer again
-    await dlg.getByRole('button', { name: 'Farbe loslassen' }).click();
+    await dlg.getByRole('button', { name: 'Farbe loslassen: 101 Thru 104' }).click();
     await until(async () => desk.touched([...lamps, ...front]).length === 0, 15_000, 'Programmer leer');
     await page.keyboard.press('Escape');
     await expect(dlg).toHaveCount(0);
@@ -157,8 +169,14 @@ test('Lampen angleichen: vom Pult gestartet, Kamera misst, nur die eigenen Leuch
     // dialog closed, another window in front: the button on the desk is enough
     await cover(true);
     fromDesk('/lz/match', '101 Thru 104');
-    await expect(status).toHaveText(/Angeglichen: Δu′v′/, { timeout: 90_000 });
+    await expect(status).toHaveText(/angeglichen an das Frontlicht: Δu′v′/, { timeout: 90_000 });
     expect(deltaOf(lamp.light(), simKey()).duv).toBeLessThanOrEqual(0.004);
+
+    // the app quits while the lamps are off for a moment: they come back
+    fromDesk('/lz/match', '101 Thru 104');
+    await until(async () => desk.programmer.get(101)?.ColorRGB_R === 0, 15_000, 'Lampe aus');
+    await a.close();
+    await until(async () => (desk.programmer.get(101)?.ColorRGB_G ?? 0) > 0, 10_000, 'Lampe wieder an');
     expect(desk.touched(front)).toEqual([]);
   } finally { clearInterval(film); ma.close(); }
 });

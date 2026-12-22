@@ -154,11 +154,11 @@ async function plainElectron(o: { executablePath?: string; args: string[]; cwd: 
     evaluate, process: () => p,
     firstWindow: () => until(() => browser.contexts()[0]?.pages()[0], 120_000, 'Fenster'),
     close: async () => {
+      const late = setTimeout(() => p.kill('SIGKILL'), 60_000);
       const gone = new Promise((ok) => { if (p.exitCode !== null || p.signalCode !== null) ok(0); else p.once('exit', ok); });
       await browser.close().catch(() => {});
       await evaluate(({ app }: typeof Electron) => app.quit()).catch(() => {});
       node.close(); // Node waits at its end until the inspector has let go
-      const late = setTimeout(() => p.kill('SIGKILL'), 60_000);
       await gone; clearTimeout(late);
     },
   } as unknown as ElectronApplication;

@@ -47,9 +47,9 @@ Every command is a JSON object with `cmd`. Panels, sources, presets and scenes c
 | `panel.maximize` | `panel`, `mode` `toggle`\|`on`\|`off`; `off` without `panel` = restore |
 | `freeze` | `mode` `toggle`\|`on`\|`off`; all sources at the same moment of the scene (measured latency taken out) |
 | `qc.clear` | – (clear the QC log; state `qc`: `active`, `total`, `last`) |
-| `light.reference` | – (match lamps: measure the reference light with the settings of the dialog) |
-| `light.match` | `fixtures` optional (`101 Thru 104 + 110`; without = as in the dialog): match the lamps to the reference. Answers at once, progress is in `state.lampMatch` |
-| `light.stop` | – (stop, the best try stays) |
+| `light.reference` | – (match lamps: measure the front light as the reference, with the settings of the dialog). Answers when it is done, usually after 2 s, at most after about 7 s (with a light meter later) |
+| `light.match` | `fixtures` optional (`101 Thru 104 + 110`; without = as in the dialog): match the lamps to the reference; if nobody measured one, to the white of the camera. Answers as soon as it runs, progress is in `state.lampMatch` |
+| `light.stop` | – (stop, the best try stays). Without `window` it goes to all main windows; the two above go to the one with a running match |
 | `roi.clear` | `source` optional (without = all): delete measuring frame and measuring point |
 | `pattern.select` | `pattern` (id or name), `source` optional (otherwise the first test pattern source) |
 | `pattern.next`, `pattern.prev` | `source` optional |

@@ -47,9 +47,9 @@ Jeder Befehl ist ein JSON-Objekt mit `cmd`. Panels, Quellen, Vorlagen und Szenen
 | `panel.maximize` | `panel`, `mode` `toggle`\|`on`\|`off`; `off` ohne `panel` = zurück |
 | `freeze` | `mode` `toggle`\|`on`\|`off`; alle Quellen im selben Moment der Szene (gemessene Latenz ausgeglichen) |
 | `qc.clear` | – (QC-Protokoll leeren; Zustand `qc`: `active`, `total`, `last`) |
-| `light.reference` | – (Lampen angleichen: Referenzlicht mit den Einstellungen des Dialogs messen) |
-| `light.match` | `fixtures` optional (`101 Thru 104 + 110`; ohne = wie im Dialog): Lampen an die Referenz angleichen. Antwortet sofort, der Fortschritt steht in `state.lampMatch` |
-| `light.stop` | – (anhalten, der beste Versuch bleibt) |
+| `light.reference` | – (Lampen angleichen: Frontlicht als Referenz messen, mit den Einstellungen des Dialogs). Antwortet, wenn sie fertig ist, meist nach 2 s, spätestens nach etwa 7 s (mit Lichtmesser später) |
+| `light.match` | `fixtures` optional (`101 Thru 104 + 110`; ohne = wie im Dialog): Lampen an die Referenz angleichen; hat niemand eine gemessen, an das Weiß der Kamera. Antwortet, sobald es läuft, der Fortschritt steht in `state.lampMatch` |
+| `light.stop` | – (anhalten, der beste Versuch bleibt). Ohne `window` geht es an alle Hauptfenster; die beiden darüber gehen an das mit dem laufenden Abgleich |
 | `roi.clear` | `source` optional (ohne = alle): Messrahmen und Messpunkt löschen |
 | `pattern.select` | `pattern` (id oder Name), `source` optional (sonst erste Testbild-Quelle) |
 | `pattern.next`, `pattern.prev` | `source` optional |

@@ -123,16 +123,25 @@ test('Hilfe → Üben: Shading-Simulator öffnet ein Fenster der App', async () 
   const sim = await opening;
   expect(new URL(sim.url()).pathname).toBe('/simulator.html');
   await expect(sim.locator('h1')).toHaveText('Shading-Simulator', { timeout: 60_000 });
-  // the mouse for looking around: the page may take the pointer, the main process allows pointerLock
-  await sim.locator('#sim').click({ position: { x: 5, y: 5 } });
-  expect(await sim.evaluate(() => new Promise<boolean>((ok) => {
-    // requestPointerLock answers with an event, not with its return value
-    const el = document.querySelector('canvas') ?? document.body;
-    const end = (got: boolean) => { if (got) document.exitPointerLock(); ok(got); };
-    document.addEventListener('pointerlockchange', () => end(document.pointerLockElement === el), { once: true });
-    document.addEventListener('pointerlockerror', () => end(false), { once: true });
-    setTimeout(() => end(false), 10_000);
-    el.requestPointerLock();
-  }))).toBe(true);
+  // the mouse for looking around: a step gets the player up and catches the pointer, which the main
+  // process has to allow. Without WebGL there is no room and so nothing to catch.
+  const go = sim.locator('[data-act="go"]');
+  if (await go.isVisible()) {
+    await expect(sim.locator('.roomload')).toBeHidden({ timeout: 60_000 });
+    await go.click();
+    await sim.keyboard.press('w');
+    await expect.poll(() => sim.evaluate(() => document.pointerLockElement?.className), { timeout: 30_000 }).toBe('world');
+    await sim.keyboard.press('f');
+  }
+  // links in that window follow the rules of the main one: outside pages go to the system browser and
+  // the way back to the app does not load a second app over the simulator
+  await a.app.evaluate(({ shell }) => { const g = globalThis as unknown as { went: string[] }; g.went = []; shell.openExternal = async (u: string) => { g.went.push(u); }; });
+  const windows = a.app.windows().length;
+  await sim.evaluate(() => { window.open('https://example.com/a', '_blank'); });
+  await expect.poll(() => a.app.evaluate(() => (globalThis as unknown as { went: string[] }).went)).toEqual(['https://example.com/a']);
+  await sim.evaluate(() => { location.href = './index.html'; });
+  await sim.waitForTimeout(500);
+  expect(new URL(sim.url()).pathname).toBe('/simulator.html');
+  expect(a.app.windows().length).toBe(windows);
   await sim.close();
 });

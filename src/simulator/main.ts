@@ -136,10 +136,12 @@ let world: World | null = null, in3d = wanted() !== '2d', worldFailed = false;
 const savedEye = (() => { try { return localStorage.getItem(EYE_KEY); } catch { return null; } })();
 let eyeMode: 'first' | 'third' = savedEye === 'third' ? 'third' : 'first';
 let game: Game | null = null;
+/** The mission whose briefing the player has seen. */
+let briefed = '';
 const roomCanvas = h('canvas', { class: 'world', tabindex: 0, role: 'application', 'aria-label': k('w.room') });
-const roomTip = h('div', { class: 'roomtip', 'aria-hidden': 'true', hidden: true }), roomHint = h('p', { class: 'roomhint' }), roomLoad = h('p', { class: 'roomload', role: 'status' }, k('w.loading'));
+const roomTip = h('div', { class: 'roomtip', 'aria-hidden': 'true', hidden: true }), roomLoad = h('p', { class: 'roomload', role: 'status' }, k('w.loading'));
 const placeBar = h('div', { class: 'bar2 places' });
-const cross = h('div', { class: 'cross', 'aria-hidden': 'true', hidden: true }), pilotHelp = h('p', { class: 'pilothelp', hidden: true });
+const cross = h('div', { class: 'cross', 'aria-hidden': 'true', hidden: true });
 
 // ------------------------------------------------------------------ the laptop on the desk
 // It runs the real LZ Scopes, not a picture of it: in the app the page next door, as a single file
@@ -170,7 +172,7 @@ async function startWorld() {
   try {
     const { World } = await import('./world');
     world = new World(roomCanvas, {
-      turn: (c, v) => { turn(c, v); syncKnobs(); hintSeen(); game?.knobs(true); },
+      turn: (c, v) => { turn(c, v); syncKnobs(); game?.knobs(true); },
       wipe: setWipe,
       press: (panel, x, y) => pressPanel(panel, x, y),
       place: () => renderPlaces(),
@@ -204,7 +206,7 @@ function set3d(on: boolean, keep = true) {
   build(); renderAll();
   if (on) void startWorld();
 }
-/** The room fills the window; the task on the left and the knobs below cover a part of it. */
+/** The room fills the window. */
 function layoutWorld() {
   if (!in3d || !world) return;
   const r = room.getBoundingClientRect();
@@ -212,8 +214,6 @@ function layoutWorld() {
   world.resize(r.width, r.height, 0, 0, 0);
   cross.style.transform = `translate(${Math.round(world.centre.x)}px, ${Math.round(world.centre.y)}px)`;
 }
-let hinted = false;
-function hintSeen() { if (!hinted) { hinted = true; roomHint.hidden = true; } }
 const PLACE_KEYS: [string, Place][] = [['4', 'seat'], ['5', 'monitor'], ['6', 'scopes'], ['7', 'panel'], ['8', 'mixer'], ['9', 'router'], ['0', 'laptop'], ['', 'room']];
 function renderPlaces() {
   keepFocus(placeBar, () => placeBar.replaceChildren(segmented(world?.place ?? 'seat', PLACE_KEYS.map(([key, p]) => [p, k(`w.p.${p}`), key ? `${k(`w.p.${p}`)} (${key})` : k(`w.p.${p}`)] as const), (p) => world?.go(p as Place), k('w.places')),
@@ -238,10 +238,11 @@ const pilot = new Pilot(roomCanvas, {
   nextScope: () => setScope(SCOPES[(SCOPES.indexOf(scope) + 1) % 3]), loupe: () => { loupe = !loupe; renderBars(); invalidate(); },
   // Esc while walking: the game pauses and keeps the player where they stand
   menu: () => { if (!game) return false; game.escape(); return true; },
+  waiting: () => !!game?.open, confirm: () => game?.confirm(),
   check: () => actionRow.querySelector<HTMLButtonElement>('.btn-primary, .primary, [data-act="next"], [data-act="check"], [data-act="start"]')?.click(), hint: () => { if (ex.hints && !running()) showHint(); },
   eye: (m) => { eyeMode = m; try { localStorage.setItem(EYE_KEY, m); } catch { /* private mode */ } renderPlaces(); },
   press: (panel, x, y) => pressPanel(panel, x, y),
-  state: (on) => { cross.hidden = !on; pilotHelp.hidden = !on; roomHint.hidden = true; hinted = true; roomTip.hidden = true; room.classList.toggle('walking', on); renderPlaces(); layoutWorld(); },
+  state: (on) => { cross.hidden = !on; roomTip.hidden = true; room.classList.toggle('walking', on); renderPlaces(); layoutWorld(); },
   target: (a, held) => {
     const ids = held ? [held] : a?.use.length ? a.use : a?.ids ?? [], screen = !held && a?.screen;
     cross.classList.toggle('on', !!(held || a?.use.length)); cross.classList.toggle('held', !!held);
@@ -266,8 +267,7 @@ function build() {
   document.title = `${k('title')} · LZ Scopes`;
   neutralInterface({});
   const sim = document.getElementById('sim')!;
-  roomHint.textContent = k('w.hint'); roomHint.hidden = hinted || pilot.on;
-  pilotHelp.textContent = k('g.help');
+  world?.hold(false); // the flat view may be picked in the pause menu, which holds the room
   if (in3d) {
     // the game: the room fills the screen, the rest is a head-up display (game.ts)
     room.replaceChildren(roomCanvas, roomLoad, cross);
@@ -278,6 +278,7 @@ function build() {
     }, {
       stopped: (on) => { pilot.freeze(on); world?.hold(on); if (!on) roomCanvas.focus({ preventScroll: true }); },
       go: () => roomCanvas.focus({ preventScroll: true }),
+      ready: () => readyButton()?.click(),
     });
     sim.replaceChildren(game.el);
   } else {
@@ -295,8 +296,8 @@ function build() {
   layoutWorld();
 }
 const help = () => h('details', { class: 'disclosure keys' }, h('summary', null, k('keys')),
-  h('p', null, k('keysText')), h('p', null, KEYS.map(([key, c]) => [h('kbd', null, key.length > 1 ? `${k('shiftKey')} ${key.slice(1)}` : key), ` ${controlName(c)}  `])),
-  h('p', null, k('keysView')), in3d && h('p', null, k('w.keys')), in3d && h('p', null, k('g.keys')), in3d && h('p', null, k('g.pad')), h('p', null, k('centreHint')), h('p', { class: 'hint note' }, k('note')));
+  h('p', null, k('keysText')), h('p', null, KEYS.filter(([key]) => !in3d || key !== 'S').map(([key, c]) => [h('kbd', null, key.length > 1 ? `${k('shiftKey')} ${key.slice(1)}` : key), ` ${controlName(c)}  `])),
+  h('p', null, k(in3d ? 'g2.keysView' : 'keysView')), in3d && h('p', null, k('w.keys')), in3d && h('p', null, k('g.keys')), in3d && h('p', null, k('g.pad')), h('p', null, k('centreHint')), h('p', { class: 'hint note' }, k('note')));
 
 /** Letters that pick a knob; '^X' = with Shift. */
 const KEYS: [string, ControlId][] = [
@@ -324,7 +325,7 @@ function renderLevels() {
 function renderShow() {
   showBox.hidden = ex.id !== 'follow';
   if (showBox.hidden) return;
-  showBox.replaceChildren(showPanel({ rig, cameras, notes }, { load: showPicker.pick, turn: () => { if (rig) { useRig(rig.file, rig.rig, !rig.turned); open('follow'); } }, reset: resetShow, pick: pickCamera }));
+  showBox.replaceChildren(showPanel({ rig, cameras, notes }, { load: showPicker.pick, turn: () => { if (rig) { useRig(rig.file, rig.rig, !rig.turned); open('follow', true); } }, reset: resetShow, pick: pickCamera }));
 }
 
 function renderTask() {
@@ -340,8 +341,8 @@ function renderTask() {
         h('li', null, ex.id === 'follow' ? k('follow.goalTone') : t('shsim.live.goalNeutral', { tol: LIVE.neutral })),
         scored() && h('li', null, t('shsim.live.need', { n: LIVE.pass * 100 })))),
     ...(ex.id === 'free' ? [h('div', { class: 'freeopts' },
-      field(k('freeCam'), select(free.camera, [['B', k('makeB')], ['C', k('makeC')]], (v) => { free.camera = v as 'B' | 'C'; open('free'); }, k('freeCam'))),
-      field(k('freeScene'), select(free.scene, [['studio', k('sceneStudio')], ['window', k('sceneWindow')]], (v) => { free.scene = v as SceneId; open('free'); }, k('freeScene'))))] : []));
+      field(k('freeCam'), select(free.camera, [['B', k('makeB')], ['C', k('makeC')]], (v) => { free.camera = v as 'B' | 'C'; open('free', true); }, k('freeCam'))),
+      field(k('freeScene'), select(free.scene, [['studio', k('sceneStudio')], ['window', k('sceneWindow')]], (v) => { free.scene = v as SceneId; open('free', true); }, k('freeScene'))))] : []));
 }
 
 const unit = (c: Criterion, v: number, digits?: number) => `${num(Math.abs(v) < 0.05 ? 0 : v, digits).replace('-', '−')}${c.unit === '%' ? ' %' : c.unit}`;
@@ -399,9 +400,10 @@ function renderDock() {
   results.replaceChildren(...(parts.flat().filter(Boolean) as Node[]));
   keepFocus(actionRow, () => actionRow.replaceChildren(...(actions as Node[])));
   results.scrollTop = 0;
-  // in the game a try ends with a screen of its own, as a mission does
-  game?.debrief(!!parts.length, !!solvedNow);
+  game?.ready(readyButton()?.textContent ?? null);
 }
+/** The button in the dock that starts the show or reports ready; the game presses it for the player. */
+const readyButton = () => actionRow.querySelector<HTMLButtonElement>('[data-act="start"], [data-act="check"]');
 
 let solutionFrom: Controls = NEUTRAL;
 function solutionBox() {
@@ -484,7 +486,8 @@ const setScope = (s: ScopeKind) => { scope = s; renderBars(); invalidate(); };
 
 // ------------------------------------------------------------------ actions
 
-function open(id: string) {
+/** `stay`: something in the pause menu changed the exercise, so the menu stays where it is. */
+function open(id: string, stay = false) {
   cancelAnimationFrame(anim); anim = 0;
   live = null;
   ex = id === 'free' ? freeExercise(free.seed, free.camera, free.scene) : levelById(id) ?? LEVELS[0];
@@ -496,8 +499,12 @@ function open(id: string) {
   world?.setUsable(ex.controls);
   if (world && world.place !== 'seat') world.go('seat');
   renderAll();
-  game?.debrief(false, false);
-  game?.brief(missionNow());
+  if (!stay) {
+    game?.resume();
+    // trying again is not a new mission: no second briefing
+    if (briefed !== ex.id) game?.brief(missionNow());
+  }
+  briefed = ex.id;
   talk(ex.id === 'free' ? { kind: 'free' } : { kind: 'job', task: k(`l.${ex.id}.name`) });
 }
 function renderAll() { renderLevels(); renderTask(); renderShow(); renderDock(); renderPanel(); renderBars(); renderPlaces(); renderMission(); layoutWorld(); invalidate(); }
@@ -535,6 +542,8 @@ function check() {
     saveProgress(progress); renderLevels();
   }
   renderDock();
+  // in the game a try ends with a screen of its own, as a mission does
+  game?.debrief(solutionShown ? k('sol.title') : k(result.solved ? 'g2.done' : 'g2.notYet'), result.solved && !solutionShown);
   if (!solutionShown || result.solved) talk(result.solved ? { kind: 'done' } : { kind: 'again', crit: offTarget() });
 }
 
@@ -542,6 +551,7 @@ function showHint() {
   // folded away on a narrow screen: show the known hints again before spending the next one
   if (!(hintsShown && getComputedStyle(results).display === 'none')) hintsShown = Math.min(ex.hints, hintsShown + 1);
   renderDock();
+  game?.debrief(k('hint'), false);
   talk({ kind: 'asked' });
 }
 
@@ -549,6 +559,7 @@ function showHint() {
 function solve() {
   if (anim) return;
   solutionFrom = { ...controls }; solutionShown = true; result = null;
+  game?.resume(); // the player watches the knobs run
   talk({ kind: 'shown' });
   if (run()) { startLive(true); return; }
   renderDock();
@@ -564,6 +575,7 @@ function solve() {
 }
 
 function startLive(demo: boolean) {
+  game?.resume();
   controls = { ...ex.start }; syncKnobs();
   live = { t: 0, good: 0, last: performance.now(), demo, done: false, level: true, neutral: true };
   if (!demo) solutionShown = false;
@@ -578,8 +590,8 @@ function startLive(demo: boolean) {
 function liveStep(now: number) {
   const l = live, r = run();
   if (!l || l.done || !r) return;
-  // the time starts with the first picture
-  if (!sceneOf(ex.scene)) { l.last = now; anim = requestAnimationFrame(liveStep); return; }
+  // the time starts with the first picture and stands still while the game is paused
+  if (!sceneOf(ex.scene) || game?.open) { l.last = now; anim = requestAnimationFrame(liveStep); return; }
   // a hidden tab or a slow frame does not run away from the player
   const dt = Math.max(0, Math.min(0.1, (now - l.last) / 1000));
   l.last = now; l.t = Math.min(runTime(), l.t + dt);
@@ -596,6 +608,7 @@ function liveStep(now: number) {
       if (runStars()) { progress = record(progress, ex.id as LevelId, { stars: runStars(), score: Math.round(share * 100) }); saveProgress(progress); renderLevels(); }
     }
     renderDock();
+    game?.debrief(l.demo ? k('live.done') : k(runStars() ? 'g2.done' : 'g2.notYet'), !l.demo && runStars() > 0);
   } else anim = requestAnimationFrame(liveStep);
   renderLiveBar();
 }
@@ -629,13 +642,14 @@ function useRig(file: string, data: ShowRig, turned: boolean) {
   rig = { file, rig: data, turned, stage: placed, fair: followFair(placed.lamps), run: followRun(placed.lamps) };
   stageT = -1;
 }
-function resetShow() { loading++; rig = null; cameras = null; notes = []; stageT = -1; open('follow'); }
+function resetShow() { loading++; rig = null; cameras = null; notes = []; stageT = -1; open('follow', true); }
 function pickCamera(c: 0 | 1, at: number) { if (cameras) { cameras.pick[c] = at; renderBars(); invalidate(); } }
 
 /** Reads the files one after the other in this page; nothing is sent anywhere. */
 async function loadShow(files: File[]) {
   const mine = ++loading, found: Note[] = [];
-  notes = [{ busy: true }]; open('follow');
+  notes = [{ busy: true }]; open('follow', true);
+  game?.pause(); // what was found in the file stands in the pause menu
   for (const f of files.slice(0, 8)) {
     let note: Note | null = null;
     try {
@@ -652,7 +666,7 @@ async function loadShow(files: File[]) {
     if (note) found.push(note);
   }
   if (mine !== loading) return;
-  notes = found; open('follow');
+  notes = found; open('follow', true);
 }
 
 // ------------------------------------------------------------------ talkback
@@ -760,11 +774,16 @@ document.addEventListener('keydown', (e) => {
   // the game: Esc opens the pause and closes what is open, Enter reports ready
   if (game && e.key === 'Escape' && !pilot.on) { if (game.escape()) e.preventDefault(); return; }
   if (game && e.key === 'Enter' && !game.open && !pilot.on) {
-    const b = actionRow.querySelector<HTMLButtonElement>('[data-act="start"], [data-act="check"]');
+    if ((e.target as HTMLElement).closest('button')) return; // Enter on a button presses that button
+    const b = readyButton();
     if (b) { b.click(); e.preventDefault(); }
     return;
   }
   if (game?.open) return;
+  // the game: a step gets the player up from the chair, V shows them from behind
+  if (game && !e.shiftKey && /^Key[WASD]$/.test(e.code)) { pilot.start(e.code); e.preventDefault(); return; }
+  if (game && !e.shiftKey && e.code === 'KeyV') { setEye(eyeMode === 'first' ? 'third' : 'first'); return; }
+  if (game && !e.shiftKey && e.code === 'KeyP') { setScope(SCOPES[(SCOPES.indexOf(scope) + 1) % 3]); return; }
   const key = e.key.toUpperCase();
   const knob = KEYS.find(([n]) => n === (e.shiftKey ? `^${key}` : key));
   if (knob) { const n = knobs.get(knob[1]); if (n) { game?.knobs(true); n.focus(); e.preventDefault(); } return; }
@@ -785,7 +804,6 @@ const sized = new ResizeObserver(() => {
 });
 for (const el of [scopeCanvas, room, panel, stage]) sized.observe(el);
 addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id !== ex.id && (id === 'free' || levelById(id))) open(id); });
-roomCanvas.addEventListener('pointerdown', () => setTimeout(hintSeen, 2500));
 
 await Promise.all([loadScene('studio', plateStudio), loadScene('window', plateWindow), document.fonts?.ready]);
 build();

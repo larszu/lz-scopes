@@ -16,6 +16,8 @@ export interface PilotHost {
   eye(mode: EyeMode): void;
   /** Esc: the game takes it for its pause menu, and the walk stays as it is; false ends the walk. */
   menu(): boolean;
+  /** One of the screens of the game is open: the room waits, the gamepad only presses its main button. */
+  waiting(): boolean; confirm(): void;
   /** a screen that is operated lies under the crosshair */
   press(screen: 'mixer' | 'router' | 'laptop', x: number, y: number): void;
   /** switched on or off; what is under the crosshair or in the hand */
@@ -77,13 +79,25 @@ export class Pilot {
   private seen = '';
   /** paused: the mouse belongs to the pointer again, the walk waits */
   private frozen = false;
+  /** walking was started with the mouse, so the mouse is caught again after a pause (not for a gamepad) */
+  private wantsMouse = false;
+  private lostAt = -Infinity;
 
   constructor(private canvas: HTMLCanvasElement, private host: PilotHost) {
     // capture: in this mode W is a step forward, not the waveform
     document.addEventListener('keydown', (e) => this.key(e, true), true);
     document.addEventListener('keyup', (e) => this.key(e, false), true);
     addEventListener('blur', () => this.keys.clear());
-    document.addEventListener('pointerlockchange', () => { if (this.on && !this.frozen && !this.locked && this.wasLocked) this.stop(); this.wasLocked = this.locked; });
+    document.addEventListener('pointerlockchange', () => {
+      const lost = this.wasLocked && !this.locked;
+      this.wasLocked = this.locked;
+      // asked for before a screen opened, granted after it: the player needs the pointer there
+      if (this.locked && (this.frozen || !this.on)) { document.exitPointerLock(); return; }
+      // the browser takes Esc for itself and only lets go of the mouse; that is the pause as well
+      if (lost && this.on && !this.frozen) { this.lostAt = performance.now(); if (!this.host.menu()) this.stop(); }
+    });
+    // right after Esc a browser may refuse the mouse for a moment: a click into the room takes it again
+    canvas.addEventListener('click', () => { if (this.on && this.wantsMouse && !this.frozen && !this.locked) this.grab(); });
     document.addEventListener('mousemove', (e) => this.mouse(e));
     document.addEventListener('mousedown', (e) => { if (this.on && this.locked && !e.button) { e.preventDefault(); const c = this.under(); if (c) { this.hold(c); this.dragging = true; } else this.use(); } });
     document.addEventListener('mouseup', () => { if (this.dragging) { this.dragging = false; this.hold(null); } });
@@ -98,26 +112,30 @@ export class Pilot {
   private wasLocked = false;
   private get locked() { return document.pointerLockElement === this.canvas; }
 
-  start() {
+  /** `code`: the movement key that got the player up; it is still held down. */
+  start(code?: string) {
     if (!this.host.world()) return;
     if (!this.on) { this.on = true; this.host.world()?.enterWalk(); this.host.state(true); }
+    if (code && MOVE[code]) this.keys.add(code);
+    this.wantsMouse = true;
+    // started from the pause menu: stand up now, take the mouse when the menu closes
+    if (this.host.waiting()) this.frozen = true; else this.grab();
+    this.run();
+  }
+  private grab() {
     this.canvas.focus({ preventScroll: true });
     // a frame may refuse the pointer lock; walking and the gamepad work without it, looking then by dragging
     try { void Promise.resolve(this.canvas.requestPointerLock?.() as unknown).catch(() => undefined); } catch { /* refused */ }
-    this.run();
   }
   /** The pause menu: the mouse goes back to the pointer, standing and view stay as they are. */
   freeze(on: boolean) {
     if (!this.on || this.frozen === on) return;
     this.frozen = on; this.keys.clear(); this.dragging = false; this.hold(null);
-    if (on) { if (this.locked) document.exitPointerLock(); return; }
-    this.wasLocked = false;
-    this.canvas.focus({ preventScroll: true });
-    try { void Promise.resolve(this.canvas.requestPointerLock?.() as unknown).catch(() => undefined); } catch { /* refused */ }
+    if (on) { if (this.locked) document.exitPointerLock(); } else if (this.wantsMouse) this.grab();
   }
   stop() {
     if (!this.on) return;
-    this.on = false; this.frozen = false; this.keys.clear(); this.dragging = false; this.hold(null); this.wasLocked = false; this.seen = '';
+    this.on = false; this.frozen = false; this.wantsMouse = false; this.keys.clear(); this.dragging = false; this.hold(null); this.wasLocked = false; this.seen = '';
     this.host.world()?.leaveWalk();
     if (this.locked) document.exitPointerLock();
     this.host.target(null, null); this.host.state(false);
@@ -158,6 +176,10 @@ export class Pilot {
     if (!this.on || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest?.('select, input, textarea')) return;
     // in the pause menu the keys belong to the page, only Esc still comes here
     if (this.frozen && e.code !== 'Escape') return;
+    // a knob in the strip has the focus: the arrows turn it, WASD still walks
+    if (e.code.startsWith('Arrow') && (e.target as HTMLElement).closest?.('[role="slider"]')) return;
+    // the same Esc that already let go of the mouse
+    if (e.code === 'Escape' && performance.now() - this.lostAt < 300) { this.eat(e); return; }
     const act: Record<string, () => void> = {
       KeyE: () => this.use(), KeyQ: () => this.seat(), KeyF: () => this.stop(), Escape: () => { if (!this.host.menu()) this.stop(); }, Enter: () => this.host.check(), KeyV: () => this.flip(),
     };
@@ -184,7 +206,7 @@ export class Pilot {
     const dt = Math.min(0.1, this.last ? (now - this.last) / 1000 : 0.016), p = this.pad(), w = this.host.world();
     this.last = now;
     if (p && w) this.play(p, dt);
-    if (this.on && w) {
+    if (this.on && w && !this.frozen) {
       let f = 0, r = 0;
       for (const k of this.keys) { const m = MOVE[k]; if (m) { f += m[0]; r += m[1]; } }
       if (f || r) { const [a, b] = stride(Math.sign(f), Math.sign(r), this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'), dt); w.walk(a, b); }
@@ -197,6 +219,10 @@ export class Pilot {
   private play(p: Gamepad, dt: number) {
     const now = p.buttons.map((b) => b.pressed), down = pressed(now, this.was), w = this.host.world()!;
     this.was = now;
+    if (this.host.waiting()) {
+      if (down.includes(PAD.take) || down.includes(PAD.check)) this.host.confirm(); else if (down.includes(PAD.seat)) this.host.menu();
+      return;
+    }
     const [mx, my] = stick(p.axes[0] ?? 0, p.axes[1] ?? 0), [lx, ly] = stick(p.axes[2] ?? 0, p.axes[3] ?? 0);
     if (!this.on) {
       // the first touch of the gamepad takes over, without the mouse

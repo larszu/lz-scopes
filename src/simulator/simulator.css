@@ -226,8 +226,10 @@ tr.ok .tick { color: var(--meas-ok); } tr.bad .tick { color: var(--err-text); }
    to be read waits on one of the three screens (briefing, debrief, pause). */
 #sim.w3d { max-width: none; }
 .game { position: fixed; inset: 0; background: #050608; }
-.game .stage, .game .room { position: absolute; inset: 0; display: block; }
-.hud { position: absolute; inset: 0; pointer-events: none; color: #eef1f4; font-size: 15px; text-shadow: 0 2px 12px rgba(0, 0, 0, .85); }
+/* z-index 0: the flat page lets the stage stick to the top on phones, over everything else */
+.game .stage, .game .room { position: absolute; inset: 0; z-index: 0; display: block; margin: 0; padding: 0; }
+.unseen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hud { position: absolute; inset: 0; z-index: 1; pointer-events: none; color: #eef1f4; font-size: 15px; text-shadow: 0 2px 12px rgba(0, 0, 0, .85); }
 .hud-mission { position: absolute; left: 24px; top: 20px; max-width: 40ch; }
 .mline { display: flex; align-items: baseline; gap: 10px; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: #c3ccd6; }
 .mline b { color: var(--accent); font-weight: 700; }
@@ -237,7 +239,12 @@ tr.ok .tick { color: var(--meas-ok); } tr.bad .tick { color: var(--err-text); }
 .hud-air { position: absolute; right: 24px; top: 20px; display: flex; align-items: baseline; gap: 12px; font-variant-numeric: tabular-nums; }
 .hud-air .onair { padding: 2px 9px; border-radius: 5px; background: #b3261e; color: #fff; font-weight: 700; font-size: 13px; letter-spacing: .08em; }
 .hud-air b { font-size: 19px; } .hud-air .astate { color: var(--meas-ok); } .hud-air .astate.bad { color: #f0b429; } .hud-air .ashare { color: #c3ccd6; }
-.hud-talk { position: absolute; left: 50%; bottom: 74px; transform: translateX(-50%); display: flex; gap: 11px; align-items: flex-start;
+/* what comes and goes at the bottom stacks, so that the director never speaks behind the knobs */
+.hud-low { position: absolute; left: 0; right: 0; bottom: 20px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.hud-touch { display: none; gap: 8px; pointer-events: auto; text-shadow: none; }
+.hud-touch .btn { min-height: 44px; }
+@media (pointer: coarse) { .hud-touch { display: flex; } .hud-low .hud-keys { display: none; } .hud-panel .kn-btn { min-width: 40px; min-height: 40px; } }
+.hud-talk { display: flex; gap: 11px; align-items: flex-start;
   width: max-content; max-width: min(64ch, calc(100% - 48px)); padding: 11px 16px; border-radius: 12px; border-left: 3px solid #c0392b;
   background: rgba(10, 12, 14, .8); backdrop-filter: blur(2px); text-shadow: none; }
 .hud-talk b { display: block; font-size: var(--fs-sm); letter-spacing: .06em; text-transform: uppercase; color: #a9b2bb; }
@@ -245,7 +252,7 @@ tr.ok .tick { color: var(--meas-ok); } tr.bad .tick { color: var(--err-text); }
 .hud-talk .tdot { width: 9px; height: 9px; margin-top: 7px; border-radius: 50%; background: #e04a3a; flex: none; }
 .hud-talk.fresh { animation: talkin .3s ease-out; }
 .hud-talk.fresh .tdot { animation: talkdot 1.6s ease-out 3; }
-.hud-panel { position: absolute; left: 50%; bottom: 48px; transform: translateX(-50%); max-width: calc(100% - 32px); pointer-events: auto; }
+.hud-panel { max-width: calc(100% - 32px); pointer-events: auto; }
 .hud-panel .rcp { padding: 8px 12px; background: rgba(14, 16, 18, .88); backdrop-filter: blur(3px); box-shadow: 0 10px 40px rgba(0, 0, 0, .55); }
 .hud-panel .kicker { display: none; }
 /* the knobs as a strip: the hand is on the panel in the room, this is for exact steps and the keyboard */
@@ -259,7 +266,7 @@ tr.ok .tick { color: var(--meas-ok); } tr.bad .tick { color: var(--err-text); }
 .hud-panel .kn-fader .kn-mark { height: 9px; left: 4px; right: 4px; bottom: calc(var(--f) * (100% - 9px)); border-radius: 3px; }
 .hud-panel .kn-fader .kn-mark::after { display: none; }
 .hud-panel .kn-row { gap: 1px; } .hud-panel .kn-btn { min-width: 26px; } .hud-panel .kn-val { min-width: 34px; }
-.hud-keys { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); margin: 0; padding: 5px 14px; border-radius: 999px;
+.hud-keys { margin: 0; padding: 5px 14px; border-radius: 999px;
   font-size: 13px; color: #aab3bd; background: rgba(8, 10, 12, .55); text-shadow: none; white-space: nowrap; max-width: calc(100% - 32px); overflow: hidden; text-overflow: ellipsis; }
 .game.stopped .hud { opacity: .25; }
 @media (prefers-reduced-motion: reduce) { .hud-talk.fresh, .hud-talk.fresh .tdot { animation: none; } }
@@ -280,10 +287,16 @@ tr.ok .tick { color: var(--meas-ok); } tr.bad .tick { color: var(--err-text); }
 .sgoal { margin: 3px 0 0; font-size: 16px; }
 .srow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
 .srow .spacer { flex: 1; }
-.screen-after .card { display: flex; flex-direction: column; gap: 12px; }
-.screen-after .dock { gap: 14px; }
+.screen-after .phead { margin-top: 0; }
+/* the dock of the flat page inside a screen: nothing sticks, nothing folds, the card scrolls */
+.game .dock { position: static; flex-direction: column; gap: 14px; padding: 0; border: 0; background: none; }
+.game .dock .results { display: flex; max-height: none; overflow: visible; }
+.game .dock .fold.fold { display: none; }
+.game .dock .actions { flex-wrap: wrap; }
+.screen-after .dock { margin-top: 14px; }
 .screen-after .actions { order: 2; } .screen-after .results { order: 1; }
-.screen-after .fold { display: none; }
+/* reporting the same picture again changes nothing: back to the room first */
+.screen-after [data-act="check"] { display: none; }
 .pausecard .phead { margin-top: 0; }
 .pcols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px 26px; margin-top: 14px; }
 .pcols > div { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -297,22 +310,10 @@ tr.ok .tick { color: var(--meas-ok); } tr.bad .tick { color: var(--err-text); }
   .hud-mission { left: 14px; top: 12px; max-width: 54%; }
   .mname { font-size: 17px; }
   .hud-air { right: 14px; top: 12px; gap: 8px; font-size: 14px; }
-  .hud-panel { position: absolute; left: 50%; bottom: 48px; transform: translateX(-50%); max-width: calc(100% - 32px); pointer-events: auto; }
-.hud-panel .rcp { padding: 8px 12px; background: rgba(14, 16, 18, .88); backdrop-filter: blur(3px); box-shadow: 0 10px 40px rgba(0, 0, 0, .55); }
-.hud-panel .kicker { display: none; }
-/* the knobs as a strip: the hand is on the panel in the room, this is for exact steps and the keyboard */
-.hud-panel .desk { gap: 6px; align-items: center; }
-.hud-panel .knobs { display: flex; flex-wrap: wrap; gap: 4px 8px; justify-content: center; }
-.hud-panel .kn, .hud-panel .kn-iris { width: auto; gap: 2px; display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 6px; }
-.hud-panel .kn-name { grid-column: 1 / -1; text-align: center; font-size: var(--fs-sm); color: #aeb6bd; }
-.hud-panel .kn-dial, .hud-panel .kn-fader { width: 36px; height: 36px; min-height: 0; flex: none; }
-.hud-panel .kn-dial .kn-mark::before { top: 6px; height: 9px; }
-.hud-panel .kn-fader::before { top: 4px; bottom: 4px; }
-.hud-panel .kn-fader .kn-mark { height: 9px; left: 4px; right: 4px; bottom: calc(var(--f) * (100% - 9px)); border-radius: 3px; }
-.hud-panel .kn-fader .kn-mark::after { display: none; }
-.hud-panel .kn-row { gap: 1px; } .hud-panel .kn-btn { min-width: 26px; } .hud-panel .kn-val { min-width: 34px; }
-.hud-keys { display: none; }
-  .hud-talk { bottom: 16px; font-size: 15px; }
+  .hud-keys { display: none; }
+  .hud-low { bottom: max(12px, env(safe-area-inset-bottom)); }
+  .hud-touch { display: flex; }
+  .hud-talk p { font-size: 15px; }
   .screen { padding: 12px; }
   .screen .card { padding: 18px 16px; border-radius: 14px; }
   .pcols { grid-template-columns: minmax(0, 1fr); }

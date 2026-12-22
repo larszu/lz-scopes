@@ -356,7 +356,8 @@ test('Laufen wie im Spiel: gehen, Regler anvisieren und drehen, auch mit dem Gam
   await pad({ 7: 1 }); await expect.poll(() => value('iris')).toBeGreaterThan(iris + 10);
   await pad({}, [0, 0, 1, 0]); const yaw = (await at()).yaw; await expect.poll(async () => (await at()).yaw).toBeLessThan(yaw - 0.2);
   await pad({ 9: 1 }); await expect(verdict(page)).toBeVisible();
-  await page.locator('[data-act="back"]').click();
+  // A presses the main button of the open screen, the room gets nothing of it
+  await pad({}); await pad({ 0: 1 });
   await expect(page.locator('.screen-after')).toBeHidden();
   await pad({ 1: 1 }); await expect(page.locator('.cross.held')).toHaveCount(0);
   await ctx.close();
@@ -436,13 +437,93 @@ test('Das Spiel auf dem Handy: Raum im Vollbild, Auftrag und Regler darüber', a
   await enterRoom(page, '#match');
   // the room fills the window, the mission lies over it, nothing scrolls away
   for (const sel of ['canvas.world', '.hud-mission']) await expect(page.locator(sel), sel).toBeInViewport({ ratio: 0.9 });
+  // without a keyboard everything goes through the three buttons. "Visible" says nothing about what lies
+  // on top, a tap does: it fails when the room covers the display
+  await page.locator('[data-hud="pause"]').tap();
+  await expect(page.locator('.screen-pause')).toBeVisible();
+  await page.locator('[data-act="resume"]').tap();
   await expect(page.locator('.hud-panel')).toBeHidden();
-  // a knob key brings up the strip of controls over the room
-  await page.keyboard.press('r');
-  await expect(page.locator('.hud-panel')).toBeVisible();
-  await expect(page.locator('[data-ctl="whiteR"] .kn-dial')).toBeInViewport({ ratio: 0.9 });
+  await page.locator('[data-hud="knobs"]').tap();
+  const whiteR = page.locator('.hud-panel [data-ctl="whiteR"]'), dial = whiteR.locator('.kn-dial');
+  const before = Number(await dial.getAttribute('aria-valuenow'));
+  await whiteR.locator('.kn-btn').last().tap();
+  await expect(dial).toHaveAttribute('aria-valuenow', String(before + 1));
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await page.screenshot({ path: join(SHOTS, 'room-phone.png') });
+  await page.locator('[data-hud="ready"]').tap();
+  await expect(page.locator('.screen-after')).toBeVisible();
+  await ctx.close();
+});
+
+test('Pause und Nachbesprechung: die Sendung steht still, nichts springt von selbst auf', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 640 }, locale: 'de-DE' });
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const after = page.locator('.screen-after');
+  await enterRoom(page, '#match');
+  // a try that is not right yet, a question to the director, and back to the panel
+  await page.keyboard.press('Enter');
+  await expect(after).toBeVisible();
+  await act(page, 'hint');
+  await expect(after.locator('h2')).toHaveText('Rückfrage');
+  await act(page, 'back');
+  // turning a knob throws the old result away; that must not bring the screen back over the room
+  await page.keyboard.press('r'); await page.keyboard.press('ArrowUp');
+  await expect(page.locator('.hud-panel')).toBeVisible();
+  await expect(after).toBeHidden();
+  // what the debrief offers is in the pause menu as well
+  await pause(page);
+  await expect(page.locator('.screen-pause [data-act="solve"]')).toBeVisible();
+  // to the flat page and back: the room must not stay frozen
+  await page.locator('.pfoot .seg button', { hasText: '2D' }).click();
+  await page.locator('.top .seg button', { hasText: '3D' }).click();
+  expect(await page.evaluate(() => (window as unknown as { simWorld: { held: boolean } }).simWorld.held)).toBe(false);
+
+  // on air: the clock stands still while the game is paused, and the run can be called off there
+  await page.evaluate(() => { location.hash = '#live'; });
+  await page.locator('[data-act="go"]').click();
+  await page.keyboard.press('Enter');
+  const clock = page.locator('.hud-air b');
+  await expect(clock).toBeVisible();
+  await pause(page);
+  const stood = await clock.textContent();
+  await page.waitForTimeout(3000);
+  expect(await clock.textContent()).toBe(stood);
+  await resume(page);
+  await expect.poll(() => clock.textContent()).not.toBe(stood);
+  await pause(page);
+  await act(page, 'stop');
+  await expect(clock).toBeHidden();
+  await expect(page.locator('.screen:visible')).toHaveCount(0);
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
+
+test('Laufen: WASD steht vom Platz auf, verlorene Maus heißt Pause, Menüs bekommen den Zeiger', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 640 }, locale: 'de-DE' });
+  const page = await ctx.newPage();
+  await enterRoom(page, '#match');
+  const locked = () => page.evaluate(() => !!document.pointerLockElement);
+  const walking = () => page.evaluate(() => (window as unknown as { simWorld: { walking: boolean } }).simWorld.walking);
+  await page.keyboard.press('w');
+  await expect.poll(walking).toBe(true);
+  await expect.poll(locked).toBe(true);
+  // a real browser keeps Esc to itself and only lets go of the mouse
+  await page.evaluate(() => document.exitPointerLock());
+  await expect(page.locator('.screen-pause')).toBeVisible();
+  expect(await walking()).toBe(true);
+  // the third person out of the pause menu: the pointer stays with the menu until it closes
+  await page.locator('.places button', { hasText: '3. Person' }).click();
+  await page.waitForTimeout(300);
+  expect(await locked()).toBe(false);
+  // another mission closes the menu and opens the briefing in one go: the pointer is needed there
+  await page.locator('.levels [data-level="iris"]').click();
+  await expect(page.locator('.screen-brief')).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await locked()).toBe(false);
+  await page.locator('[data-act="go"]').click();
+  await expect(page.locator('.screen-brief')).toBeHidden();
   await ctx.close();
 });
 

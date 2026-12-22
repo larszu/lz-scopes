@@ -183,7 +183,6 @@ function laptop(cv: HTMLCanvasElement, s: Shown, p2: HTMLCanvasElement) {
   }
 }
 
-/** A key of a panel: dark cap, a thin edge, and a lit face when it is on. */
 /** Colours of a key cap: the lit face at the top edge, the body below it. */
 const CAP: Record<'air' | 'preview' | 'on' | 'off', readonly [top: string, bottom: string, glow: string, text: string]> = {
   air: ['#ff6257', '#b81a10', '#ff2a1c', '#fff4f2'],

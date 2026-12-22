@@ -197,14 +197,17 @@ async function createWindow() {
   });
   // floating scope overlay above other programs (#302): output windows opened with float=1
   const floating = setupFloatOverlay({ app, screen, globalShortcut, ipcMain });
-  mainWindow.webContents.on('did-create-window', (win, details) => { if (localPage(details.url)) floating.attach(win, details.url); });
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+  const isSimulator = (url) => localPage(url) && new URL(url).pathname === '/simulator.html';
+  // the simulator window can outlive the main one
+  const mainOpen = () => !!mainWindow && !mainWindow.isDestroyed();
+  const hereDisplay = () => (mainOpen() ? screen.getDisplayMatching(mainWindow.getBounds()) : screen.getPrimaryDisplay());
+  const openWindow = ({ url }) => {
     const fl = localPage(url) ? floating.options(url, { backgroundColor: '#000000', autoHideMenuBar: true, title: text('output'), webPreferences: { contextIsolation: true, sandbox: true } }) : null;
     if (fl) return { action: 'allow', overrideBrowserWindowOptions: fl };
-    if (localPage(url) && new URL(url).pathname === '/simulator.html') {
+    if (isSimulator(url)) {
       // Shading simulator (src/simulator): a window of the app, so that it runs here and not in
       // the system browser. The laptop in its control room loads ./index.html, this very app.
-      const b = screen.getDisplayMatching(mainWindow.getBounds()).workArea;
+      const b = hereDisplay().workArea;
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -219,7 +222,7 @@ async function createWindow() {
       // Scope/picture output on a chosen screen, fullscreen if asked.
       const q = new URL(url).searchParams;
       const d = screen.getAllDisplays().find((x) => String(x.id) === q.get('display'));
-      const b = (d ?? screen.getDisplayMatching(mainWindow.getBounds())).bounds;
+      const b = (d ?? hereDisplay()).bounds;
       const fs = q.get('fs') === '1' && !!d;
       return {
         action: 'allow',
@@ -233,7 +236,7 @@ async function createWindow() {
     }
     if (localPage(url) && url.includes('out=')) {
       // Pattern output: open on another display if there is one, e.g. the projector.
-      const here = screen.getDisplayMatching(mainWindow.getBounds());
+      const here = hereDisplay();
       const other = screen.getAllDisplays().find((d) => d.id !== here.id);
       const b = (other ?? here).workArea;
       return {
@@ -247,6 +250,18 @@ async function createWindow() {
     }
     if (/^(https?:\/\/|mailto:)/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
+  };
+  mainWindow.webContents.setWindowOpenHandler(openWindow);
+  mainWindow.webContents.on('did-create-window', (win, details) => {
+    if (!localPage(details.url)) return;
+    floating.attach(win, details.url);
+    if (!isSimulator(details.url)) return;
+    // the laptop in the simulator is the whole app, links included: same rules as the main window
+    win.webContents.setWindowOpenHandler(openWindow);
+    win.webContents.on('will-navigate', (e, url) => {
+      if (isSimulator(url)) return; // the language switch reloads the page
+      if (!localPage(url)) { e.preventDefault(); shell.openExternal(url); } else if (mainOpen()) { e.preventDefault(); mainWindow.show(); mainWindow.focus(); }
+    });
   });
   mainWindow.webContents.on('will-navigate', (e, url) => { if (!localPage(url)) { e.preventDefault(); shell.openExternal(url); } });
   await mainWindow.loadURL(origin);

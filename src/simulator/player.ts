@@ -75,7 +75,7 @@ export type EyeMode = 'first' | 'third';
  * the look only to `tilt` of its angle — at full tilt a glance down at the desk lifted the camera to the
  * ceiling, and the player saw the room from above instead of their own back.
  */
-export const THIRD = { back: 155, up: 38, side: 50, near: 45, pivot: 0, tilt: 0.3 } as const;
+export const THIRD = { back: 155, up: 38, side: 50, near: 45, tilt: 0.3, aim: 0.5 } as const;
 
 export interface Shot { x: number; y: number; z: number; yaw: number; pitch: number; /** distance to the head, 0 in the first person */ far: number }
 
@@ -87,9 +87,7 @@ export interface Shot { x: number; y: number; z: number; yaw: number; pitch: num
 export function shot(b: Body, yaw: number, pitch: number, mode: EyeMode, blocks: readonly Box[] = BLOCKS): Shot {
   const head = { x: b.x, y: eyeY(b), z: b.z };
   if (mode === 'first') return { ...head, yaw, pitch, far: 0 };
-  // the camera turns around the shoulders, so the figure sits in the lower half of the picture
-  head.y -= THIRD.pivot;
-  // opposite the view: looking down puts the camera higher, so the head stays in the middle
+  // opposite the view, and a little higher when the player looks down
   const lean = pitch * THIRD.tilt;
   const back = { x: Math.sin(yaw) * Math.cos(lean), y: -Math.sin(lean), z: Math.cos(yaw) * Math.cos(lean) };
   const side = { x: Math.cos(yaw), z: -Math.sin(yaw) };
@@ -109,10 +107,11 @@ export function shot(b: Body, yaw: number, pitch: number, mode: EyeMode, blocks:
     if (!clear(p.x, p.y, p.z, blocks)) break;
     far = d;
   }
-  // aim back at the head: the camera stands higher than the eye, so without this it looks over the
-  // figure and the player sees ceiling instead of their own shoulders
-  const drop = Math.atan2(THIRD.up * Math.min(1, far / THIRD.near) + 8, Math.max(1, far));
-  return { ...spot(far), yaw, pitch: pitch - drop, far };
+  // the camera stands higher than the eye: it looks down a part of the way to the head, so that the
+  // figure stands in the picture from head to hip and the room in front of it stays in view; never
+  // past straight down, where the picture would turn over
+  const drop = THIRD.aim * Math.atan2(THIRD.up * Math.min(1, far / THIRD.near), Math.max(1, far));
+  return { ...spot(far), yaw, pitch: Math.max(-1.5, pitch - drop), far };
 }
 
 /** Room for the camera itself: inside the walls, under the ceiling, not in the furniture. */

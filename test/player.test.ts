@@ -68,6 +68,9 @@ describe('the player in the control room', () => {
       expect(s.far, `pitch ${pitch}`).toBeGreaterThanOrEqual(SEE_FIGURE);
     }
   });
+  it('never tips the picture over, however far down the player looks', () => {
+    for (const pitch of [-1.2, -1.35]) expect(shot(at(-12, 120), 0, pitch, 'third', BLOCKS).pitch).toBeGreaterThan(-Math.PI / 2);
+  });
   it('shows the figure at every station of the room', () => {
     for (const [name, p] of Object.entries(STAND)) {
       const s = shot({ ...at(p.x, p.z, p.yaw), seated: name === 'seat' }, p.yaw, -0.1, 'third', BLOCKS);

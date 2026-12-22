@@ -50,7 +50,7 @@ export interface GameParts {
   help: () => Kid;
   /** Language, flat view, link to the app: the top row of the pause menu. */
   settings: () => Kid;
-  /** Actions and results of the exercise; they live in the debrief. */
+  /** Actions and results of the exercise: in the debrief after a try, in the pause menu otherwise. */
   dock: HTMLElement;
 }
 
@@ -59,6 +59,8 @@ export interface GameActions {
   stopped: (on: boolean) => void;
   /** The player wants to start the mission from the briefing. */
   go: () => void;
+  /** The player reports ready (the button on a touch screen; Enter does the same). */
+  ready: () => void;
 }
 
 export interface Game {
@@ -66,15 +68,21 @@ export interface Game {
   readonly el: HTMLElement;
   mission(m: Mission): void;
   air(a: AirState | null): void;
-  /** The director over the talkback, as a subtitle. */
+  /** The director over the talkback, as a subtitle; while a screen is open the line waits for it to close. */
   say(who: string, line: string): void;
-  /** Mission briefing; it closes with the button, with Enter or by itself. */
+  /** Mission briefing; it closes with its button. */
   brief(m: Mission): void;
-  /** Debrief after a try: the dock moves in, the game waits. */
-  debrief(on: boolean, won: boolean): void;
-  pause(on?: boolean): void;
-  /** Show the knob strip (a key picked a control); it fades out again by itself. */
+  /** What came of a try, or what the director answered: the dock moves in, the game waits. */
+  debrief(title: string, won: boolean): void;
+  pause(): void;
+  /** Close whatever is open and play on. */
+  resume(): void;
+  /** Press the main button of the open screen (gamepad). */
+  confirm(): void;
+  /** Show the knob strip. It stays while a knob in it has the focus, otherwise it leaves by itself. */
   knobs(on: boolean): void;
+  /** What reporting ready is called right now (start, report ready); null while there is nothing to report. */
+  ready(label: string | null): void;
   readonly open: boolean;
   /** Esc: close what is open, else pause. True when it did something. */
   escape(): boolean;
@@ -97,25 +105,41 @@ export function makeGame(parts: GameParts, on: GameActions): Game {
 
   const hudKeys = h('p', { class: 'hud-keys' }, k('g2.keys'));
   const hudPanel = h('div', { class: 'hud-panel', hidden: true }, parts.panel);
-  const hud = h('div', { class: 'hud' }, hudMission, hudAir, parts.tip, hudPanel, hudTalk, hudKeys);
-  let panelTimer = 0;
+  // without a keyboard there is no Esc, no Enter and no knob key: the same three things as buttons
+  const readyBtn = button('', () => on.ready(), { variant: 'primary', attrs: { 'data-hud': 'ready' } });
+  const hudTouch = h('div', { class: 'hud-touch' },
+    button(k('g2.pause'), () => show('pause'), { attrs: { 'data-hud': 'pause' } }),
+    button(k('g2.knobs'), () => { pinned = !!hudPanel.hidden; strip(pinned); }, { attrs: { 'data-hud': 'knobs' } }),
+    readyBtn);
+  const hud = h('div', { class: 'hud' }, hudMission, hudAir, parts.tip, h('div', { class: 'hud-low' }, hudTalk, hudPanel, hudKeys, hudTouch));
+
+  /** Opened with the button the strip stays until the button closes it. */
+  let pinned = false, panelTimer = 0;
+  function strip(show: boolean) {
+    clearTimeout(panelTimer);
+    hudPanel.hidden = !show;
+    if (!show) pinned = false;
+    else if (!pinned && !hudPanel.contains(document.activeElement)) panelTimer = window.setTimeout(() => strip(false), 9_000);
+  }
+  hudPanel.addEventListener('focusin', () => clearTimeout(panelTimer));
+  hudPanel.addEventListener('focusout', (e) => { if (!hudPanel.hidden && !hudPanel.contains(e.relatedTarget as Node | null)) { clearTimeout(panelTimer); if (!pinned) panelTimer = window.setTimeout(() => strip(false), 9_000); } });
 
   // ---------------------------------------------------------------- the three screens
 
   const briefNo = h('p', { class: 'skick' }), briefName = h('h2', null), briefStory = h('p', { class: 'sstory' }), briefGoal = h('p', { class: 'sgoal' });
-  const goBtn = button(k('g2.go'), () => { close('brief'); on.go(); }, { variant: 'primary', attrs: { 'data-act': 'go' } });
+  const goBtn = button(k('g2.go'), () => { close(); on.go(); }, { variant: 'primary', attrs: { 'data-act': 'go' } });
   const briefScreen = screen('brief', h('div', { class: 'card' }, briefNo, briefName, briefStory, h('div', { class: 'goalbox' }, h('b', null, k('goal')), briefGoal), h('div', { class: 'srow' }, goBtn)));
 
-  const afterTitle = h('h2', null), afterStars = h('div', { class: 'sstars' });
+  const afterTitle = h('h2', null), afterDock = h('div', null);
   const afterScreen = screen('after', h('div', { class: 'card wide' },
-    h('div', { class: 'srow phead' }, afterTitle, afterStars, h('span', { class: 'spacer' }),
-      button(k('g2.resume'), () => close('after'), { attrs: { 'data-act': 'back' } })),
-    parts.dock));
+    h('div', { class: 'srow phead' }, afterTitle, h('span', { class: 'spacer' }), button(k('g2.resume'), () => close(), { attrs: { 'data-act': 'back' } })),
+    afterDock));
 
+  const pauseDock = h('div', null);
   const pauseScreen = screen('pause', h('div', { class: 'card wide pausecard' },
-    h('div', { class: 'srow phead' }, h('h2', null, k('g2.pause')), h('span', { class: 'spacer' }), button(k('g2.resume'), () => pause(false), { variant: 'primary', attrs: { 'data-act': 'resume' } })),
+    h('div', { class: 'srow phead' }, h('h2', null, k('g2.pause')), h('span', { class: 'spacer' }), button(k('g2.resume'), () => close(), { variant: 'primary', attrs: { 'data-act': 'resume' } })),
     h('div', { class: 'pcols' },
-      h('div', null, h('h3', { class: 'kicker' }, k('g2.missions')), parts.missions, parts.task, parts.show),
+      h('div', null, h('h3', { class: 'kicker' }, k('g2.missions')), parts.missions, parts.task, pauseDock, parts.show),
       h('div', null, h('h3', { class: 'kicker' }, k('g2.go2')), parts.places, ...parts.bars, parts.help())),
     h('div', { class: 'srow pfoot' }, parts.settings())));
 
@@ -123,32 +147,45 @@ export function makeGame(parts: GameParts, on: GameActions): Game {
     return h('div', { class: `screen screen-${name}`, hidden: true, role: 'dialog', 'aria-modal': 'true' }, inner);
   }
 
-  const el = h('div', { class: 'game' }, parts.room, hud, briefScreen, afterScreen, pauseScreen);
+  const el = h('div', { class: 'game' }, h('h1', { class: 'unseen' }, k('title')), parts.room, hud, briefScreen, afterScreen, pauseScreen);
 
   // ---------------------------------------------------------------- opening and closing
 
-  const screens: Record<string, HTMLElement> = { brief: briefScreen, after: afterScreen, pause: pauseScreen };
-  let shown: string | null = null;
-  let briefTimer = 0;
+  const screens = { brief: briefScreen, after: afterScreen, pause: pauseScreen };
+  let shown: keyof typeof screens | null = null;
+  /** What the director said while a screen was open. */
+  let waiting: [who: string, line: string] | null = null;
+  /** The button that leads on: Enter, the gamepad and the focus go there. */
+  const main = () => shown && (screens[shown].querySelector<HTMLElement>(shown === 'after' ? '[data-act="next"]' : '.primary') ?? screens[shown].querySelector<HTMLElement>('button'));
 
   function show(name: keyof typeof screens) {
-    if (shown === name) return;
-    if (shown) screens[shown].hidden = true;
-    shown = name;
-    screens[name].hidden = false;
-    el.classList.add('stopped');
-    on.stopped(true);
-    screens[name].querySelector<HTMLElement>('button, [tabindex]')?.focus({ preventScroll: true });
+    if (name !== 'brief') (name === 'after' ? afterDock : pauseDock).append(parts.dock);
+    if (shown !== name) {
+      if (shown) screens[shown].hidden = true;
+      shown = name;
+      screens[name].hidden = false;
+      el.classList.add('stopped');
+      on.stopped(true);
+    }
+    main()?.focus({ preventScroll: true });
   }
-  function close(name?: string) {
-    if (!shown || (name && shown !== name)) return;
+  function close() {
+    if (!shown) return;
     screens[shown].hidden = true;
     shown = null;
     el.classList.remove('stopped');
-    clearTimeout(briefTimer);
     on.stopped(false);
+    if (waiting) { say(...waiting); waiting = null; }
   }
-  const pause = (want?: boolean) => { const want2 = want ?? shown !== 'pause'; if (want2) show('pause'); else close(); };
+  function say(who: string, line: string) {
+    if (shown) { waiting = [who, line]; return; }
+    talkWho.textContent = who;
+    talkLine.textContent = line;
+    hudTalk.hidden = false;
+    hudTalk.classList.remove('fresh'); void hudTalk.offsetWidth; hudTalk.classList.add('fresh');
+    clearTimeout(talkTimer);
+    talkTimer = window.setTimeout(() => { hudTalk.hidden = true; }, 11_000);
+  }
 
   return {
     el,
@@ -166,39 +203,31 @@ export function makeGame(parts: GameParts, on: GameActions): Game {
       airState.classList.toggle('bad', !a.good);
       airShare.textContent = t('shsim.live.share', { n: Math.round(a.share * 100) });
     },
-    say(who, line) {
-      talkWho.textContent = who;
-      talkLine.textContent = line;
-      hudTalk.hidden = false;
-      hudTalk.classList.remove('fresh'); void hudTalk.offsetWidth; hudTalk.classList.add('fresh');
-      clearTimeout(talkTimer);
-      talkTimer = window.setTimeout(() => { hudTalk.hidden = true; }, 11_000);
-    },
+    say,
     brief(m) {
       briefNo.textContent = m.no ? t('shsim.g2.mission', { n: m.no }) : k('free');
       briefName.textContent = m.no ? m.name : k('free');
       briefStory.textContent = m.story;
       briefGoal.textContent = m.goal;
+      // nothing from the mission before hangs over into this one
+      strip(false); waiting = null; hudTalk.hidden = true;
       show('brief');
     },
-    debrief(open, won) {
-      if (!open) { close('after'); return; }
-      afterTitle.textContent = won ? k('g2.done') : k('g2.notYet');
+    debrief(title, won) {
+      afterTitle.textContent = title;
       afterTitle.classList.toggle('won', won);
-      afterStars.replaceChildren();
       show('after');
     },
-    pause,
-    knobs(on) {
-      clearTimeout(panelTimer);
-      hudPanel.hidden = !on;
-      if (on) panelTimer = window.setTimeout(() => { hudPanel.hidden = true; }, 9_000);
-    },
+    pause: () => show('pause'),
+    resume: close,
+    confirm() { main()?.click(); },
+    knobs: strip,
+    ready(label) { readyBtn.hidden = !label; if (label) readyBtn.textContent = label; },
     get open() { return shown !== null; },
     escape() {
-      if (!shown) { pause(true); return true; }
-      if (shown === 'pause' || shown === 'after') { close(); return true; }
-      return false;
+      if (shown === 'brief') return false;
+      if (shown) close(); else show('pause');
+      return true;
     },
   };
 }

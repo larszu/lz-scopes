@@ -3,7 +3,7 @@
 // it, a paired tablet is counted, and switching off closes the listener again.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module
-import { DEVICE_TIMEOUT_MS, MODES, TabletShare, newCode, newToken, tabletInfo, tabletPage, tabletUrls } from '../server/tablet.mjs';
+import { DEVICE_TIMEOUT_MS, MAX_CODE_TRIES, MODES, TabletShare, newCode, newToken, tabletInfo, tabletPage, tabletUrls } from '../server/tablet.mjs';
 import { controlAccess } from '../server/control.mjs';
 
 /** A share whose listener is a stub: no socket, but the same state machine. */
@@ -48,6 +48,7 @@ describe('pairing', () => {
     await share.stop();
     await share.start(0);
     expect(share.token).not.toBe(first.token);
+    expect(share.code).not.toBe(first.code);
     expect(counts()).toEqual({ opened: 2, stopped: 1 });
   });
 
@@ -135,16 +136,53 @@ describe('addresses', () => {
 });
 
 describe('access with the pairing token', () => {
-  it('a tablet in the network is let in with the token and refused without it', async () => {
+  it('the pairing code closes after too many wrong tries, the QR code does not', async () => {
     const { share } = stubShare();
     await share.start(0);
-    const from = (presented: string | null) => controlAccess({
-      remote: '192.0.2.5', token: share.accepts(presented) ? share.token : '', presented,
-      origin: 'http://192.0.2.10:4193', host: '192.0.2.10:4193',
+    const code = share.code, token = share.token;
+    for (let i = 0; i < MAX_CODE_TRIES; i++) expect(share.tokenForCode('000000' === code ? '111111' : '000000')).toBe('');
+    // the right code no longer helps either – but whoever scanned the QR code keeps working
+    expect(share.tokenForCode(code)).toBe('');
+    expect(share.codeBurnt).toBe(true);
+    expect(share.status().code).toBe('');
+    expect(share.accepts(token)).toBe(true);
+    // switching off and on again mints a fresh code with a fresh budget
+    await share.stop();
+    await share.start(0);
+    expect(share.codeBurnt).toBe(false);
+    expect(share.tokenForCode(share.code)).toBe(share.token);
+  });
+
+  it('two switch-ons at once open one listener, and a stop in between leaves none', async () => {
+    let opened = 0, stopped = 0;
+    const slow = new TabletShare({
+      open: async (port: number) => {
+        opened++;
+        await new Promise((r) => setTimeout(r, 20));
+        return { port: port || 41930, bonjour: null, stop: () => { stopped++; } };
+      },
     });
-    expect(from(share.token)).toBe(null);
-    expect(from(null)).toMatchObject({ status: 403 });
-    expect(from('b'.repeat(32))).toMatchObject({ status: 403 });
+    await Promise.all([slow.start(0), slow.start(0), slow.start(0)]);
+    expect(opened).toBe(1);
+    expect(slow.on).toBe(true);
+    await slow.stop();
+    expect(stopped).toBe(1);
+    // a stop while the listener is still opening must not leave it running
+    const race = slow.start(0);
+    const off = slow.stop();
+    await Promise.all([race, off]);
+    expect(slow.on).toBe(false);
+    expect(stopped).toBe(2);
+  });
+
+  it('a window that closes is gone from the list at once', async () => {
+    const { share } = stubShare();
+    await share.start(0);
+    share.seen({ ip: '192.0.2.5', mode: 'screen', agent: 'iPad' });
+    share.seen({ ip: '192.0.2.6', mode: 'rcp', agent: 'iPad' });
+    expect(share.devices()).toHaveLength(2);
+    share.forget({ ip: '192.0.2.5', mode: 'screen' });
+    expect(share.devices().map((d: { ip: string }) => d.ip)).toEqual(['192.0.2.6']);
   });
 
   it('a page of a foreign origin stays refused even with the token', async () => {
@@ -157,6 +195,20 @@ describe('access with the pairing token', () => {
   });
 });
 
+describe('the dialog on the computer', () => {
+  it('names a device by its user agent', async () => {
+    const { deviceName } = await import('../src/tablet');
+    expect(deviceName('Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15')).toBe('iPad');
+    expect(deviceName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)')).toBe('iPhone');
+    expect(deviceName('Mozilla/5.0 (Linux; Android 14; Pixel 8)')).toBe('Android');
+    expect(deviceName('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)')).toBe('Mac');
+    expect(deviceName('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe('Windows');
+    expect(deviceName('')).toBe('?');
+    // anything else is cut, so one long agent string cannot stretch the dialog
+    expect(deviceName('x'.repeat(80))).toHaveLength(24);
+  });
+});
+
 describe('the page', () => {
   it('offers the three jobs and carries the token from the QR code', () => {
     const page = tabletPage('de');
@@ -164,7 +216,7 @@ describe('the page', () => {
     expect(page).toContain('Bild mit Overlays');
     expect(page).toContain('Fernbedienung');
     // second screen = the app as its own window; the other two talk to the bridge
-    expect(page).toContain("location.replace('/?window=' + WIN + '&k=' + token)");
+    expect(page).toContain("location.href = '/?window=' + WIN + '&k=' + token;");
     expect(page).toContain('/api/tablet/ping');
     expect(page).toContain('/api/control');
     expect(page).toContain('/api/outputs');
@@ -226,11 +278,62 @@ describe('bridge', () => {
     expect(await fetch(`${shared}/t/000000`, { redirect: 'manual' })
       .then((x) => (x.headers.get('location') === `/tablet?k=${share!.token}` ? 302 : x.status))).toBe(404);
 
-    expect(await fetch(`${shared}/api/tablet/ping?mode=overlay`).then((x) => x.status)).toBe(401);
+    // the gate of the share listener answers before the route does: no token, no data
+    expect(await fetch(`${shared}/api/tablet/ping?mode=overlay`).then((x) => x.status)).toBe(403);
     const ping = await fetch(`${shared}/api/tablet/ping?mode=overlay&token=${share!.token}`);
     expect(ping.status).toBe(200);
     const info = await api('/api/tablet');
     expect((info.body as unknown as { devices: { mode: string }[] }).devices.map((d) => d.mode)).toEqual(['overlay']);
+  });
+
+  it('hands out nothing but the page without the pairing token', async () => {
+    const shared = `http://127.0.0.1:${share!.port}`;
+    // what a stranger on the same Wi-Fi gets without the QR code: the page, and nothing else
+    for (const path of ['/api/devices', '/api/outputs', '/api/recordings', '/api/known-sources', '/out/x.mjpeg', '/api/control']) {
+      expect([path, await fetch(`${shared}${path}`).then((x) => x.status)]).toEqual([path, 403]);
+    }
+    // with the token the same routes answer (403 only ever came from the gate)
+    for (const path of ['/api/devices', '/api/outputs']) {
+      expect([path, await fetch(`${shared}${path}?token=${share!.token}`).then((x) => x.status)]).toEqual([path, 200]);
+    }
+    // a WebSocket without the token is refused at the upgrade
+    const sock = await fetch(`${shared}/stream?url=pattern:bars`, { headers: { upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', 'sec-websocket-version': '13' } }).catch((e: Error) => e);
+    expect(sock instanceof Error ? 'refused' : sock.status).not.toBe(101);
+  });
+
+  it('the page sets the pairing cookie, so the app on the iPad needs no token in every address', async () => {
+    const shared = `http://127.0.0.1:${share!.port}`;
+    const page = await fetch(`${shared}/tablet?k=${share!.token}`);
+    const cookie = page.headers.get('set-cookie') ?? '';
+    expect(cookie).toContain(`lzs_share=${share!.token}`);
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/SameSite=Lax/i);
+    // and that cookie alone opens the same doors as the token in the query
+    expect(await fetch(`${shared}/api/devices`, { headers: { cookie: `lzs_share=${share!.token}` } }).then((x) => x.status)).toBe(200);
+    expect(await fetch(`${shared}/api/devices`, { headers: { cookie: 'lzs_share=' + 'b'.repeat(32) } }).then((x) => x.status)).toBe(403);
+  });
+
+  it('the switch itself stays with this computer, and the listener really is on the network', async () => {
+    const info = (await api('/api/tablet')).body as unknown as { network: boolean; urls: { address: string; url: string }[] };
+    if (!info.network) return; // a machine without a network interface of its own
+    const { address } = info.urls[0];
+    // the second listener binds 0.0.0.0, so its own LAN address answers too
+    expect(await fetch(`http://${address}:${share!.port}/tablet`, { signal: AbortSignal.timeout(2000) }).then((x) => x.status)).toBe(200);
+    // but switching the share on or off is never a thing the network may do
+    expect(await fetch(`http://${address}:${share!.port}/api/tablet?token=${share!.token}`, { signal: AbortSignal.timeout(2000) }).then((x) => x.status)).toBe(403);
+    // control, however, is exactly what the token is for
+    expect(await fetch(`http://${address}:${share!.port}/api/control?token=${share!.token}`, { signal: AbortSignal.timeout(2000) }).then((x) => x.status)).toBe(200);
+    expect(await fetch(`http://${address}:${share!.port}/api/control`, { signal: AbortSignal.timeout(2000) }).then((x) => x.status)).toBe(403);
+  });
+
+  it('a broken address is answered, not a reason to fall over', async () => {
+    const shared = `http://127.0.0.1:${share!.port}`;
+    expect(await fetch(`${shared}/%zz`).then((x) => x.status)).toBe(400);
+    // a mistyped short address lands on the hint, not on the whole app
+    expect(await fetch(`${shared}/t/4815`).then((x) => x.status)).toBe(404);
+    expect(await fetch(`${shared}/t/48150x`).then((x) => x.status)).toBe(404);
+    // and the listener is still there afterwards
+    expect(await fetch(`${shared}/tablet`).then((x) => x.status)).toBe(200);
   });
 
   it('switching off closes the listener and voids the token', async () => {

@@ -6,7 +6,9 @@ Ein iPad im selben WLAN wird zweiter Bildschirm, Bildmonitor mit den Overlays od
 
 ## Wie es arbeitet
 
-Die Bridge in der Desktop-App hört normalerweise nur auf `127.0.0.1` – kein anderes Gerät kommt heran. Beim Teilen öffnet sie **einen zweiten Zugang derselben Bridge** im lokalen Netz (Port 4193, wenn frei, sonst ein freier), meldet ihn per Bonjour an und gibt einen **Kopplungs-Token** aus. Den trägt der QR-Code. Wird das Teilen beendet, schließt der Zugang, der Token gilt nicht mehr und offene Seiten fallen ab.
+Die Bridge in der Desktop-App hört normalerweise nur auf `127.0.0.1` – kein anderes Gerät kommt heran. Beim Teilen öffnet sie **einen zweiten Zugang derselben Bridge** im lokalen Netz, meldet ihn per Bonjour an und gibt einen **Kopplungs-Token** aus. Den trägt der QR-Code. Wird das Teilen beendet, schließt der Zugang, der Token gilt nicht mehr und offene Seiten fallen ab.
+
+Der Port ist der Port der Bridge + 1 (also 4193 bei den üblichen 4192), und ein freier, wenn der belegt ist; `LZS_SHARE_PORT` setzt ihn von Hand. Dialog, QR-Code und Kurzadresse tragen immer den Port, der wirklich gilt.
 
 Dafür braucht es keine Umgebungsvariable und keinen Neustart. `LZS_HOST=0.0.0.0` (docs/ios.de.md) gibt es weiter und ist der ältere, dauerhafte Weg; das Teilen ist der, den man für einen Job einschaltet und danach wieder aus.
 
@@ -38,18 +40,20 @@ Die Seite läuft in Safari. „Zum Home-Bildschirm“ macht sie bildschirmfülle
 
 ## Was das iPad darf
 
-Der Kopplungs-Token ist das, was das Teilen ausgibt, und das, was die Bridge prüft:
+Der Kopplungs-Token ist das, was das Teilen ausgibt, und der zweite Zugang prüft ihn vor allem anderen:
 
-- **Seite** und **Bild** eines Ausgabefensters sind im Netz offen, solange geteilt wird – wie jedes andere Bild, das die Bridge ausliefert (siehe die Warnung in docs/ios.de.md).
-- **Steuern** (`/api/control`, `/control`) und ein **Fenster der App** (`/control?role=app&window=ipad`) brauchen den Token. Ohne ihn antwortet die Bridge `401`/`403`, wie bei jedem anderen Client im Netz.
+- **Ohne Token** liefert der geteilte Port die Seite (`/tablet`, `/ipad`, `/t/<Code>`) und die Dateien der App – sonst nichts. Bilder, Ströme, Aufnahmen, Geräte und Steuern (`/api/…`, `/out/…`, `/rec/…`, jeder WebSocket) antworten `403`.
+- Die Seite legt den Token beim Öffnen in einen **Cookie** (`lzs_share`, HttpOnly, SameSite=Lax). Damit arbeiten zweiter Bildschirm, Bild und Bedienfeld, ohne dass er an eine Adresse nach der anderen gehängt wird.
+- Das **Ein- und Ausschalten** (`/api/tablet`) bleibt beim Rechner, auf dem die Bridge läuft – mit Token wie ohne.
 - Eine Seite **fremder Herkunft** wird auch mit Token abgewiesen (Origin-Prüfung wie bei der Control-API).
-- Der Token hat 32 Hex-Zeichen, der Kopplungscode sechs Ziffern; beide sind bei jedem Einschalten neu und mit dem Ausschalten weg.
+- Der Token hat 32 Hex-Zeichen, der Kopplungscode sechs Ziffern; beide sind bei jedem Einschalten neu und mit dem Ausschalten weg. Nach zehn falschen Codes antwortet die Kurzadresse nicht mehr – der QR-Code geht weiter, einen neuen Code gibt es durch Aus- und wieder Einschalten.
+- Das ist der eine Unterschied zu `LZS_HOST=0.0.0.0` (docs/ios.de.md), wo die ganze Bridge für jeden im Netz offen steht.
 
-Fernbedienen ist eine Pro-Funktion (`companion`, dasselbe Tor wie Bitfocus Companion und die Control-API). Zweiter Bildschirm und Bildspiegel sind für sich nicht gesperrt; die Quellen dahinter sind es, wie überall.
+Fernbedienen ist eine Pro-Funktion (`companion`, dieselbe Schranke wie Bitfocus Companion und die Control-API). Zweiter Bildschirm und Zusehen beim Bild sind für sich nicht gesperrt; dass das iPad den Rechner **bittet, ein Ausgabefenster zu öffnen**, läuft über die Control-API und ist Pro wie das Fernbedienen – wird das Fenster am Rechner von Hand geöffnet, bleibt der Spiegel frei.
 
 ## Grenzen
 
-- Geprüft mit Unit-Tests und der Bridge von Ende zu Ende (`test/tablet.test.ts`): zweiter Zugang, Kopplungscode, Herzschlag, Ausschalten. **Nicht mit einem echten iPad geprüft** – hier steht keins, wie beim Rest von docs/ios.de.md.
+- Geprüft mit Unit-Tests und der Bridge von Ende zu Ende (`test/tablet.test.ts`): zweiter Zugang im Netz, die Schranke davor, der Kopplungs-Cookie, Kopplungscode samt Grenze, Herzschlag und Ausschalten. **Nicht mit einem echten iPad geprüft** – hier steht keins, wie beim Rest von docs/ios.de.md.
 - Der zweite Bildschirm lässt das Netz das Bild tragen. Wie gut das im 5-GHz-WLAN mit 1080p oder UHD geht, ist offen; der Bildspiegel ist der sparsame Weg und der Rückfall.
 - „Bild mit Overlays“ öffnet am Rechner ein Ausgabefenster (dort entsteht das Bild). Wird es dort geschlossen, endet der Spiegel.
 - Ton wird nicht geteilt.
@@ -62,7 +66,7 @@ Fernbedienen ist eine Pro-Funktion (`companion`, dasselbe Tor wie Bitfocus Compa
 | `GET /api/tablet` | Zustand, Adressen, Kopplungscode, Token, Geräte (nur dieser Rechner) |
 | `POST /api/tablet` `{"on":true\|false}` | Teilen ein- oder ausschalten (nur dieser Rechner) |
 | `GET /api/tablet/ping?mode=<Job>&token=<Token>` | Herzschlag eines Tablets, damit der Dialog es listen kann |
-| `GET /tablet`, `GET /ipad` | die Seite (nimmt den Token als `?k=`) |
+| `GET /tablet`, `GET /ipad` | die Seite (nimmt den Token als `?k=` und setzt den Cookie `lzs_share`) |
 | `GET /t/<Code>` | die getippte Kurzadresse; antwortet `302` auf `/tablet?k=<Token>` |
 
 ```bash

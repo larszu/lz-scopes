@@ -9,6 +9,7 @@ export default {
   'tablet.start': 'Teilen',
   'tablet.stop': 'Teilen beenden',
   'tablet.starting': 'startet …',
+  'tablet.stopping': 'beendet …',
   'tablet.on': 'Geteilt',
   'tablet.off': 'Nicht geteilt',
   'tablet.scan': 'Mit der iPad-Kamera scannen',
@@ -25,6 +26,7 @@ export default {
   'tablet.noNet': 'Dieser Rechner hat außer sich selbst kein Netzwerk – ins WLAN bringen, in dem auch das iPad ist.',
   'tablet.remote': 'Das Teilen gehört dem Rechner, auf dem die Bridge läuft. Dort LZ Scopes öffnen.',
   'tablet.failed': 'Das Teilen ließ sich nicht starten: {error}',
-  'tablet.warn': 'Solange geteilt wird, sieht jeder in diesem Netzwerk mit dem QR-Code oder dem Kopplungscode die Bilder und kann LZ Scopes bedienen. Der Code ist bei jedem Teilen neu.',
+  'tablet.codeBurnt': 'Der Kopplungscode wurde zu oft falsch eingetippt und ist gesperrt. Der QR-Code geht weiter; für einen neuen Code das Teilen beenden und neu teilen.',
+  'tablet.warn': 'Wer den QR-Code oder den Kopplungscode hat, sieht die Bilder dieses Rechners und kann LZ Scopes bedienen, solange geteilt wird. Beides ist jedes Mal neu.',
   'tablet.bonjour': 'Die iPad-App findet diesen Rechner von selbst (Einstellungen → Bridge → Bridge im Netzwerk suchen).',
 } satisfies Translation<typeof en>;

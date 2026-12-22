@@ -1760,7 +1760,7 @@ const handleRequest = (req, res) => {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     return res.end(tabletPage(consentLang(req.headers['accept-language'])));
   }
-  const pairCode = /^\/t\/(\d{6})$/.exec(path);
+  const pairCode = /^\/t\/([^/]{1,32})$/.exec(path);
   if (pairCode) {
     // short address for typing by hand instead of scanning: the pairing code leads to the page
     const paired = SHARE.tokenForCode(pairCode[1]);
@@ -1785,7 +1785,9 @@ const handleRequest = (req, res) => {
     return res.end(JSON.stringify(phoneInfo({ port: server.address()?.port ?? 0, host: LISTEN_HOST, outputs: [...outputs.keys()], fmt: q.get('fmt') ?? '9:16', out: (q.get('out') ?? '').replace(/[^\w-]/g, '') })));
   }
   if (DEV) { res.writeHead(404); return res.end('bridge only (dev mode) – UI via vite'); }
-  let file = normalize(join(DIST, decodeURIComponent(path)));
+  let decoded;
+  try { decoded = decodeURIComponent(path); } catch { res.writeHead(400); return res.end(); }
+  let file = normalize(join(DIST, decoded));
   if (!file.startsWith(DIST)) { res.writeHead(403); return res.end(); }
   if (!existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html');
   if (!existsSync(file)) { res.writeHead(500); return res.end('dist missing – run `npm run build` first'); }
@@ -2040,9 +2042,14 @@ const meterWss = new WebSocketServer({ noServer: true, perMessageDeflate: false,
 const uploadWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
 const ctlWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 256 * 1024 });
 
+/** The pairing cookie of a shared page (#355): set in shareCookie(), sent by every later request. */
+const SHARE_COOKIE = 'lzs_share';
+const cookieToken = (req) => /(?:^|;\s*)lzs_share=([a-f0-9]{32})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1] ?? null;
 const presentedToken = (req) => {
   const auth = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1];
-  return auth ?? new URL(req.url ?? '', 'http://x').searchParams.get('token');
+  const q = new URL(req.url ?? '', 'http://x').searchParams;
+  // `k` is what the QR code carries, `token` what the control API documents; the cookie follows both
+  return auth ?? q.get('token') ?? q.get('k') ?? cookieToken(req);
 };
 const accessProblem = (req) => {
   const presented = presentedToken(req);
@@ -2056,10 +2063,33 @@ const accessProblem = (req) => {
 // address, the Bonjour announcement and the pairing token come from here.
 /** Preferred port of the share listener: the bridge's port + 1 (LZS_SHARE_PORT overrides). */
 const sharePort = () => Number(process.env.LZS_SHARE_PORT) || (server.address()?.port ?? 4192) + 1;
+/**
+ * What the share listener hands out without the pairing token (#355): the iPad page, the short
+ * address and the files of the app itself. Everything that carries pictures, recordings, devices
+ * or control – /api/…, /out/…, /rec/…, /allow, /metrics and every WebSocket – needs the token of
+ * the QR code. The loopback bridge keeps its own rules; this gate exists only on the share port.
+ */
+const shareNeedsToken = (path) => /^\/(api|out|rec|allow|metrics)(\/|$)/.test(path);
+const shareRequest = (req, res) => {
+  const presented = presentedToken(req);
+  const paired = SHARE.accepts(presented);
+  if (!paired && shareNeedsToken(new URL(req.url ?? '', 'http://x').pathname)) {
+    res.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(JSON.stringify({ ok: false, error: 'Pairing token missing or stale – scan the QR code again (LZ Scopes: Output > Share with iPad)' }));
+  }
+  // The page carries the token in its address; from there the cookie rides along with every later
+  // request – stream sockets, output pictures, the control API – instead of one URL after another.
+  if (paired && presented !== cookieToken(req)) res.setHeader('set-cookie', `${SHARE_COOKIE}=${presented}; Path=/; Max-Age=86400; SameSite=Lax; HttpOnly`);
+  handleRequest(req, res);
+};
+const shareUpgrade = (req, socket, head) => {
+  if (!SHARE.accepts(presentedToken(req))) return socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+  handleUpgrade(req, socket, head);
+};
 const SHARE = new TabletShare({
   open: async (port) => {
-    const s = createServer(handleRequest);
-    s.on('upgrade', handleUpgrade);
+    const s = createServer(shareRequest);
+    s.on('upgrade', shareUpgrade);
     /** @type {Set<import('node:net').Socket>} */
     const conns = new Set();
     s.on('connection', (c) => { conns.add(c); c.on('close', () => conns.delete(c)); });
@@ -2071,6 +2101,8 @@ const SHARE = new TabletShare({
     });
     // the wanted port, otherwise any free one (another LZ Scopes may already share)
     try { await listen(port); } catch { await listen(0); }
+    // once it listens, an accept failure (EMFILE …) must not end the process
+    s.on('error', (e) => console.warn(`share listener: ${e.message}`));
     const shared = s.address().port;
     // Bonjour only when the bridge itself does not announce: two services of the same name clash
     const mdns = shouldAnnounce(LISTEN_HOST) ? null : await announce({ port: shared, host: '0.0.0.0' });
@@ -2194,6 +2226,15 @@ ctlWss.on('connection', (ws, req) => {
     const name = new URL(req.url ?? '', 'http://x').searchParams.get('window') ?? '';
     ws.windowName = /^[\w-]{1,40}$/.test(name) ? name : '';
     appClients.add(ws);
+    // a window of a paired iPad belongs in the share's device list, for as long as it is connected
+    // (#355): the second screen never calls the heartbeat – it is the app itself from here on
+    let beat = null;
+    if (SHARE.accepts(presentedToken(req))) {
+      const seen = () => SHARE.seen({ ip: peerIp(req), mode: 'screen', agent: req.headers['user-agent'] ?? '' });
+      seen();
+      beat = setInterval(seen, 10_000);
+      ws.on('close', () => { clearInterval(beat); SHARE.forget({ ip: peerIp(req), mode: 'screen' }); });
+    }
     if (!ws.windowName) broadcast({ type: 'connected', connected: true });
     ws.on('message', (data, isBinary) => {
       if (isBinary) return;

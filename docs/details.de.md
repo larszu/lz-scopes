@@ -353,7 +353,7 @@ Arbeitsplätze (#238): gespeicherte Layouts als Reiter über dem Dock. 🔗 baut
 - Der **Renderer** (`src/renderer.ts`) ist ein einziger WebGL2-Kontext hinter allen Panels. Jeder abgetastete Pixel wird als Punkt additiv in ein Float-Target gestreut (bis 4 Mio. Punkte pro Scope und Frame) und danach per `1 − e^(−k·x)` dargestellt. 16-bit-Frames liegen als `RGBA16UI`-Textur vor.
 - Die Bridge lauscht standardmäßig nur auf `127.0.0.1` und akzeptiert ausschließlich Netzwerk-URLs, die Testbilder, lokale Capture-/Audiogeräte und das, was die App ausdrücklich freigegeben hat (Watch-Ordner, Aufnahme-Ordner, einzelne Dateien als `file:<Name>`): keine Pfade aus der Seite, keine ffmpeg-Optionen, keine Shell. Für Zugriff aus dem Netz gibt es `--host 0.0.0.0`.
 
-Konfiguration: `--port`/`PORT` (4192; nicht 4190 – steht auf der Sperrliste des Fetch-Standards), `--host`/`HOST`, `--control-token`/`LZS_CONTROL_TOKEN`, `FFMPEG`, `FFPROBE`. Die Desktop-App nimmt Port 4192, wenn er frei ist (feste Adresse für Companion), sonst einen freien; `LZS_PORT`, `LZS_HOST` und `LZS_CONTROL_TOKEN` überschreiben das.
+Konfiguration: `--port`/`PORT` (4192; nicht 4190 – steht auf der Sperrliste des Fetch-Standards), `--host`/`HOST`, `--control-token`/`LZS_CONTROL_TOKEN`, `FFMPEG`, `FFPROBE`. Die Desktop-App nimmt Port 4192, wenn er frei ist (feste Adresse für Companion), sonst einen freien; `LZS_PORT`, `LZS_HOST` und `LZS_CONTROL_TOKEN` überschreiben das. `LZS_SHARE_PORT` setzt den Port, auf dem „Auf iPad teilen“ (#355, [ipad-share.de.md](ipad-share.de.md)) seinen zweiten Zugang öffnet; ohne ihn ist es der Port der Bridge + 1.
 
 ## Desktop-App
 

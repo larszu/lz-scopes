@@ -6,7 +6,9 @@ An iPad in the same Wi-Fi becomes a second screen, a picture monitor with the ov
 
 ## How it works
 
-The bridge inside the desktop app normally listens on `127.0.0.1` only – no other device can reach it. Sharing opens a **second listener of the same bridge** on the local network (port 4193 when free, otherwise any free one), announces it via Bonjour and hands out a **pairing token**. The QR code carries that token. Switching the share off closes the listener, voids the token and drops the pages that were open.
+The bridge inside the desktop app normally listens on `127.0.0.1` only – no other device can reach it. Sharing opens a **second listener of the same bridge** on the local network, announces it via Bonjour and hands out a **pairing token**. The QR code carries that token. Switching the share off closes the listener, voids the token and drops the pages that were open.
+
+The port is the bridge's port + 1 (so 4193 with the usual 4192), and any free one when that is taken; `LZS_SHARE_PORT` sets it by hand. The dialog, the QR code and the short address always carry the port that is really in use.
 
 Nothing of this needs an environment variable or a restart. `LZS_HOST=0.0.0.0` (docs/ios.md) still works and is the older, permanent way; the share is the one you switch on for a job and off afterwards.
 
@@ -38,18 +40,20 @@ The page runs in Safari. “Add to Home Screen” makes it full screen without t
 
 ## What the iPad may do
 
-The pairing token is what the share hands out, and it is what the bridge checks:
+The pairing token is what the share hands out, and the share listener checks it in front of everything:
 
-- The **page** and the **picture** of an output window are open to the network while the share is on, like every other picture the bridge serves (see the warning in docs/ios.md).
-- **Control** (`/api/control`, `/control`) and a **window of the app** (`/control?role=app&window=ipad`) need the token. Without it the bridge answers `401`/`403`, as it does for every other client in the network.
+- **Without the token** the shared port serves the page (`/tablet`, `/ipad`, `/t/<code>`) and the files of the app – nothing else. Pictures, streams, recordings, devices and control (`/api/…`, `/out/…`, `/rec/…`, every WebSocket) answer `403`.
+- The page puts the token into a **cookie** (`lzs_share`, HttpOnly, SameSite=Lax) the moment it is opened, so the second screen, the picture and the control panel work without hanging it onto one address after another.
+- Switching the share **on or off** (`/api/tablet`) stays with the computer the bridge runs on, token or not.
 - A page from a **foreign origin** is refused even with the token (origin check, as in the control API).
-- The token is 32 hex characters, the pairing code six digits; both are new with every switch-on and gone when the share stops.
+- The token is 32 hex characters, the pairing code six digits; both are new with every switch-on and gone when the share stops. The short address stops answering after ten wrong codes – the QR code keeps working, and a fresh code comes from switching off and on again.
+- This is the one difference to `LZS_HOST=0.0.0.0` (docs/ios.md), where the whole bridge is open to everyone on the network.
 
-Remote control is a Pro function (`companion`, the same gate as Bitfocus Companion and the control API). Second screen and picture mirror are not gated by themselves; the sources behind them are, as everywhere.
+Remote control is a Pro function (`companion`, the same gate as Bitfocus Companion and the control API). The second screen and watching the picture are not gated by themselves; letting the iPad **ask the computer to open an output window** goes through the control API and is Pro like the remote control – opening that window by hand on the computer keeps the mirror free.
 
 ## Limits
 
-- Tested with unit tests and the bridge end to end (`test/tablet.test.ts`): the second listener, the pairing code, the heartbeat and switching off. **Not tested with a real iPad** – no device here, like the rest of docs/ios.md.
+- Tested with unit tests and the bridge end to end (`test/tablet.test.ts`): the second listener on the network, the gate in front of it, the pairing cookie, the pairing code and its limit, the heartbeat and switching off. **Not tested with a real iPad** – no device here, like the rest of docs/ios.md.
 - The second screen needs the network to carry the picture. How well that works on 5 GHz Wi-Fi with 1080p or UHD sources is open; the picture mirror is the cheap way and the fallback.
 - “Picture with overlays” opens an output window on the computer (that is where the picture is rendered). Closing it on the computer stops the mirror.
 - Sound is not shared.
@@ -62,7 +66,7 @@ Remote control is a Pro function (`companion`, the same gate as Bitfocus Compani
 | `GET /api/tablet` | state, addresses, pairing code, token, devices (this computer only) |
 | `POST /api/tablet` `{"on":true\|false}` | switch the share on or off (this computer only) |
 | `GET /api/tablet/ping?mode=<job>&token=<token>` | heartbeat of a tablet, so the dialog can list it |
-| `GET /tablet`, `GET /ipad` | the page (takes the token as `?k=`) |
+| `GET /tablet`, `GET /ipad` | the page (takes the token as `?k=` and sets the `lzs_share` cookie) |
 | `GET /t/<code>` | the typed short address; answers `302` to `/tablet?k=<token>` |
 
 ```bash

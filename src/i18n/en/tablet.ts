@@ -8,6 +8,7 @@ export default {
   'tablet.start': 'Share',
   'tablet.stop': 'End sharing',
   'tablet.starting': 'starting …',
+  'tablet.stopping': 'ending …',
   'tablet.on': 'Shared',
   'tablet.off': 'Not shared',
   'tablet.scan': 'Scan this with the iPad camera',
@@ -24,6 +25,7 @@ export default {
   'tablet.noNet': 'This computer has no network connection besides its own – connect it to the Wi-Fi the iPad is on.',
   'tablet.remote': 'The share belongs to the computer the bridge runs on. Open LZ Scopes there.',
   'tablet.failed': 'The share could not be started: {error}',
-  'tablet.warn': 'While sharing, everyone on this network who has the QR code or the pairing code sees the pictures and can operate LZ Scopes. The code is new with every share.',
+  'tablet.codeBurnt': 'The pairing code was typed wrongly too often and is closed. The QR code still works; end the sharing and share again for a new code.',
+  'tablet.warn': 'Whoever has the QR code or the pairing code sees the pictures of this computer and can operate LZ Scopes, for as long as the sharing runs. Both are new every time.',
   'tablet.bonjour': 'The iPad app finds this computer by itself (Settings → Bridge → Find bridge on the network).',
 } satisfies Messages;

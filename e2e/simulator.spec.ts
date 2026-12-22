@@ -192,7 +192,7 @@ type Probe = { simWorld: { moving: boolean; place: string; locate(c: string): { 
 const still = (page: Page) => page.waitForFunction(() => (window as unknown as Partial<Probe>).simWorld?.moving === false);
 const place = (page: Page) => page.evaluate(() => (window as unknown as Probe).simWorld.place);
 /** Where a key of the mixer or the router panel is on the screen, in page pixels. */
-async function keySpot(page: Page, panel: 'mixer' | 'router', kx: number, ky: number) {
+async function keySpot(page: Page, panel: 'mixer' | 'router' | 'laptop', kx: number, ky: number) {
   return page.evaluate(([name, ux, uy]) => {
     const w = (window as unknown as { simWorld: PanelProbe }).simWorld;
     let mesh: PanelMesh | null = null;
@@ -369,6 +369,31 @@ test('Bildmischer und Kreuzschiene: Tasten drücken, Tally folgt, Messgeräte h�
   await press('mixer', 0.1425, 0.1925);
   await expect.poll(async () => (await seen()).view).toBe('cam1');
   await expect(page.locator('.bar2 button[aria-pressed="true"]', { hasText: 'Kamera 1' }).first()).toBeVisible();
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
+
+test('Laptop im Raum: das echte LZ Scopes läuft darin und lässt sich bedienen', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, locale: 'de-DE' });
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await enterRoom(page, '#iris');
+  await expect(page.locator('.lapbox')).toBeHidden();
+  await page.locator('.places button', { hasText: 'Laptop' }).click();
+  await still(page);
+  // at the laptop a click on its screen opens the lid
+  const s = await keySpot(page, 'laptop', 0.5, 0.5);
+  await page.mouse.click(s.x, s.y);
+  await expect(page.locator('.lapbox')).toBeVisible();
+  const app = page.frameLocator('.lapframe');
+  // the room keeps drawing beside it, so the app in the frame needs a moment
+  await page.waitForFunction(() => document.querySelector<HTMLIFrameElement>('.lapframe')?.contentDocument?.readyState === 'complete', null, { timeout: 60_000 });
+  await expect(app.locator('body')).toContainText('Quellen', { timeout: 60_000 });
+  await expect(app.getByRole('button', { name: 'Einfrieren' })).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, 'laptop.png') });
+  await act(page, 'lap-close');
+  await expect(page.locator('.lapbox')).toBeHidden();
   expect(errors).toEqual([]);
   await ctx.close();
 });

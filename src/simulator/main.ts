@@ -138,6 +138,27 @@ const roomTip = h('div', { class: 'roomtip', 'aria-hidden': 'true', hidden: true
 const placeBar = h('div', { class: 'bar2 places' });
 const roomBars = h('div', { class: 'roombars' });
 const cross = h('div', { class: 'cross', 'aria-hidden': 'true', hidden: true }), pilotHelp = h('p', { class: 'pilothelp', hidden: true });
+
+// ------------------------------------------------------------------ the laptop on the desk
+// It runs the real LZ Scopes, not a picture of it: in the app the page next door, as a single file
+// the published one. Nothing is loaded before the lid is opened.
+
+const appFrame = h('iframe', { class: 'lapframe', title: 'LZ Scopes' }) as HTMLIFrameElement;
+const appLoad = button(k('lap.load'), () => { appFrame.src = APP_URL; appBox.classList.add('loaded'); }, { variant: 'primary' });
+const appBox = h('div', { class: 'lapbox', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': k('lap.open') },
+  h('div', { class: 'lapbar' },
+    h('b', null, 'LZ Scopes'), h('span', null, STANDALONE ? k('lap.offline') : k('lap.note')), h('span', { class: 'spacer' }),
+    button(k('lap.close'), () => closeApp(), { attrs: { 'data-act': 'lap-close' } })),
+  h('div', { class: 'lapscreen' }, STANDALONE ? appLoad : null, appFrame));
+function openApp() {
+  if (!STANDALONE && !appFrame.src) { appFrame.src = APP_URL; appBox.classList.add('loaded'); }
+  appBox.hidden = false;
+  if (pilot.on) pilot.stop();
+  appBox.querySelector('button')?.focus({ preventScroll: true });
+}
+function closeApp() { appBox.hidden = true; roomCanvas.focus({ preventScroll: true }); }
+// over everything: the room sits in its own stacking context, the open laptop must not
+document.body.append(appBox);
 const room = h('section', { class: 'room', 'aria-label': k('w.room') });
 const stage = h('div', { class: 'stage' });
 
@@ -221,7 +242,8 @@ const pilot = new Pilot(roomCanvas, {
   target: (a, held) => {
     const ids = held ? [held] : a?.use.length ? a.use : a?.ids ?? [], screen = !held && a?.screen;
     cross.classList.toggle('on', !!(held || a?.use.length)); cross.classList.toggle('held', !!held);
-    const what = screen === 'monitor' || screen === 'wave' || screen === 'vector' || screen === 'laptop' || screen === 'multiview' ? k(`g.${screen === 'vector' ? 'wave' : screen}`) : '';
+    const what = screen === 'laptop' ? k('lap.use')
+      : screen === 'monitor' || screen === 'wave' || screen === 'vector' || screen === 'multiview' ? k(`g.${screen === 'vector' ? 'wave' : screen}`) : '';
     roomTip.hidden = !ids.length && !what;
     if (roomTip.hidden || !world) return;
     roomTip.replaceChildren(...ids.map((c) => h('span', null, controlName(c), ' ', h('b', null, knobText(c, controls[c])))), ...(what ? [h('span', null, what)] : []),
@@ -409,8 +431,9 @@ function followRouter() {
   if (m !== view) { view = m; renderBars(); }
   invalidate();
 }
-/** A key on one of the two panels in the room. While the show runs, the director has the mixer. */
-function pressPanel(panel: 'mixer' | 'router', x: number, y: number) {
+/** A key on one of the two panels in the room, or the laptop. While the show runs, the director has the mixer. */
+function pressPanel(panel: 'mixer' | 'router' | 'laptop', x: number, y: number) {
+  if (panel === 'laptop') { openApp(); return; }
   const key = keyAt(panel === 'mixer' ? MIXER_KEYS : ROUTER_KEYS, x, y);
   if (!key) return;
   if (panel === 'router') router = pressRouter(router, key);
@@ -662,7 +685,8 @@ wipeLine.addEventListener('keydown', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest('select, input, textarea')) return;
+  if (!appBox.hidden && e.key === 'Escape') { closeApp(); e.preventDefault(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey || !appBox.hidden || (e.target as HTMLElement).closest('select, input, textarea')) return;
   const key = e.key.toUpperCase();
   const knob = KEYS.find(([n]) => n === (e.shiftKey ? `^${key}` : key));
   if (knob) { const n = knobs.get(knob[1]); if (n) { n.focus(); e.preventDefault(); } return; }

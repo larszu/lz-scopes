@@ -44,8 +44,8 @@ const KNOB_MESH: Partial<Record<ControlId, string>> = {
 const LEVER_TRAVEL = [2.9, -3.1] as const; // z offset of the lever: closed … open
 
 export interface WorldEvents {
-  /** a key of the mixer or the router panel was pressed, in fractions from its top left corner */
-  press(panel: 'mixer' | 'router', x: number, y: number): void;
+  /** a screen that is operated was pressed, in fractions from its top left corner */
+  press(screen: 'mixer' | 'router' | 'laptop', x: number, y: number): void;
   /** a control was turned by hand */
   turn(c: ControlId, v: number): void;
   /** pointer rests on a control (null = none); x, y in CSS pixels inside the canvas */
@@ -397,14 +397,14 @@ export class World {
       grab = null; const wiped = this.wiping; this.wiping = false; down = null; c.style.cursor = 'grab';
       if (!click || wiped) return;
       // a click on a device goes there, a second one goes back to the seat
-      if (click.screen === 'mixer' || click.screen === 'router') {
-        // at the device a click is a key press; from further away it first takes you there
+      if (click.screen === 'mixer' || click.screen === 'router' || click.screen === 'laptop') {
+        // at the device a click uses it; from further away it first takes you there
         if (this.place === click.screen || this.mode === 'walk') this.on.press(click.screen, click.u, click.v);
         else this.go(click.screen);
         return;
       }
       const to: Place | null = !click.screen ? (click.ids.length ? 'panel' : null) : click.screen === 'wave' || click.screen === 'vector' ? 'scopes'
-        : click.screen === 'laptop' ? 'laptop' : click.screen === 'monitor' ? 'monitor' : click.screen === 'multiview' ? 'room' : 'panel';
+        : click.screen === 'monitor' ? 'monitor' : click.screen === 'multiview' ? 'room' : 'panel';
       if (to && to !== 'room') this.go(to === this.place ? 'seat' : to);
     };
     c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);

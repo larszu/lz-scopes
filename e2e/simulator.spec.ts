@@ -335,37 +335,43 @@ test('Bildmischer und Kreuzschiene: Tasten drücken, Tally folgt, Messgeräte h�
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await enterRoom(page, '#match');
+  // the cards lie over the room; this test clicks the devices in it
+  await page.addStyleTag({ content: '.side { display: none }' });
   type Vision = { simVision: () => { mixer: { pgm: string; pvw: string; trans: string }; router: { scope: string }; view: string } };
   const seen = () => page.evaluate(() => (window as unknown as Vision).simVision());
+  // the room eases to the place first, then the key is where the projection says
+  const at = async (name: string) => {
+    await page.locator('.places button', { hasText: name }).click();
+    // the flight to the place starts a frame later; only when it is over does the projection hold
+    await page.waitForTimeout(500);
+    await still(page);
+  };
   const press = async (panel: 'mixer' | 'router', kx: number, ky: number) => {
     const s = await keySpot(page, panel, kx, ky);
     await page.mouse.click(s.x, s.y);
-    await page.waitForTimeout(150);
   };
 
-  await page.locator('.places button', { hasText: 'Bildmischer' }).click();
-  await still(page);
+  await at('Bildmischer');
   expect(await place(page)).toBe('mixer');
   expect((await seen()).mixer).toMatchObject({ pgm: 'cam1', pvw: 'cam2' });
   // program row, second key: camera 2 goes on air at once
   await press('mixer', 0.3775, 0.1925);
-  expect((await seen()).mixer).toMatchObject({ pgm: 'cam2', pvw: 'cam1' });
+  await expect.poll(async () => (await seen()).mixer.pgm).toBe('cam2');
+  expect((await seen()).mixer.pvw).toBe('cam1');
   // preview colour bars, then take: after the dissolve they are on air
   await press('mixer', 0.6125, 0.4225);
-  expect((await seen()).mixer.pvw).toBe('bars');
+  await expect.poll(async () => (await seen()).mixer.pvw).toBe('bars');
   await press('mixer', 0.835, 0.705);
   await expect.poll(async () => (await seen()).mixer.pgm).toBe('bars');
   await page.screenshot({ path: join(SHOTS, 'mixer.png') });
 
   // the router puts the program bus on the instruments; bars carry no picture, so camera 2 stays
-  await page.locator('.places button', { hasText: 'Kreuzschiene' }).click();
-  await still(page);
+  await at('Kreuzschiene');
   await press('router', 0.604, 0.22);
-  expect((await seen()).router.scope).toBe('pgm');
+  await expect.poll(async () => (await seen()).router.scope).toBe('pgm');
   expect((await seen()).view).toBe('cam2');
   // camera 1 on air, and the instruments follow the program
-  await page.locator('.places button', { hasText: 'Bildmischer' }).click();
-  await still(page);
+  await at('Bildmischer');
   await press('mixer', 0.1425, 0.1925);
   await expect.poll(async () => (await seen()).view).toBe('cam1');
   await expect(page.locator('.bar2 button[aria-pressed="true"]', { hasText: 'Kamera 1' }).first()).toBeVisible();

@@ -111,6 +111,8 @@ export class World {
   private wiping = false;
   private canWipe = false;
   private alive = true;
+  /** Set while the room is covered: no frames are drawn then. */
+  private held = false;
 
   /** Throws when there is no WebGL 2. */
   constructor(readonly canvas: HTMLCanvasElement, private on: WorldEvents) {
@@ -436,7 +438,15 @@ export class World {
 
   wake() {
     this.dirty = true;
-    if (!this.frame && this.alive) this.frame = requestAnimationFrame((t) => this.tick(t));
+    if (!this.frame && this.alive && !this.held) this.frame = requestAnimationFrame((t) => this.tick(t));
+  }
+  /**
+   * Stops drawing while something lies over the room — the open laptop runs the real program in a
+   * frame, and that needs the processor more than a picture nobody sees.
+   */
+  hold(on: boolean) {
+    this.held = on;
+    if (on) { cancelAnimationFrame(this.frame); this.frame = 0; } else { this.last = 0; this.wake(); }
   }
   private tick(now: number) {
     this.frame = 0;

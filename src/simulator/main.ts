@@ -155,9 +155,10 @@ function openApp() {
   if (!STANDALONE && !appFrame.src) { appFrame.src = APP_URL; appBox.classList.add('loaded'); }
   appBox.hidden = false;
   if (pilot.on) pilot.stop();
+  world?.hold(true);
   appBox.querySelector('button')?.focus({ preventScroll: true });
 }
-function closeApp() { appBox.hidden = true; roomCanvas.focus({ preventScroll: true }); }
+function closeApp() { appBox.hidden = true; world?.hold(false); roomCanvas.focus({ preventScroll: true }); }
 // over everything: the room sits in its own stacking context, the open laptop must not
 document.body.append(appBox);
 const room = h('section', { class: 'room', 'aria-label': k('w.room') });

@@ -20,7 +20,6 @@ export default {
   'ui.videoOnly': 'Aufnahme ohne Ton',
   'ui.more': 'Mehr',
   'ui.moreTitle': 'Layout-Vorlagen und Skala',
-  'ui.layouts': 'Layout',
   'ui.scale': 'Skala',
   'ui.closeSidebar': 'Quellen schließen',
   'ui.scope': 'Messwerkzeug',

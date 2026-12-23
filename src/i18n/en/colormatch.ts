@@ -125,4 +125,19 @@ export default {
   'cm.imported': 'Chart “{name}” imported ({n} fields), stored in this app only.',
   'cm.importFail': '{name} not imported: {errors}',
   'cm.removed': 'Chart “{name}” removed.',
+  // --- tips: Blackmagic next to broadcast cameras (src/colormatch/tips.ts), one step per line ---
+  'cm.tips.title': 'Tips: Blackmagic next to broadcast cameras',
+  'cm.tips.why': 'Camera control of a Blackmagic works like the primary wheels in Resolve: lift, gamma, gain, contrast, hue and saturation, but no matrix. A single colour cannot be moved there. So bring the Blackmagic to the right levels and a neutral grey, and do the fine colour on the broadcast camera. If several broadcast cameras already match each other, leave them alone and correct the Blackmagic with a LUT.',
+  'cm.tips.steps': [
+    'Set the dynamic range of the Blackmagic to Video, not Film. Fill the picture with the chart, or put something black behind it.',
+    'White balance on white paper: R′, G′ and B′ level on the parade. The Kelvin figure may differ from the lamps. Trim red and blue only and leave green alone.',
+    'Black balance with the lens cap on: trim red and blue in lift until the parade is level. Then check white again.',
+    'Close the iris on the white paper to about 50 %. A cast that shows up here belongs in gamma red and blue.',
+    'Set levels on the grey scale of the chart: contrast first, then lift, gamma and gain. Each one moves the others, so go round several times. Leave headroom above chart white, because metal and reflections are brighter.',
+    'Vectorscope, ×2 for a ChromaDuMonde: saturation first, then hue, until the skin patches lie on the skin-tone line.',
+    'On the broadcast camera: linear matrix in small steps, round all colours, then colour correction for what is left. Put red, magenta and blue on their targets, but yellow, green and cyan only in the right direction, or skin goes wrong. If a dot flattens and frays, the correction is too strong and adds noise.',
+    'Check with a person in the shot: same framing, same focus, cutting back and forth quickly. A matched chart does not guarantee matched skin.',
+    'For the rest, a LUT for the Blackmagic: Hue vs Hue and Hue vs Sat in Resolve with wide, soft curves, exported as a 33-point cube, loaded into the camera and switched on for the SDI output. Only worth it in constant light, not outdoors.',
+  ].join('\n'),
+  'cm.tips.source': 'Based on the video',
 } satisfies Messages;

@@ -43,11 +43,10 @@ for (const [w, hgt] of SIZES) {
     await expect(page.locator('.panel').first()).toBeVisible({ timeout: 60_000 });
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'Touch-Zeiger').toBe(true);
 
-    // touch up to 1400 px: the presets sit in the overflow menu, the header stays one row
-    await expect(page.locator('#layouts')).toBeHidden();
+    // the presets sit behind the layout button, the header stays one row
     expect((await page.locator('header, .bar').first().boundingBox())!.height, 'Kopfleiste einzeilig').toBeLessThan(80);
-    await page.locator('#bar-more .pop-trigger').click();
-    await page.locator('#bar-more .popover').getByRole('button', { name: '1+3', exact: true }).click();
+    await page.locator('#laybtn').click();
+    await page.locator('#laybody').getByRole('button', { name: '1+3', exact: true }).click();
     await page.keyboard.press('Escape');
     await page.waitForTimeout(600);
     const boxes = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.panel')]
@@ -147,8 +146,8 @@ test('1024×768 touch: head swipe for full screen, tab drag moves a panel', asyn
 
   // two panels side by side
   await page.keyboard.press('Escape');
-  await page.locator('#bar-more .pop-trigger').click();
-  await page.locator('#bar-more .popover').getByRole('button', { name: '1+1', exact: true }).click();
+  await page.locator('#laybtn').click();
+  await page.locator('#laybody').getByRole('button', { name: '1+1', exact: true }).click();
   await page.keyboard.press('Escape');
   await page.waitForTimeout(600);
   const idxs = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.panel')].filter((p) => p.getBoundingClientRect().width > 4).map((p) => Number(p.dataset.panel)));

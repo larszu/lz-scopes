@@ -17,7 +17,7 @@
 // handle; the stream never contains the edit layer.
 
 import { SCOPE_LABELS, isWaveform, plotRect, type ScopeType } from './graticule';
-import { defaultPanel, drawPanel, panelSignature, type DrawOptions, type PanelState } from './panel';
+import { defaultPanel, drawPanelNoted, panelSignature, type DrawOptions, type PanelState } from './panel';
 import { Renderer, type Rect } from './renderer';
 import type { Source } from './sources';
 import { drawHlsGraticule, drawVectorGraticule, drawWaveGraticule, drawCieGraticule, drawSkinRange, drawHistogram, GRID_DENSITIES, type GridDensity } from './graticule';
@@ -176,7 +176,7 @@ export function runOutputView() {
         renderer.drawPicture(src, { x: body.x + r.x, y: body.y + r.y, w: r.w, h: r.h }, {
           clean: true, mode: 'normal', bands: [], zebra: 2, zebraLow: 0, roi: [], skin: o.skin, display: displayOf(o, src),
         });
-      } else drawPanel(renderer, ctx, `o${i}`, c.state, src, body, o);
+      } else drawPanelNoted(renderer, ctx, `o${i}`, c.state, src, body, o);
     });
     editor?.draw();
     renderer.endFrame();

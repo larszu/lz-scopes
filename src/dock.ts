@@ -28,6 +28,18 @@ export function splitTitle(title: string): [num: string, name: string] {
   return i < 0 ? ['', title] : [title.slice(0, i), title.slice(i + 3)];
 }
 
+/**
+ * How the panels are arranged, as one comparable text: nesting, stacking and order, without sizes.
+ * Two layouts are the same arrangement exactly when their texts are equal.
+ */
+export function arrangement(json: unknown): string {
+  type Node = { type?: string; data?: unknown };
+  const j = (json ?? {}) as { grid?: { root?: Node; orientation?: string }; floatingGroups?: { data?: unknown }[] };
+  const views = (d: unknown) => `[${((d as { views?: string[] } | undefined)?.views ?? []).join(' ')}]`;
+  const node = (n: Node | undefined): string => (!n ? '' : Array.isArray(n.data) ? `(${(n.data as Node[]).map(node).join(' ')})` : views(n.data));
+  return [j.grid?.orientation ?? '', node(j.grid?.root), ...(j.floatingGroups ?? []).map((f) => views(f.data))].join('');
+}
+
 /** Dock tab: grip, number and name (the name is hidden by CSS while the tab is alone), close. */
 function scopeTab(tip: string): ITabRenderer {
   const num = document.createElement('span'); num.className = 'tnum';

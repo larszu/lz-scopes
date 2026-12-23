@@ -116,6 +116,16 @@ export function pruefe(text, schluessel = SCHLUESSEL) {
   return pruefeLizenz(String(text ?? ''), { produkt: PRODUKT, releaseDatum: RELEASE_DATUM, schluessel });
 }
 
+/**
+ * After a renewal there are two files: does the installed licence stay, because its update period
+ * ends later than the one of the file being installed? Both must be genuine.
+ * @param {import('./vendor/lz-lizenz/index.js').Pruefergebnis | undefined} bisher
+ * @param {import('./vendor/lz-lizenz/index.js').Pruefergebnis} neu
+ */
+export function bleibt(bisher, neu) {
+  return !!(bisher?.gueltig || bisher?.grund === 'updates-abgelaufen') && bisher.lizenz.updatesBis > neu.lizenz.updatesBis;
+}
+
 /** Sentence about a result for the licence dialog (German or English). */
 export const text = (ergebnis, sprache = 'de') => meldung(ergebnis, sprache);
 

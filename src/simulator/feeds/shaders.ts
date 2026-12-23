@@ -45,10 +45,14 @@ export const SPLIT = 'precision highp float; varying vec2 vUv; uniform sampler2D
 export const COPY = 'precision highp float; varying vec2 vUv; uniform sampler2D uA; uniform float uFlip; void main() { gl_FragColor = vec4(texture2D(uA, vec2(vUv.x, mix(vUv.y, 1.0 - vUv.y, uFlip))).rgb, 1.0); }';
 /** A tile of the multiviewer: picture, lettering over it, frame in the colour of the lamp. */
 export const TILE = `
-precision highp float; varying vec2 vUv; uniform sampler2D uA, uText; uniform vec3 uFrame; uniform vec2 uPx;
+precision highp float; varying vec2 vUv; uniform sampler2D uA, uText; uniform vec3 uFrame; uniform vec2 uPx; uniform vec4 uPicture;
 void main() {
-  vec4 t = texture2D(uText, vUv); vec3 v = mix(texture2D(uA, vUv).rgb, t.rgb, t.a);
-  vec2 d = min(vUv, 1.0 - vUv) * uPx; float edge = step(min(d.x, d.y), uFrame.r + uFrame.g > 0.3 ? 9.0 : 2.0);
+  // Place the 16:9 video above the UMD without stretching the image to the tile.
+  vec2 uv = (vUv - uPicture.xy) / uPicture.zw;
+  vec3 base = vec3(0.025, 0.03, 0.04);
+  if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)))) base = texture2D(uA, uv).rgb;
+  vec4 t = texture2D(uText, vUv); vec3 v = mix(base, t.rgb, t.a);
+  vec2 d = min(vUv, 1.0 - vUv) * uPx; float edge = step(min(d.x, d.y), uFrame.r + uFrame.g > 0.3 ? min(6.0, uPx.x / 80.0) : 1.5);
   gl_FragColor = vec4(mix(v, uFrame, edge), 1.0);
 }`;
 

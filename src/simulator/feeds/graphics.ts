@@ -24,3 +24,13 @@ export function drawBars(c: CanvasRenderingContext2D) {
   for (let x = 0; x < w; x++) { const g = Math.round((x / (w - 1)) * 255); c.fillStyle = `rgb(${g},${g},${g})`; c.fillRect(x, 760, 1, 140); }
   [0, 5, 10, 0, 64, 128, 255].forEach((g, i) => { c.fillStyle = `rgb(${g},${g},${g})`; c.fillRect(Math.round((i * w) / 7), 900, Math.ceil(w / 7), 180); });
 }
+
+/** Standalone simulated lyrics-player feed; original fictional rehearsal copy, no song recording. */
+export function drawLyrics(c: CanvasRenderingContext2D, verse: number) {
+  c.fillStyle = '#0a101d'; c.fillRect(0, 0, 1920, 1080);
+  c.fillStyle = '#7089b4'; c.font = `600 36px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText('LYRICS · REHEARSAL', 960, 92);
+  const lines = [['Light up the room', 'Keep the rhythm going'], ['Follow the next cue', 'One more time together']][verse % 2];
+  c.fillStyle = '#f8fafc'; c.font = `700 90px ${FONT}`;
+  lines.forEach((line, i) => c.fillText(line, 960, 470 + i * 124));
+}

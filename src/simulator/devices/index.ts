@@ -20,7 +20,7 @@ export const nameOf = (s: SourceId | InputId): string => k(`src.${s}`);
 export const outName = (o: OutputId): string => k(`out.${o}`);
 /** Lettering on the devices: the same short English words as on real panels, in every language. */
 export const SHORT: Record<SourceId | InputId, string> = {
-  cam1: 'CAM 1', cam2: 'CAM 2', cam3: 'CAM 3', cam4: 'CAM 4', line1: 'LINE 1', line2: 'LINE 2', gfx: 'GFX', bars: 'BARS', black: 'BLK', pgm: 'PGM', pvw: 'PVW', clean: 'CLEAN', aux: 'AUX', split: 'SPLIT',
+  cam1: 'CAM 1', cam2: 'CAM 2', cam3: 'CAM 3', cam4: 'CAM 4', line1: 'LINE 1', line2: 'LINE 2', gfx: 'GFX', bars: 'BARS', black: 'BLK', pgm: 'PGM', pvw: 'PVW', clean: 'CLEAN', aux: 'AUX', split: 'SPLIT', lyrics: 'LYRICS',
 };
 const OUT_SHORT: Record<OutputId, string> = { scope: 'LZ SCOPES', monitor: 'SHADING', floor: 'FLOOR', led: 'LED WALL', rec: 'REC', tx: 'TX' };
 
@@ -83,8 +83,8 @@ export async function createDevices(store: Store, env: Texture | null = null): P
   const click = (what: 'key' | 'knob' | 'bar', down = true) => sound?.(what, down);
 
   // ---------------------------------------------------------------- vision mixer
-  const M = DEVICE_AT.mixer, COLS: SourceId[] = ['cam1', 'cam2', 'cam3', 'cam4', 'line1', 'line2', 'gfx', 'bars', 'black'];
-  const col = (i: number) => -40.6 + i * 5.5, keys: KeyDef[] = [];
+  const M = DEVICE_AT.mixer, COLS: SourceId[] = ['cam1', 'cam2', 'cam3', 'cam4', 'line1', 'line2', 'gfx', 'bars', 'black', 'lyrics'];
+  const col = (i: number) => -40.6 + i * 5.2, keys: KeyDef[] = [];
   COLS.forEach((s, i) => {
     keys.push({ id: `aux:${s}`, x: col(i), z: -11.2, w: 4.7, d: 2.8, text: SHORT[s], size: 0.95 });
     keys.push({ id: `pgm:${s}`, x: col(i), z: 2.2, w: 4.7, d: 4.7, text: SHORT[s], size: 1.15 });

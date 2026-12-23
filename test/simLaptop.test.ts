@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
 import { inSimulator, laptopMeasurementPanel, laptopStorage, stayHome } from '../src/simFeed';
 import { DEVICE_AT, DESKS, STATIONS } from '../src/simulator/contract';
-import { laptopView, laptopX, LAPTOP_MIN_X, LAPTOP_MAX_X } from '../src/simulator/laptop/layout';
+import { laptopView, laptopX, LAPTOP_MIN_X, LAPTOP_MAX_X, canMoveLaptop, seatedLook, HEAD_TURN_MAX, HEAD_PITCH_MAX } from '../src/simulator/laptop/layout';
 import { cssMatrix, screenMatrix } from '../src/simulator/laptop';
 
 describe('memory of the laptop', () => {
@@ -80,5 +80,17 @@ describe('laptop desk movement', () => {
     expect(laptopView(p[0],false).eye).toEqual(STATIONS.laptop.eye);
     expect(laptopView(LAPTOP_MAX_X,false).eye[0]-STATIONS.laptop.eye[0]).toBe(16);
     expect(laptopView(LAPTOP_MAX_X,true).eye[2]).toBeGreaterThan(STATIONS.laptop.eye[2]);
+  });
+});
+
+describe('seated head motion and laptop access', () => {
+  it('lets every shading desk seat move the laptop, but not remote or standing stations', () => {
+    expect(['shading','rcp','router','laptop'].map(s=>canMoveLaptop(s as keyof typeof STATIONS))).toEqual([true,true,true,true]);
+    expect([canMoveLaptop('mixer'),canMoveLaptop('wall'),canMoveLaptop(null)]).toEqual([false,false,false]);
+  });
+  it('allows substantial sideways movement in both directions and clamps realistic limits', () => {
+    expect(seatedLook(0,0,10000,10000)).toEqual({yaw:-HEAD_TURN_MAX,pitch:-HEAD_PITCH_MAX});
+    expect(seatedLook(0,0,-10000,-10000)).toEqual({yaw:HEAD_TURN_MAX,pitch:HEAD_PITCH_MAX});
+    expect(seatedLook(0,0,150,0).yaw).toBeCloseTo(-0.6);
   });
 });

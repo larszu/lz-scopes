@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import * as L from '../server/lizenz.mjs';
 import { ladeDatei, einspielen, status, DATEI } from '../server/lizenzDatei.mjs';
 import { pruefeSchluessel, TESTSCHLUESSEL } from '../scripts/lizenz-schluessel.mjs';
-import { pflichtVorschau } from '../src/lizenz';
+import { einspielen as einspielenSeite, pflichtVorschau } from '../src/lizenz';
 import { Source } from '../src/sources';
 
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -137,6 +137,38 @@ describe('Free/Pro of LZ Scopes (lz-lizenz)', () => {
       writeFileSync(join(dir, DATEI), lizenz({}));
       expect((await ladeDatei(dir))?.grund).toBe('schluessel-unbekannt');
       expect(statSync(join(dir, DATEI)).size).toBeGreaterThan(0);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('an older licence never replaces a newer one, neither in the bridge nor in the page', async () => {
+    L.setzePflicht(true);
+    const neu = lizenz({ id: 'L-NEU00001', updatesBis: '2098-12-01' }), laenger = lizenz({ id: 'L-NEU00002', updatesBis: '2099-12-01' });
+    // update period over; still valid, but shorter
+    const alte = ['2026-01-01', '2097-12-01'].map((updatesBis) => lizenz({ id: 'L-ALT00001', ausgestellt: '2025-01-01', updatesBis }));
+    const dir = mkdtempSync(join(tmpdir(), 'lzs-lizenz-'));
+    const m = new Map<string, string>();
+    const s = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
+    try {
+      for (const [ort, spiele, gespeichert, kaputt] of [
+        ['bridge', (t: string) => einspielen(t, dir, KEY), () => readFileSync(join(dir, DATEI), 'utf8').trim(), () => writeFileSync(join(dir, DATEI), 'broken')],
+        ['page', (t: string) => einspielenSeite(t, undefined, s, KEY), () => m.get('lzs.lizenz'), () => m.set('lzs.lizenz', 'broken')],
+      ] as const) {
+        await spiele(neu);
+        for (const alt of alte) {
+          const e = await spiele(alt);
+          expect(e.lizenz?.id, ort).toBe('L-NEU00001');
+          expect(e.behalten, ort).toBe(true);
+          expect(L.pro(), ort).toBe(true);
+          expect(gespeichert(), ort).toBe(neu);
+        }
+        // a renewal still replaces it, and an unreadable stored file is not in the way
+        expect((await spiele(laenger)).behalten, ort).toBeUndefined();
+        expect(gespeichert(), ort).toBe(laenger);
+        kaputt();
+        expect((await spiele(neu)).gueltig, ort).toBe(true);
+        expect(gespeichert(), ort).toBe(neu);
+        L.setzeLizenz(L.PRODUKT, undefined);
+      }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 

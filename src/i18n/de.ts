@@ -55,6 +55,7 @@ import sdi from './de/sdi';
 import net from './de/net';
 import ops from './de/ops';
 import greenscreen from './de/greenscreen';
+import tablet from './de/tablet';
 import type { Key } from './en';
 import type { Msg } from './types';
 
@@ -110,4 +111,5 @@ export const de: Record<Key, Msg> = {
   ...net,
   ...ops,
   ...greenscreen,
+  ...tablet,
 };

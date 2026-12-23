@@ -29,6 +29,8 @@ Grenzen: 8 bit, die Kompression der Kamera; kein Ton; `rtsps://` nur über die B
 
 ## Bridge im Netz
 
+Der schnelle Weg am Mac: **Ausgabe → Auf iPad teilen …** in LZ Scopes öffnet die Bridge ins lokale Netz, solange geteilt wird, und zeigt einen QR-Code für Safari (die App selbst kann sich noch nicht koppeln) – siehe [docs/ipad-share.de.md](ipad-share.de.md). Danach folgt der dauerhafte Weg, für eine Bridge, die immer erreichbar sein soll.
+
 Auf dem Rechner mit den Quellen:
 
 ```bash

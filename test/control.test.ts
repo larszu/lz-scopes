@@ -94,6 +94,10 @@ describe('validateCommand', () => {
     expect(err({ cmd: 'output.open', target: 'rtmp://x/y' })).toMatch(/target needs stream/);
     expect(err({ cmd: 'output.open', bg: 'green' })).toMatch(/bg/);
     expect(err({ cmd: 'output.open', display: 'screen; rm' })).toMatch(/display/);
+    // a window nobody sees is only of use with its stream (share with an iPad, #355)
+    expect(ok({ cmd: 'output.open', name: 'ipad', stream: 'ipad', hidden: true })).toMatchObject({ stream: 'ipad', hidden: true });
+    expect(err({ cmd: 'output.open', hidden: true })).toMatch(/hidden needs stream/);
+    expect(ok({ cmd: 'workspace.link' })).toEqual({ cmd: 'workspace.link' });
     expect(err({ cmd: 'output.open', fullscreen: 'yes' })).toMatch(/fullscreen/);
   });
 

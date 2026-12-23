@@ -3,7 +3,7 @@
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { PRODUKT, RELEASE_DATUM, SCHLUESSEL, pruefe, pflicht, pro, zustand, setzePflicht, setzeLizenz } from './lizenz.mjs';
+import { PRODUKT, RELEASE_DATUM, SCHLUESSEL, bleibt, pruefe, pflicht, pro, zustand, setzePflicht, setzeLizenz } from './lizenz.mjs';
 
 /** Name of the licence file in the config directory. */
 export const DATEI = 'lizenz.lzlizenz';
@@ -39,7 +39,8 @@ export async function ladeDatei(configDir, schluessel = SCHLUESSEL) {
 /**
  * Install a licence: kept only when it belongs to LZ Scopes and is genuinely signed (also when its
  * update period ended before this version – it then unlocks an older version or after renewal).
- * An invalid file is never stored; an earlier licence file is kept as lizenz-alt-<n>.lzlizenz.
+ * A file whose update period ends before that of the installed one does not replace it; the result is
+ * then the installed one with `behalten: true`. An invalid file is never stored; an earlier licence file is kept as lizenz-alt-<n>.lzlizenz.
  * @param {string} inhalt
  * @param {string | undefined} configDir
  * @param {Readonly<Record<string, string>>} [schluessel]
@@ -48,9 +49,14 @@ export async function einspielen(inhalt, configDir, schluessel = SCHLUESSEL) {
   const t = String(inhalt ?? '').trim();
   const e = await pruefe(t, schluessel);
   if (e.gueltig || e.grund === 'updates-abgelaufen') {
+    const datei = configDir ? join(configDir, DATEI) : '';
+    const bisher = !datei ? zustand() : existsSync(datei) ? await pruefe(readFileSync(datei, 'utf8'), schluessel) : undefined;
+    if (bleibt(bisher, e)) {
+      setzeLizenz(PRODUKT, bisher);
+      return { ...bisher, behalten: true };
+    }
     if (configDir) {
       mkdirSync(configDir, { recursive: true });
-      const datei = join(configDir, DATEI);
       // an earlier licence is kept next to it (lizenz-alt-1.lzlizenz …), never overwritten
       if (existsSync(datei) && readFileSync(datei, 'utf8').trim() !== t) {
         let n = 1;

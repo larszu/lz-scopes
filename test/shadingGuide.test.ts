@@ -83,11 +83,26 @@ describe('flare', () => {
     expect(f.dcb).toBeGreaterThan(0);
     expect(f.angle < 30 || f.angle > 330).toBe(true);
   });
-  it('flare step asks for master black down and needs the closed reference', () => {
+  it('flare step names the lift per channel, leaves master black alone and needs the closed reference', () => {
     expect(evaluateStep('flare', flat(0.06, 0.06, 0.06), null, null).state).toBe('nodata');
     const r = evaluateStep('flare', flat(0.06, 0.06, 0.06), null, means(0.02, 0.02, 0.02));
-    expect(r.advice).toEqual([{ field: 'masterBlack', dir: -1 }]);
+    expect(r.state).toBe('adjust');
+    expect(r.advice).toEqual([]);
+    // 8 bit frames: two decimals are what the levels are good for
+    expect(r.values.liftR).toBeCloseTo(0.04, 2);
+    const tint = evaluateStep('flare', flat(0.02, 0.02, 0.05), null, means(0.02, 0.02, 0.02));
+    expect(tint.state).toBe('adjust');
+    expect(tint.values.liftR).toBeCloseTo(0, 2);
+    expect(tint.values.liftG).toBeCloseTo(0, 2);
+    expect(tint.values.liftB).toBeCloseTo(0.03, 2);
     expect(evaluateStep('flare', flat(0.02, 0.02, 0.02), null, means(0.02, 0.02, 0.02)).state).toBe('ok');
+  });
+  it('black and flare do not send you round in circles', () => {
+    // a camera with 3 % stray light: black is right with the iris closed, flare lifts it when open
+    const closed = flat(0.02, 0.02, 0.02), open = flat(0.05, 0.05, 0.05);
+    expect(evaluateStep('black', closed, null).state).toBe('ok');
+    const moves = evaluateStep('flare', open, null, closed).advice.filter((a) => a.field === 'masterBlack');
+    expect(moves).toEqual([]);
   });
   it('cbcr of grey is zero', () => {
     const [cb, cr] = cbcr(means(0.4, 0.4, 0.4));

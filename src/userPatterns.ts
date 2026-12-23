@@ -3,6 +3,7 @@
 // origin read them from there too. Favourites are a list of pattern ids in localStorage.
 
 import { PATTERNS, logoCard, testCardLogo, userLogo, type PatternDef } from './patterns';
+import { newId } from './scene';
 import { t } from './i18n';
 
 /** stable group key of the user's own pictures (the shown group name depends on the language) */
@@ -116,7 +117,7 @@ export async function addUserImages(files: File[]): Promise<{ added: PatternDef[
   for (const f of files) {
     if (!f.type.startsWith('image/')) { errors.push(t('pattern.err.notImage', { name: f.name })); continue; }
     if (f.size > MAX_IMAGE_BYTES) { errors.push(t('pattern.err.tooLarge', { name: f.name, mb: MAX_IMAGE_BYTES >> 20 })); continue; }
-    const img: UserImage = { id: crypto.randomUUID(), name: f.name, type: f.type, blob: f, added: Date.now() };
+    const img: UserImage = { id: newId(), name: f.name, type: f.type, blob: f, added: Date.now() };
     try { await tx('readwrite', (s) => s.put(img)); }
     catch (e) { errors.push(t('pattern.err.notStored', { name: f.name, msg: (e as Error).message })); }
     added.push(register(img));

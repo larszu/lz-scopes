@@ -90,6 +90,12 @@ describe('QR code', () => {
 
 describe('phone page of the bridge', () => {
   const ifaces = [{ name: 'en0', address: '192.0.2.20' }, { name: 'en5', address: '198.51.100.7' }];
+  it('names the network a phone is in before virtual switches, tunnels and addresses without DHCP', () => {
+    const v4 = (address: string) => [{ family: 'IPv4', internal: false, address }];
+    expect(lanAddresses({ utun4: v4('198.51.100.9'), en9: v4('169.254.7.7'), bridge100: v4('192.0.2.129'), en0: v4('192.0.2.10') } as never).map((x: { name: string }) => x.name))
+      .toEqual(['en0', 'bridge100', 'utun4', 'en9']);
+  });
+
   it('lists the addresses of non-internal IPv4 interfaces only', () => {
     expect(lanAddresses({
       lo0: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }],

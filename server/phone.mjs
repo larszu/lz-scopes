@@ -5,13 +5,18 @@
 
 import { networkInterfaces } from 'node:os';
 
-/** Addresses a phone in the LAN can reach the bridge at (every non-internal IPv4 interface). */
+/** Rarely the network a phone or an iPad is in: virtual switches and internet sharing, then tunnels (VPN), then addresses without DHCP. */
+const rank = ({ name, address }) => (address.startsWith('169.254.') ? 3
+  : /^(utun|tun|tap|ppp|ipsec|wg|zt)|tailscale|zerotier|wireguard|openvpn/i.test(name) ? 2
+    : /^(bridge|br-|docker|veth|virbr|vmnet|vmenet|vnic|ap\d)|vethernet|virtualbox|vmware|hyper-v/i.test(name) ? 1 : 0);
+
+/** IPv4 addresses of this computer in its networks, the likely one for a phone or an iPad first (the QR code takes that one). */
 export function lanAddresses(ifaces = networkInterfaces()) {
   const out = [];
   for (const [name, list] of Object.entries(ifaces)) {
     for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) out.push({ name, address: a.address });
   }
-  return out;
+  return out.sort((a, b) => rank(a) - rank(b));
 }
 
 const loopback = (host) => !host || host === 'localhost' || host === '::1' || /^127\./.test(host);

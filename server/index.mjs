@@ -44,6 +44,8 @@ import { CONSENT_HEADERS, OriginStore, clockAccess, consentLang, consentPage, de
 import { ffmpegCandidates, ffmpegFor, ffmpegInfo, noFfmpegMessage } from './ffmpeg.mjs';
 import { BridgeError, bmsg, field, toMsg } from './messages.mjs';
 import { phoneInfo, phonePage } from './phone.mjs';
+import { OUTPUT_IDLE_MS, TABLET_OUTPUTS, TabletShare, tabletInfo } from './tablet.mjs';
+import { tabletPage } from './tabletPage.mjs';
 
 export { ffmpegCandidates, ffmpegInfo };
 import { FlvH264Demuxer } from './flv.mjs';
@@ -51,6 +53,7 @@ import { handleOut10 } from './out10.mjs';
 import { readStamp, stampAge } from './stamp.mjs';
 import { startOwnRtp } from './rtsp.mjs';
 import { announce } from './bonjour.mjs';
+import { acceptSocket, guardRequest, guardUpgrade } from './guard.mjs';
 import { cameraBridges } from './cameraBridges.mjs';
 import { CompanionRegistry, companionHttp } from './companionApi.mjs';
 import { fixturesText, parseFixtures } from './lightcmd.mjs';
@@ -500,18 +503,16 @@ function videoOut({ codec, vfPts, depth, pixFmt, gop, frames = 0 }) {
  * Per-frame time code from ffmpeg's showinfo filter (`showinfo=checksum=0`, log level
  * `level+info`). Frame lines carry `n:` and `pts_time:`, side-data lines the time code of the
  * frame: "GOP timecode" (MPEG-2 GOP header) or "SMPTE 12-1 timecode" (H.264/HEVC SEI,
- * AV_FRAME_DATA_S12M_TIMECODE). Returns the parsed item or null.
+ * AV_FRAME_DATA_S12M_TIMECODE). Returns the items of the line in their order, usually one.
+ * A sound record (ashowinfo) printed into the line is left out: its time is not the picture's.
  */
 export function parseShowinfo(line) {
-  if (!/Parsed_showinfo_\d+/.test(line)) return null;
-  const f = /\bn:\s*(\d+)\s+pts:\s*(\S+)\s+pts_time:(\S+)/.exec(line);
-  if (f) return { frame: Number(f[1]), pts: f[3] === 'NOPTS' ? NaN : Number(f[3]) };
+  if (!/Parsed_a?showinfo_\d+/.test(line)) return [];
+  const items = parsePtsRecords(line).filter((r) => !r.audio).map((r) => ({ at: r.at, item: { frame: r.n, pts: r.pts } }));
   const sd = /side data - ([^:]*timecode[^:]*):\s*(.*)$/i.exec(line);
-  if (sd) {
-    const tc = /(\d{2}:\d{2}:\d{2}[:;.,]\d{2})/.exec(sd[2])?.[1];
-    if (tc) return { timecode: tc, kind: /gop/i.test(sd[1]) ? 'gop' : 's12m' };
-  }
-  return null;
+  const tc = sd && /(\d{2}:\d{2}:\d{2}[:;.,]\d{2})/.exec(sd[2])?.[1];
+  if (tc) items.push({ at: sd.index, item: { timecode: tc, kind: /gop/i.test(sd[1]) ? 'gop' : 's12m' } });
+  return items.sort((a, b) => a.at - b.at).map((i) => i.item);
 }
 
 /**
@@ -529,12 +530,14 @@ export class ShowinfoTracker {
     for (const l of lines) this.line(l);
   }
   line(l) {
-    const r = parseShowinfo(l);
-    if (!r) {
+    const items = parseShowinfo(l);
+    if (!items.length) {
       const m = /\[(error|fatal|panic)\]\s*(.*)$/.exec(l);
       if (m) this.onError(m[2]);
-      return;
     }
+    for (const r of items) this.item(r);
+  }
+  item(r) {
     if ('frame' in r) {
       this.pts = r.pts;
       if (!Number.isFinite(this.first)) this.first = r.pts;
@@ -547,11 +550,12 @@ export class ShowinfoTracker {
   }
 }
 
-const PTS_RECORD = /(?:\[Parsed_(a?)showinfo_(\d+) @ [^\]]+\]\s+(?:\[info\]\s*)?)?\bn:\s*(\d+)\s+pts:\s*(?:-?\d+|NOPTS)\s+pts_time:\s*(NOPTS|-?[\d.e+-]+)(.*?)(?=(?:\[Parsed_a?showinfo_\d+ @ [^\]]+\]\s+(?:\[info\]\s*)?)?\bn:\s*\d+\s+pts:|$)/g;
+const PTS_RECORD = /(?:\[Parsed_(a?)showinfo_(\d+) @ [^\]]+\]\s+(?:\[info\]\s*)?)?n:\s*(\d+)\s+pts:\s*(?:-?\d+|NOPTS)\s+pts_time:\s*(NOPTS|-?[\d.e+-]+)(.*?)(?=(?:\[Parsed_a?showinfo_\d+ @ [^\]]+\]\s+(?:\[info\]\s*)?)?n:\s*\d+\s+pts:|$)/g;
 /**
- * All showinfo/ashowinfo frame records of one stderr line → [{ audio, inst, n, pts, samples }].
- * Usually one. ffmpeg prints a record in several pieces, picture and sound come from two threads:
- * when they meet, two records share a line and the second has no `[Parsed_…]` prefix (inst −1).
+ * All showinfo/ashowinfo frame records of one stderr line → [{ at, audio, inst, n, pts, samples }],
+ * `at` = position in the line. Usually one. ffmpeg prints a record in several pieces, picture and
+ * sound come from two threads: when they meet, two records share a line and the second has no
+ * `[Parsed_…]` prefix (inst −1). It can follow without a space (`color_range:tvn:6 pts:…`).
  * `inst` is the filter instance (Parsed_showinfo_<inst>); with two showinfo filters in the
  * chain the last one (highest number) counts the frames that leave ffmpeg.
  */
@@ -559,7 +563,7 @@ export function parsePtsRecords(line) {
   if (!line.includes('pts_time:')) return [];
   return [...line.matchAll(PTS_RECORD)].map((m) => {
     const samples = Number(/nb_samples:(\d+)/.exec(m[5])?.[1] ?? 0), named = m[2] !== undefined;
-    return { audio: named ? m[1] === 'a' : samples > 0, inst: named ? Number(m[2]) : -1, n: Number(m[3]), pts: m[4] === 'NOPTS' ? NaN : Number(m[4]), samples };
+    return { at: m.index, audio: named ? m[1] === 'a' : samples > 0, inst: named ? Number(m[2]) : -1, n: Number(m[3]), pts: m[4] === 'NOPTS' ? NaN : Number(m[4]), samples };
   });
 }
 /** First frame record of a line (null for other lines). */
@@ -571,12 +575,15 @@ export const parsePtsLine = (line) => parsePtsRecords(line)[0] ?? null;
  * first frame, after a jump of more than 5 ms (capture devices jitter by a few ms) and at
  * least every 5 s. A lost sound line is made up for by the frame number: otherwise every sample
  * after it would carry a time that is too late, and the A/V offset would be off by whole frames.
+ * `filters`: how many showinfo filters the picture chain has (showinfoCount). With two, both count
+ * frames from 0; only the last one counts those that leave ffmpeg, so nothing is answered until
+ * both have shown up, and a record without its prefix is left out: it could belong to either.
  */
 export class PtsTracker {
-  constructor(sampleRate, onAnchor) {
-    this.fs = sampleRate; this.onAnchor = onAnchor;
-    this.video = new Map(); this.inst = -1; this.samples = 0; this.last = null; this.lastAt = -Infinity; this.rest = '';
-    this.several = false; this.audioN = -1; this.frameSize = 0;
+  constructor(sampleRate, onAnchor, filters = 1) {
+    this.fs = sampleRate; this.onAnchor = onAnchor; this.filters = filters;
+    this.video = new Map(); /* filter instance → (frame number → PTS) */ this.samples = 0; this.last = null; this.lastAt = -Infinity; this.rest = '';
+    this.audioN = -1; this.frameSize = 0;
   }
   /** Feed raw stderr text; returns the lines that are not showinfo output. */
   feed(text) {
@@ -591,11 +598,12 @@ export class PtsTracker {
     return other;
   }
   picture(r) {
-    if (r.inst < 0) { if (this.several) return; } // no prefix: only clear with a single showinfo
-    else if (r.inst < this.inst) { this.several = true; return; }
-    else if (r.inst > this.inst) { if (this.inst >= 0) this.several = true; if (this.several) this.video.clear(); this.inst = r.inst; }
+    const inst = this.filters > 1 ? r.inst : 0;
+    if (inst < 0) return;
+    if (!this.video.has(inst)) this.video.set(inst, new Map());
     if (!Number.isFinite(r.pts)) return;
-    this.video.set(r.n, r.pts); if (this.video.size > 600) this.video.delete(this.video.keys().next().value);
+    const times = this.video.get(inst);
+    times.set(r.n, r.pts); if (times.size > 600) times.delete(times.keys().next().value);
   }
   sound(r) {
     if (r.n > this.audioN + 1) this.samples += (r.n - this.audioN - 1) * (this.frameSize || r.samples);
@@ -607,8 +615,15 @@ export class PtsTracker {
     }
     this.samples += r.samples;
   }
-  videoPts(n) { const v = this.video.get(n); if (v !== undefined) this.video.delete(n); return v; }
+  videoPts(n) {
+    if (!this.video.size || this.video.size < this.filters) return undefined;
+    const times = this.video.get(Math.max(...this.video.keys())), v = times.get(n);
+    times.delete(n);
+    return v;
+  }
 }
+/** Number of showinfo filters in the picture chain (`-vf`) of an ffmpeg argument list. */
+export const showinfoCount = (args) => (args[args.indexOf('-vf') + 1]?.match(/(^|,)showinfo=/g) ?? []).length;
 
 export { packetHeader, AudioPacketizer } from './proto2.mjs';
 import { packetHeader, AudioPacketizer } from './proto2.mjs';
@@ -928,7 +943,7 @@ async function startStream(ws, params) {
     const tileArgs = tilePlan ? ['-filter_complex', tilePlan.graph, ...tileOutputArgs(outs, tilePixFmt, tileFd, paused ? 1 : 0)] : [];
     const args = ffmpegArgs({ url, transport, vf: vf.join(','), depth, video, audio: sound ? mode : 'none', pts: withPts, device, pixFmt: yp?.yuv ? 'ayuv64le' : '', log: wantTc || wantSignal ? 'level+info' : 'error',
       codec: h264 ? 'h264' : 'raw', gop: Math.max(10, Math.round((rates.preview || 25) * 2)), ownInput: own?.inputArgs ?? null, extra: [...rec.args, ...tileArgs], clip: clipIn, tracks: trackGroup });
-    pts = withPts ? new PtsTracker(audioInfo.sampleRate, (index, t) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'apts', index, pts: t })); }) : null;
+    pts = withPts ? new PtsTracker(audioInfo.sampleRate, (index, t) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'apts', index, pts: t })); }, showinfoCount(args.main)) : null;
     const t0 = Date.now();
     let audioBytes = 0;
     const onAudio = (c) => { audioBytes += c.length; packetizer.push(c); };
@@ -1618,7 +1633,8 @@ function handleLizenz(req, res) {
   });
 }
 
-const server = createServer((req, res) => {
+/** The whole bridge as one handler: the local server and the share listener (iPad) both use it. */
+const handleRequest = (req, res) => {
   const path = new URL(req.url ?? '/', 'http://x').pathname;
   if (path === '/allow') return handleAllow(req, res);
   if (path === '/api/events/settings') return handleOpsSettings(req, res);
@@ -1760,13 +1776,31 @@ const server = createServer((req, res) => {
   }
   if (path === '/api/outputs') {
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
-    return res.end(JSON.stringify([...outputs.entries()].map(([name, o]) => ({ name, url: `/out/${name}.mjpeg`, viewers: o.clients.size, target: o.target || null }))));
+    return res.end(JSON.stringify([...outputs.entries()].map(([name, o]) => ({ name, url: `/out/${name}.mjpeg`, viewers: o.clients.size + o.sockets.size, target: o.target || null }))));
   }
   if (path === '/phone') {
     // slim page for a phone in the LAN: output picture + social safe zones (server/phone.mjs, #284)
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     return res.end(phonePage(consentLang(req.headers['accept-language'])));
   }
+  if (path === '/tablet' || path === '/ipad') {
+    // the iPad page of the share (server/tablet.mjs, #355): second screen, picture mirror or control panel
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    return res.end(tabletPage(consentLang(req.headers['accept-language'])));
+  }
+  const pairCode = /^\/t\/([^/]{1,32})$/.exec(path);
+  if (pairCode) {
+    // short address for typing by hand instead of scanning: the pairing code leads to the page
+    const paired = SHARE.tokenForCode(pairCode[1]);
+    if (!paired) {
+      // the page itself answers, with the field to type the code again
+      res.writeHead(404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(tabletPage(consentLang(req.headers['accept-language']), SHARE.codeBurnt ? 'burnt' : 'wrong'));
+    }
+    res.writeHead(302, { location: `/tablet?k=${paired}`, 'cache-control': 'no-store' });
+    return res.end();
+  }
+  if (['/api/tablet', '/api/tablet/ping', '/api/tablet/workspace'].includes(path)) return handleTablet(req, res, path);
   if (path === '/safe-zones.json') {
     // the masks shared with lz-resolve-tools (public/safe-zones.json, docs/safe-zones.md)
     const file = [join(DIST, 'safe-zones.json'), fileURLToPath(new URL('../public/safe-zones.json', import.meta.url))].find((f) => existsSync(f));
@@ -1783,13 +1817,18 @@ const server = createServer((req, res) => {
     return res.end(JSON.stringify(phoneInfo({ port: server.address()?.port ?? 0, host: LISTEN_HOST, outputs: [...outputs.keys()], fmt: q.get('fmt') ?? '9:16', out: (q.get('out') ?? '').replace(/[^\w-]/g, '') })));
   }
   if (DEV) { res.writeHead(404); return res.end('bridge only (dev mode) – UI via vite'); }
-  let file = normalize(join(DIST, decodeURIComponent(path)));
-  if (!file.startsWith(DIST)) { res.writeHead(403); return res.end(); }
+  let decoded;
+  try { decoded = decodeURIComponent(path); } catch { res.writeHead(400); return res.end(); }
+  let file = normalize(join(DIST, decoded));
+  // with the separator: "…/dist-other/file" starts with "…/dist" too
+  if (file !== DIST && !file.startsWith(DIST + sep)) { res.writeHead(403); return res.end(); }
   if (!existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html');
   if (!existsSync(file)) { res.writeHead(500); return res.end('dist missing – run `npm run build` first'); }
   res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
   createReadStream(file).pipe(res);
-});
+};
+
+const server = createServer(guardRequest(handleRequest));
 
 const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 wss.on('connection', (ws, req) => {
@@ -1801,7 +1840,7 @@ wss.on('connection', (ws, req) => {
 });
 
 // ---- outputs: the UI sends JPEG frames of an output window; served as MJPEG and optionally pushed
-/** @type {Map<string, { frame: Buffer | null, clients: Set<import('node:http').ServerResponse>, ff: import('node:child_process').ChildProcess | null, target: string }>} */
+/** @type {Map<string, { frame: Buffer | null, clients: Set<import('node:http').ServerResponse>, sockets: Set<import('ws').WebSocket>, ff: import('node:child_process').ChildProcess | null, target: string }>} */
 const outputs = new Map();
 const outWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 40 * 1024 * 1024 }); // 10-bit UHD: 3840·2160·4 B
 
@@ -1818,8 +1857,9 @@ outWss.on('connection', (ws, req) => {
   const name = (q.get('name') ?? '').replace(/[^\w-]/g, '').slice(0, 40) || 'out';
   const fps = Math.min(60, Math.max(1, Number(q.get('fps')) || 25));
   const target = q.get('target') ?? '';
-  const out = outputs.get(name) ?? { frame: null, clients: new Set(), ff: null, target: '' };
+  const out = outputs.get(name) ?? { frame: null, clients: new Set(), sockets: new Set(), ff: null, target: '' };
   outputs.set(name, out);
+  closeWhenIdle(name);
   const msg = (type, m) => ws.readyState === ws.OPEN && ws.send(JSON.stringify({ type, ...toMsg(m) }));
   const fmt = target ? pushFormat(target) : null;
   if (target && !fmt) msg('error', bmsg('push.scheme', 'Push target only rtmp(s)://, srt://, rtsp://, udp://'));
@@ -1848,11 +1888,13 @@ outWss.on('connection', (ws, req) => {
       res.write(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`);
       res.write(frame); res.write('\r\n');
     }
+    for (const c of out.sockets) if (c.bufferedAmount <= frame.length * 2) c.send(frame);
     if (out.ff?.stdin.writable && out.ff.stdin.writableLength < frame.length * 3) out.ff.stdin.write(frame);
   });
   ws.on('close', () => {
     out.ff?.stdin.end(); out.ff?.kill('SIGTERM'); out.ff = null;
     for (const res of out.clients) res.end();
+    for (const c of out.sockets) c.close();
     outputs.delete(name);
   });
 });
@@ -1862,7 +1904,33 @@ function serveMjpeg(name, res) {
   if (!out) { res.writeHead(404); return res.end('no output with this name'); }
   res.writeHead(200, { 'content-type': 'multipart/x-mixed-replace; boundary=frame', 'cache-control': 'no-cache', 'access-control-allow-origin': '*' });
   out.clients.add(res);
-  res.on('close', () => out.clients.delete(res));
+  res.on('close', () => { out.clients.delete(res); closeWhenIdle(name); });
+}
+
+/**
+ * The same pictures over a WebSocket (/out/<name>, one JPEG per message). For a viewer that has to
+ * know whether a picture is new: an MJPEG response that has died leaves the last one standing in
+ * the browser, without an error – on a monitor nobody would notice (#355).
+ */
+const viewWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 });
+viewWss.on('connection', (ws, name) => {
+  const out = outputs.get(name);
+  if (!out) return ws.close();
+  out.sockets.add(ws);
+  if (out.frame) ws.send(out.frame);
+  ws.on('close', () => { out.sockets.delete(ws); closeWhenIdle(name); });
+});
+
+/** An output window opened for an iPad belongs to it: nobody has watched for a while → close it again. */
+const idleTimers = new Map();
+function closeWhenIdle(name) {
+  if (!Object.values(TABLET_OUTPUTS).includes(name)) return;
+  clearTimeout(idleTimers.get(name));
+  idleTimers.set(name, setTimeout(() => {
+    idleTimers.delete(name);
+    const out = outputs.get(name);
+    if (out && !out.clients.size && !out.sockets.size && !out.target) void sendToApp({ cmd: 'output.close', name });
+  }, OUTPUT_IDLE_MS).unref());
 }
 
 // ---- clock: passive PTP monitor and ST 2110 RTP check (server/ptp.mjs), WebSocket /clock
@@ -2036,13 +2104,84 @@ const meterWss = new WebSocketServer({ noServer: true, perMessageDeflate: false,
 const uploadWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
 const ctlWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 256 * 1024 });
 
+/** The pairing cookie of a shared page (#355): set by the share listener, sent by every later request. */
+const SHARE_COOKIE = 'lzs_share';
+const cookieToken = (req) => /(?:^|;\s*)lzs_share=([a-f0-9]{32})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1] ?? null;
 const presentedToken = (req) => {
   const auth = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1];
-  return auth ?? new URL(req.url ?? '', 'http://x').searchParams.get('token');
+  const q = new URL(req.url ?? '', 'http://x').searchParams;
+  // `token` is what the control API documents, `k` what the QR code carries. An address can outlive
+  // its share (an icon on the Home Screen) while the cookie is new: the one that is valid counts.
+  const all = [auth, q.get('token'), q.get('k'), cookieToken(req)];
+  return all.find((t) => SHARE.accepts(t)) ?? all.find((t) => t != null) ?? null;
 };
-const accessProblem = (req) => controlAccess({
-  remote: req.socket.remoteAddress, token: CONTROL_TOKEN, presented: presentedToken(req),
-  origin: req.headers.origin, host: req.headers.host,
+const accessProblem = (req) => {
+  const presented = presentedToken(req);
+  // a paired iPad counts like a client with the control token, as long as the share is on (#355)
+  const token = SHARE.accepts(presented) ? SHARE.token : CONTROL_TOKEN;
+  return controlAccess({ remote: req.socket.remoteAddress, token, presented, origin: req.headers.origin, host: req.headers.host });
+};
+
+// ---- share with an iPad (#355, server/tablet.mjs): a second listener of this bridge on the local
+// network, switched on from the app. The pages and the control API are the same; only the listen
+// address and the pairing token come from here.
+/** Preferred port of the share listener: the bridge's port + 1 (LZS_SHARE_PORT overrides). */
+const sharePort = () => Number(process.env.LZS_SHARE_PORT) || (server.address()?.port ?? 4192) + 1;
+/**
+ * What the share port hands out without the pairing token: the iPad page, the short address and
+ * the icons of that page. Everything else – the app, pictures, devices, control, and whatever
+ * route the bridge gains next – needs the token of the QR code, as does every WebSocket.
+ */
+const shareOpen = (path) => /^\/(tablet|ipad|t\/[^/]{1,32}|icons\/[\w.-]+)$/.test(path);
+const shareRequest = (req, res) => {
+  const presented = presentedToken(req);
+  if (SHARE.accepts(presented)) {
+    // The page carries the token in its address; from there the cookie rides along with every later
+    // request – stream sockets, output pictures, the control API – instead of one URL after another.
+    if (presented !== cookieToken(req)) res.setHeader('set-cookie', `${SHARE_COOKIE}=${presented}; Path=/; SameSite=Strict; HttpOnly`);
+  } else if (!shareOpen(new URL(req.url ?? '/', 'http://x').pathname)) {
+    // a person (address typed without the code, Home Screen icon of an earlier share) lands on the
+    // page that says how to pair; a script gets the plain refusal
+    const page = req.method === 'GET' && /\btext\/html\b/.test(req.headers.accept ?? '');
+    res.writeHead(page ? 302 : 403, { ...(page ? { location: '/tablet' } : { 'content-type': 'application/json' }), 'cache-control': 'no-store' });
+    return res.end(page ? '' : JSON.stringify({ ok: false, error: 'Pairing token missing or stale – scan the QR code again (LZ Scopes: Output > Share with iPad)' }));
+  }
+  return handleRequest(req, res);
+};
+const shareUpgrade = (req, socket, head) => {
+  if (!SHARE.accepts(presentedToken(req))) return socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+  handleUpgrade(req, socket, head);
+};
+/** Told when the share goes on or off (desktop shell: covered windows have to keep running then). */
+let onShare = () => {};
+const SHARE = new TabletShare({
+  onChange: (on) => onShare(on),
+  open: async (port) => {
+    const s = createServer(guardRequest(shareRequest));
+    s.on('upgrade', guardUpgrade(shareUpgrade));
+    /** @type {Set<import('node:net').Socket>} */
+    const conns = new Set();
+    s.on('connection', (c) => { conns.add(c); c.on('close', () => conns.delete(c)); });
+    const listen = (p) => new Promise((ok, bad) => {
+      const onError = (e) => { s.off('listening', onOk); bad(e); };
+      const onOk = () => { s.off('error', onError); ok(); };
+      s.once('error', onError); s.once('listening', onOk);
+      s.listen(p, '0.0.0.0');
+    });
+    // the wanted port, otherwise any free one (another LZ Scopes may already share)
+    try { await listen(port); } catch { await listen(0); }
+    // once it listens, an accept failure (EMFILE …) must not end the process
+    s.on('error', (e) => console.warn(`share listener: ${e.message}`));
+    return {
+      port: s.address().port,
+      stop: () => {
+        s.close();
+        // open pages (and their WebSockets) of the tablets end with the share
+        for (const c of conns) c.destroy();
+        conns.clear();
+      },
+    };
+  },
 });
 
 /**
@@ -2052,6 +2191,47 @@ const accessProblem = (req) => controlAccess({
 const localApp = (req) => isLoopbackHost(req.headers.host)
   && !req.headers['x-forwarded-for'] && !req.headers.forwarded
   && !controlAccess({ remote: req.socket.remoteAddress, origin: req.headers.origin, host: req.headers.host });
+
+/** The address of a tablet, without the IPv4-mapped prefix of an IPv6 socket. */
+const peerIp = (req) => String(req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+
+/**
+ * GET /api/tablet (state for the dialog) and POST /api/tablet ({ on: true|false }) – the switch
+ * belongs to this computer, so both are local only. A paired tablet has two routes of its own:
+ * /api/tablet/ping, its heartbeat (with `mode` it shows up in the dialog, with `bye` it leaves,
+ * without either it only asks whether its token still counts), and /api/tablet/workspace, the
+ * layout and the sources of the main window, for a second screen that has none of its own yet.
+ */
+async function handleTablet(req, res, path) {
+  const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
+  if (path !== '/api/tablet') {
+    if (!SHARE.accepts(presentedToken(req))) return send(401, { ok: false, error: 'Not paired' });
+    if (path === '/api/tablet/workspace') {
+      const r = await sendToApp({ cmd: 'workspace.link' });
+      return send(r.ok ? 200 : 503, { ok: !!r.ok, link: r.result?.link ?? '' });
+    }
+    const q = new URL(req.url ?? '/', 'http://x').searchParams, who = { id: q.get('id') ?? '', ip: peerIp(req) };
+    if (q.has('bye')) SHARE.forget(who);
+    else SHARE.seen({ ...who, mode: q.get('mode') ?? '', agent: req.headers['user-agent'] ?? '', touch: q.get('touch') === '1' });
+    return send(200, { ok: true });
+  }
+  const problem = controlAccess({ remote: req.socket.remoteAddress, origin: req.headers.origin, host: req.headers.host });
+  if (problem) return send(problem.status, { ok: false, error: problem.error });
+  if (req.method === 'GET') return send(200, { ok: true, ...tabletInfo(SHARE) });
+  if (req.method !== 'POST') return send(405, { ok: false, error: 'GET or POST' });
+  if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return send(415, { ok: false, error: 'Content-Type: application/json' });
+  let body = '';
+  req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
+  req.on('end', async () => {
+    let m;
+    try { m = JSON.parse(body); } catch { return send(400, { ok: false, error: 'Invalid JSON' }); }
+    try {
+      if (m?.on === false) await SHARE.stop(); else if (m?.on === true) await SHARE.start(sharePort(), { token: m.token });
+      else return send(400, { ok: false, error: 'on: true or false' });
+    } catch (e) { return send(500, { ok: false, error: String(e?.message ?? e) }); }
+    send(200, { ok: true, ...tabletInfo(SHARE) });
+  });
+}
 
 /** Window name of an app connection ('' = the main window); set when it connects (/control?role=app&window=name). */
 const windowOf = (ws) => ws.windowName ?? '';
@@ -2143,6 +2323,16 @@ ctlWss.on('connection', (ws, req) => {
     const name = new URL(req.url ?? '', 'http://x').searchParams.get('window') ?? '';
     ws.windowName = /^[\w-]{1,40}$/.test(name) ? name : '';
     appClients.add(ws);
+    // a window of a paired iPad belongs in the share's device list, for as long as it is connected
+    // (#355): the second screen never calls the heartbeat – it is the app itself from here on
+    if (SHARE.accepts(presentedToken(req))) {
+      const who = { id: `screen${++seq}`, ip: peerIp(req) };
+      const touch = new URL(req.url ?? '', 'http://x').searchParams.get('touch') === '1';
+      const seen = () => SHARE.seen({ ...who, mode: 'screen', agent: req.headers['user-agent'] ?? '', touch });
+      seen();
+      const beat = setInterval(seen, 5000);
+      ws.on('close', () => { clearInterval(beat); SHARE.forget(who); });
+    }
     if (!ws.windowName) broadcast({ type: 'connected', connected: true });
     ws.on('message', (data, isBinary) => {
       if (isBinary) return;
@@ -2181,43 +2371,54 @@ function broadcast(msg) {
   for (const c of controlClients) if (c.readyState === c.OPEN) c.send(text);
 }
 
-server.on('upgrade', (req, socket, head) => {
+const handleUpgrade = (req, socket, head) => {
   const path = new URL(req.url ?? '', 'http://x').pathname;
   if (path === '/control') {
-    // the main window is always local and same-origin; it needs no token
+    // the main window is always local and same-origin; it needs no token. A paired iPad may be a
+    // window of its own too (second screen, #355) – with the pairing token from its QR code.
     const isApp = new URL(req.url ?? '', 'http://x').searchParams.get('role') === 'app';
-    const problem = isApp ? controlAccess({ remote: req.socket.remoteAddress, origin: req.headers.origin, host: req.headers.host }) : accessProblem(req);
+    const problem = isApp && !SHARE.accepts(presentedToken(req))
+      ? controlAccess({ remote: req.socket.remoteAddress, origin: req.headers.origin, host: req.headers.host })
+      : accessProblem(req);
     if (problem) {
       socket.end(`HTTP/1.1 ${problem.status} ${problem.status === 401 ? 'Unauthorized' : 'Forbidden'}\r\n\r\n`);
       return;
     }
-    return ctlWss.handleUpgrade(req, socket, head, (ws) => ctlWss.emit('connection', ws, req));
+    return acceptSocket(ctlWss, req, socket, head, (ws) => ctlWss.emit('connection', ws, req));
   }
   if (path === '/ndi-out') {
     const problem = controlAccess({ remote:req.socket.remoteAddress, origin:req.headers.origin, host:req.headers.host });
     if (problem || !req.headers.origin || sperre('ndi')) return socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
-    return ndiWss.handleUpgrade(req,socket,head, ws => sendNdi(ws,new URL(req.url,'http://x').searchParams,helperPath('lz-ndi')));
+    return acceptSocket(ndiWss, req, socket, head, (ws) => sendNdi(ws,new URL(req.url,'http://x').searchParams,helperPath('lz-ndi')));
   }
   if (path === '/meter') {
     // spotread drives measuring hardware: only the local app (same origin, loopback)
     const problem = controlAccess({ remote: req.socket.remoteAddress, origin: req.headers.origin, host: req.headers.host });
     if (problem) { socket.end(`HTTP/1.1 ${problem.status} Forbidden\r\n\r\n`); return; }
-    return meterWss.handleUpgrade(req, socket, head, (ws) => handleMeterSocket(ws));
+    return acceptSocket(meterWss, req, socket, head, (ws) => handleMeterSocket(ws));
   }
   if (path === '/clock') {
     // network details (interfaces, grandmaster) only for the local UI of the same origin
     const problem = clockAccess({ remote: req.socket.remoteAddress, origin: req.headers.origin, host: req.headers.host, store: ORIGINS });
     if (problem) { socket.end(`HTTP/1.1 ${problem.status} Forbidden\r\n\r\n`); return; }
-    return clockWss.handleUpgrade(req, socket, head, (ws) => clockWss.emit('connection', ws, req));
+    return acceptSocket(clockWss, req, socket, head, (ws) => clockWss.emit('connection', ws, req));
   }
   if (path === '/record-upload') {
     const allowed = !accessProblem(req);
-    return uploadWss.handleUpgrade(req, socket, head, (ws) => handleUploadSocket(ws, new URL(req.url ?? '', 'http://x').searchParams, { roots: RECORD_ROOTS, allowed, pro: () => sperre('aufnahme') }).catch(() => ws.close()));
+    return acceptSocket(uploadWss, req, socket, head, (ws) => handleUploadSocket(ws, new URL(req.url ?? '', 'http://x').searchParams, { roots: RECORD_ROOTS, allowed, pro: () => sperre('aufnahme') }).catch(() => ws.close()));
+  }
+  const view = /^\/out\/([\w-]+)$/.exec(path);
+  if (view) {
+    // unlike an <img>, a page can read the pixels a socket brings: paired tablets and our own pages, no other website
+    const problem = accessProblem(req);
+    if (problem) return socket.end(`HTTP/1.1 ${problem.status} Forbidden\r\n\r\n`);
+    return acceptSocket(viewWss, req, socket, head, (ws) => viewWss.emit('connection', ws, view[1]));
   }
   const target = path === '/stream' ? wss : path === '/out' ? outWss : null;
   if (!target) return socket.destroy();
-  target.handleUpgrade(req, socket, head, (ws) => target.emit('connection', ws, req));
-});
+  acceptSocket(target, req, socket, head, (ws) => target.emit('connection', ws, req));
+};
+server.on('upgrade', guardUpgrade(handleUpgrade));
 
 /** GET /allow?origin=… shows the consent page; POST adds or removes an origin. */
 function handleAllow(req, res) {
@@ -2259,7 +2460,8 @@ export function stopStreamProcesses() {
   }
 }
 
-export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false, controlToken, watchDirs, recordDirs, mediaFiles, configDir, allowOrigins = [], nmosPort = Number(process.env.LZS_NMOS_PORT) || 0, nmosRegistry = process.env.LZS_NMOS_REGISTRY ?? '' } = {}) {
+export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false, controlToken, watchDirs, recordDirs, mediaFiles, configDir, allowOrigins = [], nmosPort = Number(process.env.LZS_NMOS_PORT) || 0, nmosRegistry = process.env.LZS_NMOS_REGISTRY ?? '', onShare: shared } = {}) {
+  if (shared) onShare = shared;
   if (dist) DIST = resolve(dist);
   ORIGINS = new OriginStore(configDir ? join(configDir, 'allowed-origins.json') : defaultOriginsFile());
   for (const o of allowOrigins) ORIGINS.allowTemporarily(o);
@@ -2294,11 +2496,11 @@ export function startBridge({ port = 4192, host = '127.0.0.1', dist, dev = false
         try { nmos = await st2110().startNmos({ port: nmosPort, registry: nmosRegistry }); } catch (e) { console.warn(`NMOS node not started: ${e.message}`); }
       }
       ok({ port: p, bonjour: mdns?.name ?? null, nmos: nmos ? nmos.port : null, close: () => {
-        mdns?.stop(); server.close(); ST2110?.stop(); void COMPANION?.stopAll(); void LIGHTDESK?.disconnect(); stopStreamProcesses();
+        mdns?.stop(); void SHARE.stop(); server.close(); ST2110?.stop(); void COMPANION?.stopAll(); void LIGHTDESK?.disconnect(); stopStreamProcesses();
         // the permanent monitors and the trap socket end with the bridge
         ptpMon?.stop(); ptpMon = null; ptpKey = ''; rtpMon?.stop(); rtpMon = null; rtpKey = ''; trapSender?.stop(); trapSender = null;
         // open sockets end too, and with them their ffmpeg processes (stream, playback, recording)
-        for (const w of [wss, outWss, clockWss, meterWss, uploadWss, ctlWss]) for (const c of w.clients) c.terminate();
+        for (const w of [wss, outWss, viewWss, clockWss, meterWss, uploadWss, ctlWss]) for (const c of w.clients) c.terminate();
       } });
     }
   });

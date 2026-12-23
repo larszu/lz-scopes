@@ -52,6 +52,7 @@ export default {
   'shplay.k.cams': 'Kamera auf Monitor und LZ Scopes, am Mischer in die Vorschau',
   'shplay.k.hint': 'Hinweis',
   'shplay.k.esc': 'Aufstehen, Pause',
+  'shplay.k.laptopPad': 'Am Laptop: ↑ Waveform · → Parade · ↓ Vektorskop · ← Histogramm; B zum Aufstehen',
   'shplay.credit': 'Außenbild: {credit}',
   'shplay.chart.take': 'Farbtafel nehmen',
   'shplay.gfx.name': 'Dr. Jan Brandt',

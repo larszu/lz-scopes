@@ -285,6 +285,7 @@ app.replaceChildren(
     freezeBtn,
     iconButton('⚙', t('common.settings'), () => openSettings(), { title: t('main.settingsTitle'), attrs: { id: 'settings-btn' } }),
     iconButton('⛶', t('main.full'), () => toggleFullscreen(), { title: t('main.fullTitle'), attrs: { id: 'full' } })),
+  ...(inSimulator() ? [h('div', { id: 'sim-measure', class: 'sim-measure-tools', role: 'group', 'aria-label': t('shlap.measure') })] : []),
   h('div', { class: 'main' },
     side,
     // narrow windows: tapping next to the sources drawer closes it
@@ -4274,7 +4275,7 @@ watchDevices(() => bridgeUrl().replace(/^ws/, 'http'), () => sources.map((x) => 
 requestAnimationFrame(frame);
 // Control API: the bridge forwards Companion/HTTP commands to this window.
 // On the laptop of the shading simulator the game takes that place (src/simFeed.ts).
-if (inSimulator()) attachSimulator({ state, addSource, setLayout, execute, refresh: () => { renderSources(); renderPanels(); refreshHeads(); needClear = true; } });
+if (inSimulator()) attachSimulator({ state, visiblePanels: () => dock.openIdx(), measureControls: $('#sim-measure'), addSource, setLayout, execute, refresh: () => { renderSources(); renderPanels(); refreshHeads(); needClear = true; } });
 else connectRemote(bridgeUrl, execute, controlState);
 // Auto-connect saved network sources (bridge must be running).
 sources.forEach((s) => { if (s.kind === 'stream' && s.url) s.connectStream(s.url, bridgeUrl()); });

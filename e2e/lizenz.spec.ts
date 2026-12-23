@@ -53,7 +53,7 @@ test('Vorschau Lizenzpflicht: Pro-Quellen sichtbar mit Schloss, starten nicht; L
 // Standalone candidate check; normal public CI retains the original preview tests above.
 test('Kommerzieller Kandidat: Preview-Aus kann Pro nicht freischalten', async () => {
   test.skip(process.env.LZS_DESKTOP_LICENCE_MODE !== 'paid-candidate', 'requires independently staged paid build');
-  const paid = await launchApp({ env: { LZ_LIZENZPFLICHT: '0' } });
+  const paid = await launchApp({ freeEdition: true, env: { LZ_LIZENZPFLICHT: '0' } });
   try {
     const { page, base } = paid;
     await page.evaluate(() => localStorage.setItem('lzs.lizenzpflicht', '0'));

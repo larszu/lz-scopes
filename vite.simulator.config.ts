@@ -5,6 +5,9 @@ import { build, defineConfig, type Plugin, type Rollup } from 'vite';
 // dist-simulator/shading-simulator.html, scripts, styles, pictures, fonts and the whole LZ Scopes for the
 // laptop inside, no requests.
 
+import { assertLicenceMode } from './scripts/licence-build-mode.mjs';
+// Standalone simulator is a public learning asset, not a commercial desktop package.
+if (assertLicenceMode()) throw Error('Build the public standalone simulator in a separate legacy checkout.');
 const OUT = 'dist-simulator', pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
 const icon = () => `data:image/svg+xml;base64,${readFileSync('public/icons/favicon.svg').toString('base64')}`;
 

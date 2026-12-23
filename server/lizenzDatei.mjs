@@ -25,12 +25,12 @@ let geladenAus = '';
  */
 export async function ladeDatei(configDir, schluessel = SCHLUESSEL) {
   pflichtAusUmgebung();
-  if (!configDir) return undefined;
+  if (!configDir) { geladenAus = ''; setzeLizenz(PRODUKT, undefined); return undefined; }
   const datei = join(configDir, DATEI);
   geladenAus = datei;
   if (!existsSync(datei)) { setzeLizenz(PRODUKT, undefined); return undefined; }
   let inhalt = '';
-  try { inhalt = readFileSync(datei, 'utf8'); } catch { return undefined; }
+  try { inhalt = readFileSync(datei, 'utf8'); } catch { setzeLizenz(PRODUKT, undefined); return undefined; }
   const e = await pruefe(inhalt, schluessel);
   setzeLizenz(PRODUKT, e);
   return e;

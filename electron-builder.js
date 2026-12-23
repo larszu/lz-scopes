@@ -53,6 +53,8 @@ const basis = {
   beforePack: async (ctx) => {
     // the licence notice from THIRD_PARTY.md and the lockfile of this very build; throws on a
     // licence that needs a decision (GPL/AGPL/SSPL/none in the npm part)
+    const { assertPackagedLicenceMode } = await import('./scripts/licence-build-mode.mjs')
+    assertPackagedLicenceMode()
     const { writeNotices } = await import('./scripts/third-party-notices.mjs')
     writeNotices()
     const os = { darwin: 'mac', win32: 'win', linux: 'linux' }[ctx.electronPlatformName] ?? null

@@ -53,3 +53,7 @@
 /* fingers: the buttons stand on the right edge, the words keep to the left of them, no key to press */
 @media (pointer:coarse){.g3 .keylist{display:none}.g3 .sheet .fingers{display:block}.g3 .touch{right:14px;bottom:84px;flex-direction:column}.g3 .act kbd{display:none}.g3 .act{padding:8px 16px}
 .g3 .say,.g3.seated .say{left:14px;right:136px;bottom:88px;width:auto;max-width:none;transform:none;text-align:left;font-size:17px}}
+
+/* Mixer/router legends stay in the top HUD margin instead of following the pointer over keys. */
+.g3 .ttip.panel-label{left:50%;top:8px;transform:translateX(-50%);max-width:42vw;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:900px){.g3 .ttip.panel-label{font-size:12px;max-width:34vw}}

@@ -7,7 +7,7 @@
 // rotation order YXZ). The floor is at FLOOR in the whole building; a desk top is at DESK.
 // Light: linear BT.709, 1 = a perfect diffuse white at the presenter's place under the nominal light.
 
-import type { Camera, Group, Object3D, Raycaster, Texture } from 'three';
+import type { Camera, Group, Object3D, Raycaster, Texture, Vector3 } from 'three';
 import type { Bias, CameraId, Controls, Light } from './camera';
 
 export const FLOOR = -78;
@@ -276,8 +276,11 @@ export interface Person {
   /** a hand goes to a point in the world (a key, a pan bar), null = back to the pose */
   reach(side: 'l' | 'r', p: V3 | null): void;
   layers(mask: number): void;
+  /** world-space joint from the animated pose */
+  joint(n: 'handL' | 'handR' | 'head' | 'footL' | 'footR', out: Vector3): Vector3;
   /** without head: for the view out of the own eyes */
   headless(on: boolean): void;
+  readonly headHidden: boolean;
   update(dt: number): void;
   dispose(): void;
 }

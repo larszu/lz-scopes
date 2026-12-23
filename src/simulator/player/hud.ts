@@ -11,7 +11,7 @@ export interface HudActions { start(id: string): void; go(): void; resume(): voi
 export interface Hud {
   readonly el: HTMLElement; readonly open: 'menu' | 'brief' | 'pause' | 'end' | null;
   menu(cards: readonly MissionCard[], female: boolean, muted: boolean, credit?: string): void; brief(c: MissionCard): void; pause(title: string): void; end(e: End, title: string, next: boolean): void; close(): void; confirm(): void;
-  objectives(title: string, list: readonly Objective[]): void; live(clock: number | null, audience: number | null): void; say(who: string, text: string, urgent?: boolean): void; prompt(key: string, text: string | null): void; tip(text: string | null, x?: number, y?: number): void;
+  objectives(title: string, list: readonly Objective[]): void; live(clock: number | null, audience: number | null): void; say(who: string, text: string, urgent?: boolean): void; prompt(key: string, text: string | null): void; tip(text: string | null, x?: number, y?: number, panelLabel?: boolean): void;
   aim(on: boolean): void; mark(p: { x: number; y: number; m: number } | null): void; map(x: number, z: number, yaw: number, blocks: readonly Block[], goal: readonly [number, number] | null): void; toast(text: string): void; seated(at: StationId | null): void; loading(share: number | null): void;
 }
 const stars = (n: number, big = false) => h('div', { class: big ? 'rate big' : 'rate', role: 'img', 'aria-label': t('shsim.starsLabel', { n }) }, [1, 2, 3].map((i) => h('i', { class: i <= n ? 'on' : '' }, '★')));
@@ -52,7 +52,7 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
     live(c, a) { show.hidden = c === null; if (c === null) return; clock.textContent = `${Math.floor(c / 60)}:${String(Math.floor(c % 60)).padStart(2, '0')}`; aud.style.width = `${Math.round((a ?? 0) * 100)}%`; aud.style.background = (a ?? 0) > 0.8 ? '#4fd06d' : (a ?? 0) > 0.55 ? '#ffc46b' : '#ff6a50'; },
     say(who, text, urgent = false) { sayWho.textContent = who; sayText.textContent = text; say.classList.toggle('urgent', urgent); say.classList.add('on'); clearTimeout(sayTimer); sayTimer = window.setTimeout(() => say.classList.remove('on'), 2600 + text.length * 62); },
     prompt(key, text) { act.classList.toggle('on', !!text); if (text && actText.textContent !== text) actText.textContent = text; if (actKey.textContent !== key) actKey.textContent = key; },
-    tip(text, x = 0, y = 0) { tip.classList.toggle('on', !!text); if (!text) return; if (tip.textContent !== text) tip.textContent = text; tip.style.transform = `translate(${Math.round(Math.min(x + 18, el.clientWidth - tip.offsetWidth - 12))}px,${Math.round(Math.max(8, y - 40))}px)`; },
+    tip(text, x = 0, y = 0, panelLabel = false) { tip.classList.toggle('on', !!text); tip.classList.toggle('panel-label', panelLabel); if (!text) return; if (tip.textContent !== text) tip.textContent = text; tip.style.transform = panelLabel ? '' : `translate(${Math.round(Math.min(x + 18, el.clientWidth - tip.offsetWidth - 12))}px,${Math.round(Math.max(8, y - 40))}px)`; },
     aim(o) { cross.classList.toggle('on', o); },
     mark(p) { mark.classList.toggle('on', !!p); if (!p) return; markM.textContent = `${Math.max(1, Math.round(p.m))} m`; mark.style.transform = `translate(${Math.round(p.x)}px,${Math.round(p.y)}px) translate(-50%,-100%)`; },
     map(x, z, yaw, blocks, to) {

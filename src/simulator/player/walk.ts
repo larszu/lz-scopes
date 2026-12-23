@@ -59,3 +59,12 @@ export function boom(from: V3, dir: V3, want: number, blocks: readonly Block[], 
 }
 /** Direction a camera with this yaw and pitch looks to. */
 export const lookDir = (yaw: number, pitch: number): V3 => [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+
+/** The walking preference is not the current perspective: a desk ends in an
+ * eye view. Keep the entire avatar headed during a camera flight. Only the
+ * settled eye view may omit the head; when a moving/third-person camera
+ * comes through the head, omit the whole avatar instead of decapitating it. */
+export function playerBodyView(third: boolean, seated: boolean, travelling: boolean, headDistance: number, arm: number) {
+  const eyeView = !travelling && (seated || !third);
+  return { hideHead: eyeView, visible: eyeView || (headDistance >= 42 && !(third && !seated && arm < 42)) };
+}

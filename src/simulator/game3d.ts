@@ -17,7 +17,7 @@ import { cards, freePractice, newGame, startMission, type Results, type Stars } 
 import { createPeople } from './people';
 import { createHud } from './player/hud';
 import { createSound } from './player/sound';
-import { boom, lookDir, roomAt, speedOf, turnTo, walk, walkerAt, type Wish } from './player/walk';
+import { boom, lookDir, playerBodyView, roomAt, speedOf, turnTo, walk, walkerAt, type Wish } from './player/walk';
 import { createRegie } from './regie';
 import { PLATE_H, PLATE_W } from './scene';
 import { createStudio } from './studio';
@@ -138,12 +138,12 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     if (look?.id === e.pointerId) { turn((x - look.x) * 1.4, (y - look.y) * 1.4); look.x = x; look.y = y; return; }
     // a browser that does not hand over the mouse: moving it looks around, at the edge of the picture the view turns on
     if (noLock && !station && e.pointerType === 'mouse') { turn(e.movementX, e.movementY); return; }
-    if (held) { held.part.drag(held.key, e.movementX, e.movementY); grab(held); hud.tip(held.part.label(held.key), x, y); return; }
-    if (station) { const p = pick(); hover(p); canvas.style.cursor = p ? (p.part.kind(p.key) === 'slide' ? 'ns-resize' : p.part.kind(p.key) === 'turn' ? 'grab' : 'pointer') : ''; hud.tip(p ? p.part.label(p.key) : null, x, y); }
+    if (held) { held.part.drag(held.key, e.movementX, e.movementY); grab(held); hud.tip(held.part.label(held.key), x, y, station === 'mixer' || station === 'router'); return; }
+    if (station) { const p = pick(); hover(p); canvas.style.cursor = p ? (p.part.kind(p.key) === 'slide' ? 'ns-resize' : p.part.kind(p.key) === 'turn' ? 'grab' : 'pointer') : ''; hud.tip(p ? p.part.label(p.key) : null, x, y, station === 'mixer' || station === 'router'); }
   });
   const release = (e: PointerEvent) => { if (stick?.id === e.pointerId) stick = null; if (look?.id === e.pointerId) look = null; if (held) { held.part.up(held.key); held = null; } };
   canvas.addEventListener('pointerup', release); canvas.addEventListener('pointercancel', release);
-  canvas.addEventListener('wheel', (e) => { if (hud.open) return; e.preventDefault(); const n = e.deltaY < 0 ? 1 : -1, x = held ?? over; if (station && x) { x.part.step(x.key, n * (e.shiftKey ? 4 : 1)); hud.tip(x.part.label(x.key), ((mouse.x + 1) / 2) * canvas.clientWidth, ((1 - mouse.y) / 2) * canvas.clientHeight); } else if (!station && third) reach = Math.max(90, Math.min(330, reach - n * 18)); }, { passive: false });
+  canvas.addEventListener('wheel', (e) => { if (hud.open) return; e.preventDefault(); const n = e.deltaY < 0 ? 1 : -1, x = held ?? over; if (station && x) { x.part.step(x.key, n * (e.shiftKey ? 4 : 1)); hud.tip(x.part.label(x.key), ((mouse.x + 1) / 2) * canvas.clientWidth, ((1 - mouse.y) / 2) * canvas.clientHeight, station === 'mixer' || station === 'router'); } else if (!station && third) reach = Math.max(90, Math.min(330, reach - n * 18)); }, { passive: false });
   function turn(dx: number, dy: number) { yaw -= dx * 0.0024; pitch = Math.max(-1.15, Math.min(1.05, pitch - dy * 0.0021)); }
   document.addEventListener('pointerlockchange', () => { const on = document.pointerLockElement === canvas; if (captured && !on && !station && !hud.open && run) hud.pause(now?.title ?? k('pause')); captured = on; });
   function camKey(n: number) { const c = CAMS[n - 1]; if (station === 'mixer') { s.mixer = mx.prepare(s.mixer, c); store.changed('mixer', `pvw:${c}`); } else { s.hand = c; s.router = connect(connect(s.router, 'monitor', c), 'scope', c); store.changed('router', `push:${c}`); } sound.play('key'); }
@@ -182,7 +182,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
       if (carry) { const f = 44, cx = w.x - Math.sin(w.yaw) * f, cz = w.z - Math.cos(w.yaw) * f; studio.hold([cx, FLOOR, cz], w.yaw + Math.PI); const rx = Math.cos(w.yaw) * 33, rz = -Math.sin(w.yaw) * 33; me.reach('r', [cx + rx, FLOOR + 100, cz + rz]); me.reach('l', [cx - rx, FLOOR + 100, cz - rz]); } else if (!busy) { me.reach('l', null); me.reach('r', null); }
       const d = lookDir(yaw, pitch); me.lookAt([w.x + d[0] * 300, FLOOR + EYES + d[1] * 300, w.z + d[2] * 300]); stepped += v * dt; if (stepped > (v > 260 ? 118 : 74)) { stepped = 0; sound.play('step', roomAt(w.x) === 'studio' ? 0.7 : 0.4); }
     }
-    me.headless(!third && !station ? true : !!station); me.update(dt); sound.room(roomAt(w.x) === 'studio' ? 1 : 0);
+    me.update(dt); sound.room(roomAt(w.x) === 'studio' ? 1 : 0);
   }
   /** Behind the shoulder; walls and ceilings push the camera in at once, afterwards it drifts out again. */
   let arm = reach;
@@ -195,7 +195,9 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
       else { const head: V3 = [w.x, high - 4, w.z], rt: V3 = [Math.cos(yaw) * side, 0, -Math.sin(yaw) * side], out = boom(head, rt, 36, blocks, 9), sh: V3 = [head[0] + rt[0] * out, head[1], head[2] + rt[2] * out], can = boom(sh, [-d[0], -d[1], -d[2]], reach, blocks, 9); arm = can < arm ? can : arm + (can - arm) * (1 - Math.exp(-dt * 5)); goal.p.set(sh[0] - d[0] * arm, sh[1] - d[1] * arm, sh[2] - d[2] * arm); }
     }
     from.at = Math.min(1, from.at + dt / from.len); const u = from.at, e = u * u * (3 - 2 * u); cam.position.lerpVectors(from.p, goal.p, e); cam.quaternion.slerpQuaternions(from.q, goal.q, e); const fov = from.fov + (goal.fov - from.fov) * e; if (Math.abs(fov - cam.fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); } cam.updateMatrixWorld();
-    me.root.visible = !(third && !station && arm < 42) && hud.open !== 'menu';
+    const bodyView = playerBodyView(third, !!station, from.at < 1, cam.position.distanceTo(me.joint('head', va)), arm);
+    me.headless(bodyView.hideHead);
+    me.root.visible = bodyView.visible && hud.open !== 'menu';
   }
   function signs() {
     if (busy) { hud.prompt(`${Math.min(100, Math.round(100 * (1 - (busy.until - clock) / busy.total)))} %`, busy.text); if (clock > busy.until) { busy.done(); busy = null; hud.prompt('E', null); } }
@@ -226,5 +228,5 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   function size() { const W = hud.el.clientWidth || innerWidth, H = hud.el.clientHeight || innerHeight; renderer.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); }
   addEventListener('resize', size); size(); eye(0); cam.position.copy(goal.p); cam.quaternion.copy(goal.q); from.at = 1; await renderer.compileAsync(scene, cam).catch(() => undefined);
   menu(); hud.loading(null); renderer.setAnimationLoop(frame);
-  return { s, store, hud, cam, feeds, studio, regie, devices, laptop, begin, sit, stand, use, camKey, get run() { return run; }, get player() { return { w, yaw, pitch, third, station, me, arm }; }, put(x: number, z: number, y = 0, p = -0.08) { w = walkerAt(x, z, y); yaw = y; pitch = p; }, setThird(on: boolean) { third = on; }, blocks, info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+  return { s, store, hud, cam, feeds, studio, regie, devices, laptop, begin, sit, stand, use, camKey, get run() { return run; }, get player() { return { w, yaw, pitch, third, station, me, arm, travelling: from.at < 1 }; }, put(x: number, z: number, y = 0, p = -0.08) { w = walkerAt(x, z, y); yaw = y; pitch = p; }, setThird(on: boolean) { third = on; }, blocks, info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CREW_AT, DESKS, FLOOR, ROOMS, type Block, type V3 } from '../src/simulator/contract';
-import { RADIUS, SPEED, blocked, boom, lookDir, pushOut, roomAt, speedOf, turnTo, walk, walkerAt, type Walker } from '../src/simulator/player/walk';
+import { RADIUS, SPEED, blocked, boom, lookDir, playerBodyView, pushOut, roomAt, speedOf, turnTo, walk, walkerAt, type Walker } from '../src/simulator/player/walk';
 
 // walls with the passage as the rooms build them, and the desks
 const wall = (x: [number, number], z: [number, number]): Block => ({ x, z, top: 400 });
@@ -40,4 +40,22 @@ describe('camera behind the shoulder', () => {
   });
   it('has its full length in the middle of the studio', () => { const d = lookDir(0, 0); expect(boom([900, 80, 0], [-d[0], -d[1], -d[2]], 230, BLOCKS)).toBe(230); });
   it('knows the crew stands inside the rooms', () => { for (const c of Object.values(CREW_AT)) { const r = ROOMS[roomAt(c.p[0])]; expect(c.p[0]).toBeGreaterThan(r.x[0]); expect(c.p[2]).toBeGreaterThan(r.z[0]); } });
+});
+
+
+describe('avatar visibility during camera flights (#382)', () => {
+  it('keeps the head while the third-person camera flies to or away from a desk', () => {
+    for (const seated of [true, false]) {
+      expect(playerBodyView(true, seated, true, 80, 190)).toEqual({ hideHead: false, visible: true });
+      expect(playerBodyView(true, seated, true, 10, 190)).toEqual({ hideHead: false, visible: false });
+    }
+  });
+  it('keeps hands visible without rendering a head in the settled eye view', () => {
+    expect(playerBodyView(true, true, false, 10, 190)).toEqual({ hideHead: true, visible: true });
+    expect(playerBodyView(false, false, false, 10, 190)).toEqual({ hideHead: true, visible: true });
+  });
+  it('never draws the headless walking avatar, even against a wall', () => {
+    expect(playerBodyView(true, false, false, 120, 190)).toEqual({ hideHead: false, visible: true });
+    expect(playerBodyView(true, false, false, 15, 20)).toEqual({ hideHead: false, visible: false });
+  });
 });

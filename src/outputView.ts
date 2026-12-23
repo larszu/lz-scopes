@@ -38,6 +38,8 @@ export interface OutputHost {
   panelRects: () => { idx: number; x: number; y: number; w: number; h: number }[];
   panelSource: (p: PanelState) => Source | null;
   source: (id: string) => Source | null;
+  /** The source the main window works on right now. */
+  activeSource: () => Source | null;
   sources: () => { id: string; name: string }[];
   drawOptions: () => DrawOptions;
   bridgeUrl: () => string;
@@ -84,6 +86,17 @@ export function runOutputView() {
     document.body.append(grip);
   }
 
+  if (q.get('hidden') === '1') {
+    // Opened for an iPad (#355), so nobody sees this window here. Once the main window has reloaded
+    // or is gone, its sources are dead and the last picture would go on being sent as if it were
+    // live – the window ends instead, and the iPad asks the new main window for the next one.
+    setInterval(() => {
+      let now: OutputHost | undefined;
+      try { now = (window.opener as (Window & { lzs?: OutputHost }) | null)?.lzs; } catch { /* navigated elsewhere */ }
+      if (now !== host) window.close();
+    }, 500);
+  }
+
   const cells: Cell[] = [];
   const sigs = new Map<number, string>();
   let clear = true;
@@ -116,7 +129,8 @@ export function runOutputView() {
   } else {
     const state = defaultPanel('picture');
     const srcId = q.get('src') ?? '';
-    addCell(state, () => srcId ? host.source(srcId) : host.panelSource(host.panels[0]));
+    // without a source in the address the output goes along with the main window (iPad, #355)
+    addCell(state, () => (srcId ? host.source(srcId) : host.activeSource()));
   }
 
   const blackBg = floatingScene || q.get('bg') === 'black';
@@ -126,8 +140,9 @@ export function runOutputView() {
   renderer.onRestored = () => { clear = true; };
 
   let lastAreas = '';
-  const frame = () => {
-    requestAnimationFrame(frame);
+  let drawnAt = 0;
+  const draw = () => {
+    drawnAt = performance.now();
     if (renderer.lost) return;
     const g = root.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     if (renderer.resize(g.width, g.height, dpr)) { clear = true; document.body.dataset.pipeline = renderer.bufferFormat; showHud(); }
@@ -181,7 +196,13 @@ export function runOutputView() {
     editor?.draw();
     renderer.endFrame();
   };
-  requestAnimationFrame(frame);
+  // A window nobody sees (iPad, #355) draws once per picture it sends and not for the screen as well:
+  // without a graphics card the extra drawing left no time to encode the pictures.
+  const unseen = q.get('hidden') === '1';
+  const frame = () => { requestAnimationFrame(frame); draw(); };
+  if (!unseen) requestAnimationFrame(frame);
+  /** A covered or minimised window gets no animation frames. A stream then draws for itself: rather a slow picture than an old one that looks live. */
+  const keepFresh = () => { if (unseen || performance.now() - drawnAt > 200) draw(); };
 
   const hud = h('div', { style: 'position:fixed;left:10px;bottom:10px;padding:4px 8px;transition:opacity .5s;pointer-events:none' });
   Object.assign(hud.style, { font: HUD_STYLE.font, color: HUD_STYLE.fg, background: HUD_STYLE.bg, borderRadius: HUD_STYLE.radius });
@@ -214,8 +235,8 @@ export function runOutputView() {
       streamName = name;
       const fps = Number(q.get('fps') ?? 25), status = (m: string) => { streamMsg = m; showHud(); };
       stopStream = isCodec10(codec ?? null)
-        ? startDeepStream(host, glCanvas, cells, name, target, codec as Codec10, fps, status)
-        : startStream(host, glCanvas, cells, name, target, fps, status);
+        ? startDeepStream(host, glCanvas, cells, name, target, codec as Codec10, fps, status, keepFresh)
+        : startStream(host, glCanvas, cells, name, target, fps, status, keepFresh);
     },
     stopStream: () => { stopStream?.(); stopStream = null; streamName = ''; streamMsg = ''; },
     stream: () => streamName,
@@ -469,7 +490,7 @@ function startNdi(host: OutputHost, gl: HTMLCanvasElement, cells: Cell[], name: 
 }
 
 /** Composite GL + overlays, send JPEG frames to the bridge (MJPEG pull URL, optional push). Returns stop(). */
-function startStream(host: OutputHost, gl: HTMLCanvasElement, cells: Cell[], name: string, target: string, fps: number, status: (m: string) => void) {
+function startStream(host: OutputHost, gl: HTMLCanvasElement, cells: Cell[], name: string, target: string, fps: number, status: (m: string) => void, keepFresh: () => void) {
   const q = new URLSearchParams({ name, fps: String(fps) });
   if (target) q.set('target', target);
   const ws = new WebSocket(`${host.bridgeUrl()}/out?${q}`);
@@ -483,6 +504,7 @@ function startStream(host: OutputHost, gl: HTMLCanvasElement, cells: Cell[], nam
     if (ws.readyState !== WebSocket.OPEN) { if (ws.readyState > 1) clearInterval(timer); return; }
     if (busy || ws.bufferedAmount > 2_000_000) return;
     busy = true;
+    keepFresh();
     comp.width = gl.width; comp.height = gl.height;
     const ctx = comp.getContext('2d')!;
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, comp.width, comp.height);
@@ -502,10 +524,11 @@ function startStream(host: OutputHost, gl: HTMLCanvasElement, cells: Cell[], nam
  * read back as floats, sent as exact 10-bit narrow-range Y′CbCr (BT.709 tags – the view is
  * display graphics, not the source signal). Returns stop().
  */
-function startDeepStream(host: OutputHost, gl: HTMLCanvasElement, cells: Cell[], name: string, target: string, codec: Codec10, fps: number, status: (m: string) => void) {
+function startDeepStream(host: OutputHost, gl: HTMLCanvasElement, cells: Cell[], name: string, target: string, codec: Codec10, fps: number, status: (m: string) => void, keepFresh: () => void) {
   const comp = h('canvas');
   const dc = deepContext(comp);
   return startStream10(host.bridgeUrl(), name, target, codec, fps, () => {
+    keepFresh();
     const W = gl.width & ~1, H = gl.height;
     if (W < 2 || H < 1) return null;
     if (comp.width !== W || comp.height !== H) { comp.width = W; comp.height = H; }

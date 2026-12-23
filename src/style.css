@@ -837,3 +837,10 @@ dialog.cameras .cam-row { gap: 8px; padding-block: 12px; }
 .quick-match .qm-history { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .quick-match .qm-history:empty { display: none; }
 .quick-match .modal-foot .cm-actions { min-width: 0; max-width: 100%; }
+
+/* Share with iPad (src/tablet.ts, #355): the QR code is the pairing, so it is the biggest thing. */
+.tablet-share .qr { display: grid; place-items: center; padding: 12px; background: #fff; border-radius: var(--radius); width: max-content; max-width: 100%; }
+.tablet-share .qr canvas { max-width: 100%; height: auto; }
+.tablet-share .tablet-url { margin: 0; overflow-wrap: anywhere; }
+.tablet-share .tablet-code b { font-size: 1.5rem; font-variant-numeric: tabular-nums; letter-spacing: .12em; }
+.tablet-share .row { align-items: center; gap: 8px; }

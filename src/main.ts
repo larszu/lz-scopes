@@ -25,7 +25,8 @@ import type { OutputHost, OutputWindowApi } from './outputView';
 import { defaultScene, findScene, newId, sanitizeScenes, type OverlayScene } from './scene';
 import { parseNdiMeta } from './ndiMeta';
 import { measureEdges, type Blanking, type Edges } from './blanking';
-import { connectRemote } from './remote';
+import { connectRemote, shareToken } from './remote';
+import { setupTabletShare } from './tablet';
 import { qcReportHtml, qcSqlitePayload } from './qcreport';
 import { DEFAULT_ALARM, DEFAULT_QC, QC_LABELS, QC_TYPES, evaluate as evaluateQc, frameFingerprint, qcLog, toCsv, type AlarmSettings, type QcSettings, type QcType } from './qclog';
 import { GRIDS } from './history';
@@ -56,7 +57,7 @@ import { openTestImages, openTestVideos, type TestMediaHost } from './testMedia'
 import { attachHeadSwipe } from './headSwipe';
 import { arrangement, PRESETS, createDock, panelId, panelIdx, presetIcon } from './dock';
 import { attachLongPress } from './longPress';
-import { WIDGET_SCOPES, decodeWorkspace, encodeWorkspace, freeName, iframeSnippet, linkSources, nextName, readLinkSources, shareFromHash, shareUrl, widgetUrl, type LinkSources } from './workspace';
+import { WIDGET_SCOPES, decodeWorkspace, encodeWorkspace, freeName, iframeSnippet, linkSources, nextName, readLinkSources, SHARE_KEY, shareFromHash, shareUrl, widgetUrl, type LinkSources } from './workspace';
 import { applySysProfile, sysProfileAvailable, sysProfileSection } from './sysprofile';
 import { openPerfTest } from './perfTest';
 import { openEventLog, openValueCards } from './opsUi';
@@ -180,6 +181,8 @@ function load(): Persisted {
   return base;
 }
 
+/** Nothing stored in this browser yet (or it stores nothing at all): the app opens here for the first time. */
+const freshWindow = (() => { try { return localStorage.getItem(STORE_KEY) === null; } catch { return true; } })();
 const state = load();
 state.ref = sanitizeRef(state.ref);
 // surround luminance of the room (#201): one value for every HLG calculation
@@ -605,8 +608,11 @@ function toggleFreeze() {
 
 // ---------------------------------------------------------------- sources
 
+/** Analysis picture of a second screen on the network: 640 px, 25 per second = 184 Mbit/s for each 16:9 source (960 px at 50 would be 829). */
+const SHARE_QUALITY: Partial<SourceSettings> = { width: 640, fps: 25 };
 function addSource(kind: SourceKind, name?: string, url = '', settings?: Partial<SourceSettings>) {
-  const s = new Source(kind, name, settings);
+  // a tablet on the Wi-Fi (#355) gets the pictures uncompressed, so it starts with the small, slower ones
+  const s = new Source(kind, name, { ...(kind === 'stream' && shareToken() ? SHARE_QUALITY : {}), ...settings });
   s.url = url;
   let wasLive = false;
   s.onChange = () => {
@@ -2343,9 +2349,11 @@ function skinFromRoi(p: PanelState) {
 }
 
 function alertHud(msg: string) {
-  const el = $('#fps');
-  el.textContent = msg;
+  $('#fps').textContent = msg;
+  // the frame counter shares the field and is written every second: it waits until this can have been read
+  hudUntil = performance.now() + Math.min(12_000, 3000 + msg.length * 60);
 }
+let hudUntil = 0;
 
 /** A hand-drawn rectangle around a face: ask once whether that face should be tracked. */
 async function offerFaceTracking(s: Source, body: HTMLElement) {
@@ -2672,7 +2680,7 @@ function frame(now: number) {
   fpsFrames++;
   if (now - fpsT >= 1000) {
     displayFps = Math.round((fpsFrames * 1000) / (now - fpsT)); fpsFrames = 0; fpsT = now;
-    $('#fps').textContent = `${displayFps} fps`;
+    if (now > hudUntil) $('#fps').textContent = `${displayFps} fps`;
     updateLatencyChips();
     updateSourceFps();
   }
@@ -3281,7 +3289,9 @@ function linkDialog(title: string, items: [label: string, text: string][], note:
  */
 function shareConfig(cfg: LayoutConfig): LayoutConfig {
   const link = linkSources(cfg.panels.map((p) => {
-    const s = sources.find((x) => x.id === p.sourceId);
+    if (p.follow !== undefined) return null; // goes along with its picture panel, there as well
+    // a panel nobody gave a source shows the first one (panelSource) – the link says which that is
+    const s = sources.find((x) => x.id === p.sourceId) ?? sources[0];
     return s ? { name: s.name, url: s.kind === 'pattern' ? `pattern:${s.pattern.id}` : s.url } : null;
   }));
   // Local output and reference names can contain private input names.
@@ -3333,8 +3343,34 @@ async function openSharedWorkspace() {
   const enc = shareFromHash(location.hash);
   if (!enc) return;
   history.replaceState(null, '', `${location.pathname}${location.search}`);
+  const got = await openWorkspaceLink(enc);
+  if (got) alertHud(got.missing ? t('main.ws.openedMissing', { name: got.name, n: got.missing }) : t('main.ws.opened', { name: got.name }));
+}
+
+/**
+ * A second screen that opens for the first time (#355) starts with what the computer shows – its
+ * arrangement and the sources a link may name – instead of the test pattern of a fresh app. From
+ * then on it keeps its own.
+ */
+async function takeOverWorkspace() {
+  if (!freshWindow || !shareToken()) return;
+  try {
+    const r = await fetch(`${bridgeUrl().replace(/^ws/, 'http')}/api/tablet/workspace`);
+    const enc = r.ok ? shareFromHash(((await r.json()) as { link?: string }).link ?? '') : null;
+    if (!enc) return;
+    const fresh = [...sources];
+    const got = await openWorkspaceLink(enc);
+    if (!got) return;
+    // the test pattern of a fresh start goes, unless it is all there is
+    if (sources.length > fresh.length) for (const s of fresh) if (!state.panels.some((p) => p.sourceId === s.id)) removeSource(s);
+    alertHud(got.unnamed ? t('tablet.tookOverPart', { overlay: t('tablet.mode.overlay') }) : t('tablet.tookOver'));
+  } catch { /* the computer does not answer: the window starts like any other */ }
+}
+
+/** Add the workspace of a link and switch to it; `unnamed` = some panel showed a source that a link cannot name (or that is unknown here). */
+async function openWorkspaceLink(enc: string): Promise<{ name: string; missing: number; unnamed: boolean } | null> {
   const got = await decodeWorkspace(enc);
-  if (!got) { alertHud(t('main.ws.badLink')); return; }
+  if (!got) { alertHud(t('main.ws.badLink')); return null; }
   const cfg = got.config as unknown as LayoutConfig;
   cfg.saved ||= new Date().toISOString();
   // names of sources (not addresses) – read defensively, kept out of the stored workspace
@@ -3346,7 +3382,7 @@ async function openSharedWorkspace() {
   all[n] = cfg; storeLayouts(all);
   applyLayout(cfg); state.layoutName = n; save(); renderHeader();
   const missing = await bindLinkSources(link);
-  alertHud(missing ? t('main.ws.openedMissing', { name: n, n: missing }) : t('main.ws.opened', { name: n }));
+  return { name: n, missing, unnamed: missing > 0 || !link || dock.openIdx().some((i) => (link.panels[i] ?? -1) < 0 && state.panels[i]?.follow === undefined) };
 }
 
 /** Link and iframe code that shows this panel's scope alone (src/widget.ts). */
@@ -3372,6 +3408,7 @@ function widgetDialog(p: PanelState) {
   },
   panelSource,
   source: (id) => sources.find((s) => s.id === id) ?? null,
+  activeSource,
   sources: () => sources.map((s) => ({ id: s.id, name: s.name })),
   drawOptions,
   bridgeUrl,
@@ -3398,7 +3435,7 @@ const resolvePlayback = attachResolvePlayback({
   changed: () => renderSources(),
 });
 
-interface OutputOptions { ndi?:NdiPreset; name: string; view: string; idx: string; src: string; scene: string; bg: string; display: string; fs: boolean; stream: string; target: string; codec?: string; float?: boolean; opacity?: number }
+interface OutputOptions { ndi?:NdiPreset; name: string; view: string; idx: string; src: string; scene: string; bg: string; display: string; fs: boolean; stream: string; target: string; codec?: string; float?: boolean; opacity?: number; hidden?: boolean }
 /** Open output windows by name (control API: output.close, scene.select, stream.*). */
 const outWins = new Map<string, { win: Window; view: string; scene: string }>();
 const liveOutputs = () => { for (const [n, o] of outWins) if (o.win.closed) outWins.delete(n); return outWins; };
@@ -3506,6 +3543,7 @@ function openOutputView(o: OutputOptions): string {
   if (o.stream) { q.set('stream', o.stream.replace(/[^\w-]/g, '')); if (o.target) q.set('target', o.target); if (o.codec) q.set('codec', o.codec); }
   if (o.ndi) { q.set('ndi',o.ndi.name); q.set('width',String(o.ndi.width)); }
   if (o.display) q.set('display', o.display);
+  if (o.hidden) q.set('hidden', '1');
   if (o.float && desktop) { q.set('float', '1'); q.set('op', String(Math.round(o.opacity ?? 85))); } else if (o.fs) q.set('fs', '1');
   const win = window.open(`${location.pathname}?${q}`, `lzs-out-${name}`, 'popup,width=1280,height=720');
   if (!win) throw new Error(t('main.out.blocked'));
@@ -3657,6 +3695,10 @@ function execute(c: Command): unknown {
       applyLayout(all[n]); state.layoutName = n; save(); renderHeader();
       return { layout: n };
     }
+    case 'workspace.link': {
+      const name = state.layoutName || t('main.ws.prefix');
+      return encodeWorkspace(name, shareConfig(currentLayout())).then((enc) => ({ name, link: `#${SHARE_KEY}=${enc}` }));
+    }
     case 'panel.scope': {
       const i = panelIndex(c.panel), p = state.panels[i];
       p.scope = c.scope as ScopeType;
@@ -3728,10 +3770,12 @@ function execute(c: Command): unknown {
       const sc = c.scene !== undefined ? need(findScene(state.scenes, c.scene as string | number), `Scene ${c.scene} does not exist`) : activeSceneObj();
       const name = openOutputView({
         name: String(c.name ?? ''), view: String(c.view), idx: String(c.panel !== undefined ? panelIndex(c.panel) : dock.openIdx()[0] ?? 0),
-        src: src?.id ?? '', scene: sc?.id ?? '', bg: String(c.bg), display: String(c.display ?? ''), fs: c.fullscreen !== false,
-        stream: String(c.stream ?? ''), target: String(c.target ?? ''), codec: String(c.codec ?? ''),
+        // the picture for an iPad goes along when another source is selected here
+        src: c.hidden === true && c.source === undefined ? '' : src?.id ?? '', scene: sc?.id ?? '', bg: String(c.bg), display: String(c.display ?? ''), fs: c.fullscreen !== false,
+        stream: String(c.stream ?? ''), target: String(c.target ?? ''), codec: String(c.codec ?? ''), hidden: c.hidden === true,
       });
-      return { output: name };
+      // a browser cannot open a window out of sight: there it stands on the screen, and may be closed by hand
+      return { output: name, hidden: c.hidden === true && !!desktop };
     }
     case 'output.close': {
       const list = [...liveOutputs().entries()].filter(([n]) => c.name === undefined || n === c.name);
@@ -4116,6 +4160,8 @@ registerMenuCommand('output', { id: 'lampmatch', label: t('lm.menu') }, () => {
 registerMenuCommand('scopes', { id: 'lightmeter', label: `${t('main.lightMeter')} …` }, () => oppleDialog.open());
 registerMenuCommand('scopes', { id: 'avclip', label: t('avclip.menu'), title: t('avclip.menuTitle') }, openAvClip);
 registerMenuCommand('scopes', { id: 'cameras', label: SHADING_T.camMenu, title: SHADING_T.camMenuTitle }, () => { void shading.openCameras(); });
+// share with an iPad over Wi-Fi (#355, src/tablet.ts): second screen, picture mirror or remote control
+setupTabletShare(() => bridgeUrl().replace(/^ws/, 'http'), (run) => registerMenuCommand('output', { id: 'tablet', label: t('tablet.menu') }, run));
 // event log of the bridge and explanation cards per measured value (#239, src/opsUi.ts)
 registerMenuCommand('sources', { id: 'eventlog', label: t('ops.ev.menu') }, () => openEventLog(() => bridgeUrl().replace(/^ws/, 'http')));
 if (desktop?.checkUpdates) registerMenuCommand('help', { id: 'updates', label: t('main.updates') }, () => { void desktop.checkUpdates?.(); });
@@ -4157,7 +4203,7 @@ let layoutSave = 0;
 if (!(state.dock && dock.restore(state.dock))) applyPreset();
 else { checkArrangement(); if (layoutDirty) renderHeader(); }
 // a shared workspace link (#238): #ws=… opens that workspace as a tab
-void openSharedWorkspace();
+if (shareFromHash(location.hash)) void openSharedWorkspace(); else void takeOverWorkspace();
 addEventListener('hashchange', () => { void openSharedWorkspace(); });
 // narrow windows and phones: the panels as tabs of one group (dragging stays on wide screens)
 const compactQuery = matchMedia('(max-width: 640px), (max-width: 900px) and (max-height: 500px)');

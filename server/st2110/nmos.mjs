@@ -23,6 +23,7 @@
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { hostname, networkInterfaces } from 'node:os';
+import { guardRequest } from '../guard.mjs';
 import { taiMinusUtc } from '../leap.mjs';
 import { checkSdp, legsOf } from './inputs.mjs';
 
@@ -642,7 +643,7 @@ export class NmosNode {
   /** Own HTTP server for the NMOS APIs (they must be reachable from the network, the bridge often is not). */
   listen(port, host = '0.0.0.0') {
     return new Promise((ok, fail) => {
-      this.server = createServer((req, res) => { if (!this.handle(req, res)) { res.writeHead(404, { 'content-type': 'application/json' }); res.end(JSON.stringify(err(404, 'not found'))); } });
+      this.server = createServer(guardRequest((req, res) => { if (!this.handle(req, res)) { res.writeHead(404, { 'content-type': 'application/json' }); res.end(JSON.stringify(err(404, 'not found'))); } }));
       this.server.once('error', fail);
       this.server.listen(port, host, () => { this.port = this.server.address().port; this.host = host; ok(this); });
     });

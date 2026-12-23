@@ -25,6 +25,7 @@ const { setupFloatOverlay } = require('./floatOverlay.cjs');
 const { watchRenderer } = require('./crash.cjs');
 const { setupCameraBridge } = require('./cameraBridge.cjs');
 const { setupVisca } = require('./viscaIp.cjs');
+const { keepRunning } = require('./keepRunning.cjs');
 
 // test videos (#52) are played over lzs-media://; schemes must be registered before ready
 registerScheme();
@@ -78,7 +79,9 @@ async function createWindow() {
   // LZS_MEDIA_FILE: release files as inputs `file:<name>` at start, without the dialog (several
   // separated by the path separator). Same as `npm start --media-file`; e2e/clip.spec.ts uses it.
   const mediaFiles = (process.env.LZS_MEDIA_FILE || '').split(path.delimiter).filter(Boolean);
-  const opts = { host, dist, configDir: app.getPath('userData'), recordDirs, mediaFiles };
+  // while an iPad shares (#355), covered windows must not rest: it shows their pictures
+  let running = null;
+  const opts = { host, dist, configDir: app.getPath('userData'), recordDirs, mediaFiles, onShare: (on) => running?.set('share', on) };
   try { ({ port } = await startBridge({ ...opts, port: Number(process.env.LZS_PORT) || 4192 })); }
   catch { ({ port } = await startBridge({ ...opts, port: 0 })); }
   origin = `http://127.0.0.1:${port}`;
@@ -102,6 +105,7 @@ async function createWindow() {
     ...(process.platform === 'linux' ? { icon: path.join(dist, 'icons', 'icon-512.png') } : {}),
     webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.cjs') },
   });
+  running = keepRunning(mainWindow);
   // renderer crash: ask to reload or quit instead of leaving an empty window (electron/crash.cjs)
   watchRenderer(mainWindow);
   require('./shadingMcp.cjs').setupShadingMcp({ win: mainWindow, ipcMain, origin });
@@ -112,7 +116,7 @@ async function createWindow() {
     setAppMenu(model, (id) => { if (!mainWindow.isDestroyed()) mainWindow.webContents.send('lzs:menu', id); });
   });
   // Lamp colour match (src/lightmatch): grandMA3 onPC may cover the window; a covered window gets no pictures.
-  ipcMain.on('lzs:keep-running', (e, on) => { if (e.sender === mainWindow.webContents) e.sender.setBackgroundThrottling(!on); });
+  ipcMain.on('lzs:keep-running', (e, on) => { if (e.sender === mainWindow.webContents) running.set('lamps', !!on); });
   // Test videos (#52): download, check, cache in userData, play over lzs-media://
   setupTestVideos(() => mainWindow);
   // System display profile / monitor mode (#17): restored on quit and after a crash.
@@ -210,7 +214,7 @@ async function createWindow() {
   });
   // floating scope overlay above other programs (#302): output windows opened with float=1
   const floating = setupFloatOverlay({ app, screen, globalShortcut, ipcMain });
-  mainWindow.webContents.on('did-create-window', (win, details) => { if (localPage(details.url)) floating.attach(win, details.url); });
+  mainWindow.webContents.on('did-create-window', (win, details) => { if (localPage(details.url)) { floating.attach(win, details.url); running.add(win); } });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     const fl = localPage(url) ? floating.options(url, { backgroundColor: '#000000', autoHideMenuBar: true, title: text('output'), webPreferences: { contextIsolation: true, sandbox: true } }) : null;
     if (fl) return { action: 'allow', overrideBrowserWindowOptions: fl };
@@ -239,8 +243,10 @@ async function createWindow() {
         overrideBrowserWindowOptions: {
           x: b.x + (fs ? 0 : 60), y: b.y + (fs ? 0 : 60), width: fs ? b.width : 1280, height: fs ? b.height : 720,
           fullscreen: fs, frame: !fs, backgroundColor: '#000000', autoHideMenuBar: true, title: text('output'),
-          // NDI output has to keep delivering frames while another output covers it.
-          webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: !q.has('ndi') },
+          // opened for an iPad (#355): the picture is for over there, nothing pops up on this screen
+          show: q.get('hidden') !== '1',
+          // NDI and stream outputs have to keep delivering frames while something else covers them.
+          webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: !(q.has('ndi') || q.has('stream')) },
         },
       };
     }

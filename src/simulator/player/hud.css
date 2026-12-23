@@ -1,6 +1,11 @@
 /* Shading simulator, the game: what lies over the picture. Little text, big when it matters. */
 .g3{position:fixed;inset:0;overflow:hidden;background:#050607;color:#f1f3f5;font-family:var(--font,'Public Sans',system-ui,sans-serif);user-select:none;-webkit-user-select:none}
 .g3 canvas.view{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none}
+/* The transparent 3D canvas is painted above the projected laptop frame. Only at its seat
+   let real mouse/touch events reach the iframe; the station buttons still sit above it. */
+.g3 .lap-layer,.g3 .lap-app{pointer-events:none}
+.g3.at-laptop:not(.menu) canvas.view{pointer-events:none}
+.g3.at-laptop:not(.menu) .lap-app{pointer-events:auto}
 .g3 .hud{position:absolute;inset:0;pointer-events:none;transition:opacity .25s}
 .g3.menu .hud{opacity:0}
 .g3 .shadow{text-shadow:0 1px 3px rgba(0,0,0,.85),0 0 14px rgba(0,0,0,.5)}

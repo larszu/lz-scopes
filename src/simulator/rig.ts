@@ -74,12 +74,14 @@ export function placeRig(rig: ShowRig, turned = false): StageRig {
       const flat = Math.abs(pos[1]) / Math.max(0.01, Math.hypot(pos[1], pos[2] - FACE_Z));
       return { id, use, kind: 'par', pos, aim, colour: use === 'front' ? (pos[0] < 0 ? WARM : COOL) : Math.abs(pos[0]) > 2.5 ? MAGENTA : BLUE, level: Math.min(1, flat / 0.77), beam, field };
     };
-    if (l.moves !== true || l.focus) {
+    // a point to aim at that lies in the lamp itself gives no direction
+    const focus = l.focus && dist(here(l.focus), pos) > 0.05 ? here(l.focus) : null, dir = Math.hypot(...l.dir) > 1e-6 ? l.dir : [0, 0, -1];
+    if (l.moves !== true || focus) {
       // the beam as far as the way of the artist or the floor, whichever comes first
-      const d = l.focus ? here(l.focus).map((v, i) => v - pos[i]) : [...l.dir], n = Math.hypot(d[0], d[1], d[2]) || 1;
+      const d = focus ? focus.map((v, i) => v - pos[i]) : [...dir], n = Math.hypot(d[0], d[1], d[2]);
       const s = [-pos[1] / (d[1] / n), -pos[2] / (d[2] / n)].filter((v) => v > 0.5 && v < 60), far = s.length ? Math.min(...s) : 10;
       const lamp = to([0, 1, 2].map((i) => pos[i] + (d[i] / n) * far) as unknown as Vec3);
-      if (Math.max(...onWay(lamp)) > 0.05 * lamp.level || l.focus || l.moves === false || rig.aimed) return lamp;
+      if (Math.max(...onWay(lamp)) > 0.05 * lamp.level || focus || l.moves === false || rig.aimed) return lamp;
     }
     aimedAt.add(id);
     return to([pos[0], 0, FACE_Z]); // spread below, when all of them are known

@@ -27,6 +27,7 @@ import { parseNdiMeta } from './ndiMeta';
 import { measureEdges, type Blanking, type Edges } from './blanking';
 import { connectRemote, shareToken } from './remote';
 import { setupTabletShare } from './tablet';
+import { attach as attachSimulator, inSimulator } from './simFeed';
 import { qcReportHtml, qcSqlitePayload } from './qcreport';
 import { DEFAULT_ALARM, DEFAULT_QC, QC_LABELS, QC_TYPES, evaluate as evaluateQc, frameFingerprint, qcLog, toCsv, type AlarmSettings, type QcSettings, type QcType } from './qclog';
 import { GRIDS } from './history';
@@ -4270,7 +4271,9 @@ renderAddMenu();
 watchDevices(() => bridgeUrl().replace(/^ws/, 'http'), () => sources.map((x) => x.url), renderFound);
 requestAnimationFrame(frame);
 // Control API: the bridge forwards Companion/HTTP commands to this window.
-connectRemote(bridgeUrl, execute, controlState);
+// On the laptop of the shading simulator the game takes that place (src/simFeed.ts).
+if (inSimulator()) attachSimulator({ state, addSource, setLayout, execute, refresh: () => { renderSources(); renderPanels(); refreshHeads(); needClear = true; } });
+else connectRemote(bridgeUrl, execute, controlState);
 // Auto-connect saved network sources (bridge must be running).
 sources.forEach((s) => { if (s.kind === 'stream' && s.url) s.connectStream(s.url, bridgeUrl()); });
 

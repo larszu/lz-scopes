@@ -1,0 +1,230 @@
+// Shading simulator, the game: puts the parts together – building, people, pictures, devices, laptop with
+// the real LZ Scopes, missions, player. The parts do not know each other; what connects them is in here.
+
+import { Color, HemisphereLight, Mesh, NeutralToneMapping, PMREMGenerator, PerspectiveCamera, Quaternion, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Object3D } from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { t, type Key } from '../i18n';
+import { h } from '../ui/dom';
+import { dimDecor, plainLight } from './plain';
+import { CAMS, CREW_AT, FLOOR, LAYER, STATIONS, plugOf, type AreaId, type Block, type CamId, type Footage, type Hit, type MissionCard, type MissionRun, type Speaker, type StationId, type Store, type Touchable, type V3 } from './contract';
+import { createDevices } from './devices';
+import * as mx from './devices/mixer';
+import { connect } from './devices/router';
+import { createFeeds, screenMaterial, type Concert } from './feeds';
+import { clipped, level } from './judge';
+import { createLaptop, type LaptopOptions } from './laptop';
+import { cards, freePractice, newGame, startMission, type Results, type Stars } from './missions';
+import { createPeople } from './people';
+import { createHud } from './player/hud';
+import { createSound } from './player/sound';
+import { boom, lookDir, roomAt, speedOf, turnTo, walk, walkerAt, type Wish } from './player/walk';
+import { createRegie } from './regie';
+import { PLATE_H, PLATE_W } from './scene';
+import { createStudio } from './studio';
+
+const k = (s: string, p?: Record<string, string | number>) => t(`shplay.${s}` as Key, p);
+const SAVE = 'lz-scopes.simulator.game', EYES = 160;
+interface Saved { done: Results; female: boolean; muted: boolean; third: boolean }
+function load(): Saved {
+  const s: Saved = { done: {}, female: false, muted: false, third: true };
+  try { const j = JSON.parse(localStorage.getItem(SAVE) ?? '{}'); for (const c of cards({})) { const d = j.done?.[c.id]; if (d && [1, 2, 3].includes(d.stars)) s.done[c.id] = { stars: d.stars, score: Number(d.score) || 0 }; } s.female = !!j.female; s.muted = !!j.muted; s.third = j.third !== false; } catch { /* damaged or no storage: start again */ }
+  return s;
+}
+export interface GameOptions { app: LaptopOptions['app']; appUrl: string; flat: () => void; footage?: () => Promise<Footage | null>; concert?: () => Promise<Concert | null>; /** without a graphics chip: coarser and without shadows */ light?: boolean }
+
+export async function startGame(host: HTMLElement, opt: GameOptions) {
+  if (opt.light) plainLight();
+  const saved = load(), save = () => { try { localStorage.setItem(SAVE, JSON.stringify(saved)); } catch { /* private mode */ } };
+  const canvas = h('canvas', { class: 'view', tabindex: 0, role: 'application', 'aria-label': k('title') }), renderer = new WebGLRenderer({ canvas, antialias: !opt.light, alpha: true, powerPreference: 'high-performance' });
+  renderer.toneMapping = NeutralToneMapping; renderer.shadowMap.enabled = !opt.light; renderer.setClearColor(0x000000, 1); const SHARP = opt.light ? 0.6 : Math.min(devicePixelRatio, 1.5); renderer.setPixelRatio(SHARP);
+  const scene = new Scene(), cam = new PerspectiveCamera(58, 1, 3, 3200), env = opt.light ? null : new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.background = new Color(0x020203); cam.layers.enable(LAYER.studio);
+  const sound = createSound(); sound.muted = saved.muted; const s = newGame(), store: Store = { s, changed: (what, detail) => changed(what, detail) };
+  const laptop = createLaptop({ app: opt.app, env }), hud = createHud(canvas, laptop.layer, {
+    start: (id) => begin(id), go: () => { hud.close(); capture(); }, resume: () => { hud.close(); if (!station) capture(); }, menu: () => menu(), hint: () => hint(), place: (id) => sit(id), stand: () => stand(), use: () => use(),
+    who: (f) => { saved.female = f; save(); body(); menu(); }, mute: (on) => { saved.muted = sound.muted = on; save(); menu(); }, flat: () => opt.flat(),
+  }, opt.appUrl);
+  host.replaceChildren(hud.el); hud.loading(0.05);
+
+  // ---------------------------------------------------------------- parts
+  const people = await createPeople({ env }); hud.loading(0.45);
+  const regie = createRegie({ people, env, sign: { air: k('air'), off: k('off') } }), studio = createStudio({ people, store, env }); hud.loading(0.7);
+  const devices = await createDevices(store, env), amb = new HemisphereLight(0xffffff, 0x8a8f98, opt.light ? 4.2 : 0.35); amb.layers.enable(LAYER.studio); scene.add(regie.root, studio.root, devices.root, laptop.root, amb); if (opt.light) { dimDecor(scene); scene.add(new HemisphereLight(0xdfe8f2, 0x6a625a, 2)); }
+  const footage = await (opt.footage?.() ?? Promise.resolve(null)).catch(() => null); let concert: Concert | null = null;
+  const hall: Concert = { w: PLATE_W, h: PLATE_H, frame: (at) => concert?.frame(at) ?? null }; // it arrives later, the show starts without it
+  const feeds = createFeeds({ renderer, scene, cams: studio.cams, footage, concert: hall, light: opt.light }); hud.loading(0.9);
+  void opt.concert?.().then((c) => { concert = c; }).catch(() => undefined);
+  const blocks: readonly Block[] = [...regie.blocks, ...studio.blocks, ...devices.blocks, ...laptop.blocks];
+  const show = (o: Object3D | undefined, level2: number) => { const m = screenMaterial(null, level2); if (o) (o as Mesh).material = m; return m; };
+  for (const [n, id] of [['wallL', 'multi1'], ['wallR', 'multi2'], ['pvw', 'pvw'], ['pgm', 'pgm']] as const) show(regie.screens[n], 0.92).map = feeds.texture(id);
+  const routed = { monitor: show(regie.screens.shading, 0.95), floor: show(studio.screens.floor, 0.95), led: show(studio.screens.led, 0.6) };
+  feeds.onScope = (rgba, w, hh) => laptop.feed(rgba, w, hh, s.router.names[s.router.out.scope] ?? s.router.out.scope.toUpperCase()); laptop.onLeave = () => stand();
+  devices.onSound = (what, down) => sound.play(what === 'key' ? (down ? 'key' : 'keyUp') : what === 'knob' ? 'tick' : 'bar');
+
+  // ---------------------------------------------------------------- player
+  let me = people.spawn(saved.female ? 'playerF' : 'playerM'), w = walkerAt(40, 250, 0.4), yaw = 0.2, pitch = -0.08, third = saved.third, station: StationId | null = null, reach = 190, side = 1, stepped = 0, busy: { until: number; total: number; text: string; done: () => void } | null = null;
+  function body() { me.dispose(); me = people.spawn(saved.female ? 'playerF' : 'playerM'); scene.add(me.root); me.layers((1 << LAYER.world) | (1 << LAYER.studio)); }
+  body();
+  // from one view to the next the camera flies
+  const from = { p: new Vector3(), q: new Quaternion(), fov: 58, at: 1, len: 0.6 }, goal = { p: new Vector3(), q: new Quaternion(), fov: 58 }, fly = (len = 0.65) => { from.p.copy(cam.position); from.q.copy(cam.quaternion); from.fov = cam.fov; from.at = 0; from.len = len; };
+  const va = new Vector3(), aimCam = new PerspectiveCamera(), mouse = new Vector2(), ray = new Raycaster(); ray.layers.enable(LAYER.studio);
+  const keys = new Set<string>(), pad = { x: 0, y: 0, buttons: [] as boolean[] }; let held: Hit | null = null, over: Hit | null = null, captured = false, noLock = false;
+  function capture() { sound.start(); if (!matchMedia('(pointer:coarse)').matches) void Promise.resolve(canvas.requestPointerLock ? canvas.requestPointerLock() : Promise.reject(new Error('no pointer lock'))).then(() => { if (document.pointerLockElement) noLock = false; }, () => { noLock = true; }); canvas.focus({ preventScroll: true }); }
+  function sit(id: StationId) {
+    hud.tip(null); hover(null); // the control under the pointer stays behind
+    if (held) { held.part.up(held.key); held = null; } if (station === id) return; station = id; fly(id === 'wall' ? 0.8 : 0.6); regie.seat(id); document.exitPointerLock?.(); hud.seated(id); hud.prompt('E', null); hud.mark(null); sound.play('open'); laptop.focus(id === 'laptop'); hover(null);
+    const b = STATIONS[id].body; w = { ...walkerAt(b.p[0], b.p[2], b.yaw) };
+  }
+  function stand() {
+    if (!station) return; const b = STATIONS[station].body; laptop.focus(false); station = null; regie.seat(null); hud.seated(null); hud.tip(null); hover(null); fly(0.5); if (held) { held.part.up(held.key); held = null; }
+    // beside the chair, so that nobody stands in it
+    w = walkerAt(b.p[0] + 46, b.p[2] + 34, b.yaw); yaw = b.yaw; pitch = -0.08; if (!hud.open) capture();
+  }
+  function hover(x: Hit | null) { for (const p of parts) p.hover(x?.part === p ? x.key : null); over = x; }
+
+  // ---------------------------------------------------------------- what can be used
+  const seat = (id: StationId, what: string): Touchable => ({ id: `seat-${id}`, root: regie.root, station: id, pick: () => null, label: () => k('sit', { what: k(what) }), kind: () => 'use', down: () => sit(id), drag() {}, up() {}, step() {}, hover() {} });
+  const cable: Touchable = { id: 'cable', root: studio.root, pick: () => null, label: (c) => k('cable', { cam: `CAM ${c.slice(3)}` }), kind: () => 'use', down(c) { if (busy) return; busy = { until: clock + 1.6, total: 1.6, text: cable.label(c), done: () => { s.ccu[c as CamId].dead = false; store.changed('ccu', c); sound.play('done'); } }; sound.play('open'); }, drag() {}, up() {}, step() {}, hover() {} };
+  const drop: Touchable = { id: 'drop', root: studio.root, pick: () => null, label: (x) => k(`chart.${x}`), kind: () => 'use', down(x) { s.studio.chart = x as 'mark' | 'home'; store.changed('studio', 'chart'); sound.play('key'); }, drag() {}, up() {}, step() {}, hover() {} };
+  const seats = { shading: seat('shading', 'seat'), mixer: seat('mixer', 'p.mixer') }, parts: Touchable[] = [...devices.touch, ...laptop.touch, ...studio.touch];
+  /** The nearest thing within reach of a standing player; no need to aim at it exactly. */
+  function nearby(): Hit | null {
+    const best: { hit: Hit; d: number }[] = [], add = (part: Touchable, key: string, x: number, z: number, max: number) => { const d = Math.hypot(w.x - x, w.z - z); if (d < max && Math.cos(turnTo(yaw, Math.atan2(-(x - w.x), -(z - w.z)))) > (d < 60 ? -1 : 0.1)) best.push({ hit: { part, key, dist: d }, d }); };
+    if (s.studio.chart === 'carried') { add(drop, 'mark', CREW_AT.chart.p[0], CREW_AT.chart.p[2], 190); add(drop, 'home', CREW_AT.chartHome.p[0], CREW_AT.chartHome.p[2], 190); }
+    else { const c = s.studio.chart === 'mark' ? CREW_AT.chart.p : CREW_AT.chartHome.p; add(studio.touch[0], 'chart', c[0], c[2], 120); for (const c2 of CAMS) if (s.ccu[c2].dead) add(cable, c2, plugOf(c2)[0], plugOf(c2)[2], 170); for (const id of ['shading', 'mixer'] as const) add(seats[id], id, STATIONS[id].body.p[0], STATIONS[id].body.p[2], 125); }
+    return best.sort((a, b) => a.d - b.d)[0]?.hit ?? null;
+  }
+  function use() { if (hud.open) return; sound.start(); if (station) return; const x = nearby(); if (x) { x.part.down(x.key); hud.prompt('E', null); } }
+
+  // ---------------------------------------------------------------- missions
+  let run: MissionRun | null = null, now: MissionCard | null = null, clock = 0;
+  const list = () => cards(saved.done), menu = () => { run = null; hud.menu(list(), saved.female, sound.muted, footage?.credit); document.exitPointerLock?.(); if (station) stand(); hud.objectives('', []); hud.live(null, null); };
+  function begin(id: string) {
+    sound.start(); steps = 0; const all = list(), i = now ? now.no : 0; if (id === 'again') id = now?.id ?? all[0].id; if (id === 'next') id = all[i]?.id ?? 'free';
+    if (station) { laptop.focus(false); station = null; regie.seat(null); hud.seated(null); } w = walkerAt(60, 262, 0.35); yaw = 0.35; pitch = -0.08; busy = null; hud.tip(null); hover(null);
+    if (id === 'free') { now = null; run = freePractice(store, 1 + (Date.now() % 9973)); hud.close(); sit('rcp'); return; }
+    now = all.find((c) => c.id === id)!; run = startMission(id, store); hud.live(null, null); hud.brief(now);
+  }
+  function hint() { const x = run?.hint(); if (x) { hud.say(k('hint') + ':', x); sound.play('say'); } }
+  const voices: Partial<Record<Speaker, { speaking(on: boolean): void }>> = { director: regie.crew.director, sound: regie.crew.sound, floorManager: studio.crew.floorManager }; let talking: { who: Speaker; until: number } | null = null;
+  function changed(what: string, detail?: string) { if (what === 'router' && detail === 'take') sound.play('key'); }
+  const view = { level: (c: CamId, a: AreaId) => { const p = feeds.pixels(c), r = p && studio.area(c, a); return r ? level(p, r) : null; }, clipped: (c: CamId) => { const p = feeds.pixels(c); return p ? clipped(p) : null; } };
+  function mission(dt: number) {
+    if (!run) return; const r = run;
+    for (const e of r.tick({ dt, s, player: { p: [w.x, FLOOR, w.z], room: roomAt(w.x), station, walking: speedOf(w) > 10 }, ...view })) {
+      if (e.kind === 'say') { hud.say(k(`who.${e.who}`), e.text, e.urgent); sound.play(e.urgent ? 'urgent' : 'say'); if (talking) voices[talking.who]?.speaking(false); talking = { who: e.who, until: clock + 0.8 + e.text.length * 0.055 }; voices[e.who]?.speaking(true); }
+      else if (e.kind === 'step') { if (steps++) { sound.play('done'); hud.toast(k('step')); } }
+      else if (e.kind === 'preset') { laptop.preset({ scopes: e.scopes, area: e.area ? studio.area(e.cam, e.area) : null }); }
+      else { const c = now!, old = saved.done[c.id]; if (e.won) saved.done[c.id] = { stars: Math.max(old?.stars ?? 0, e.stars) as Stars, score: Math.max(old?.score ?? 0, e.score) }; save(); sound.play(e.won ? 'won' : 'lost'); if (e.won) sound.play('clap'); run = null; document.exitPointerLock?.(); hud.end(e, c.title, c.no < list().length); hud.mark(null); return; }
+    }
+    hud.objectives(now ? `${now.no}  ${now.title}` : k('free'), r.objectives()); hud.live(r.clock(), r.audience());
+  }
+  let steps = 0;
+
+  // ---------------------------------------------------------------- input
+  const point = (e: PointerEvent) => { const b = canvas.getBoundingClientRect(); mouse.set(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2); return [e.clientX - b.left, e.clientY - b.top] as const; };
+  const pick = (): Hit | null => { ray.setFromCamera(mouse, cam); return parts.map((p) => p.pick(ray)).filter((x): x is Hit => !!x).sort((a, b) => a.dist - b.dist)[0] ?? null; };
+  const handPos = new Vector3(); let reaching = 0;
+  const grab = (x: Hit) => { const p = devices.keyPosition(`${x.part.id}/${x.key}`, handPos); if (p) { me.reach('r', [p.x, p.y + 1.5, p.z + 1]); reaching = clock + 0.45; } };
+  let look: { id: number; x: number; y: number } | null = null, stick: { id: number; x: number; y: number; dx: number; dy: number } | null = null;
+  canvas.addEventListener('pointerdown', (e) => {
+    sound.start(); if (hud.open) return; const [x, y] = point(e); canvas.setPointerCapture(e.pointerId);
+    if (station) { const p = pick(); if (!p) return; if (p.part.station === 'laptop' || p.part === laptop.touch[0]) { sit('laptop'); return; } held = p; p.part.down(p.key); grab(p); return; }
+    if (e.pointerType === 'touch') { if (x < canvas.clientWidth * 0.4) stick = { id: e.pointerId, x, y, dx: 0, dy: 0 }; else look = { id: e.pointerId, x, y }; return; }
+    if (document.pointerLockElement === canvas || (noLock && nearby())) use(); else { capture(); look = { id: e.pointerId, x, y }; }
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (hud.open) return; if (document.pointerLockElement === canvas && !station) { turn(e.movementX, e.movementY); return; } const [x, y] = point(e);
+    if (stick?.id === e.pointerId) { stick.dx = Math.max(-1, Math.min(1, (x - stick.x) / 60)); stick.dy = Math.max(-1, Math.min(1, (y - stick.y) / 60)); return; }
+    if (look?.id === e.pointerId) { turn((x - look.x) * 1.4, (y - look.y) * 1.4); look.x = x; look.y = y; return; }
+    // a browser that does not hand over the mouse: moving it looks around, at the edge of the picture the view turns on
+    if (noLock && !station && e.pointerType === 'mouse') { turn(e.movementX, e.movementY); return; }
+    if (held) { held.part.drag(held.key, e.movementX, e.movementY); grab(held); hud.tip(held.part.label(held.key), x, y); return; }
+    if (station) { const p = pick(); hover(p); canvas.style.cursor = p ? (p.part.kind(p.key) === 'slide' ? 'ns-resize' : p.part.kind(p.key) === 'turn' ? 'grab' : 'pointer') : ''; hud.tip(p ? p.part.label(p.key) : null, x, y); }
+  });
+  const release = (e: PointerEvent) => { if (stick?.id === e.pointerId) stick = null; if (look?.id === e.pointerId) look = null; if (held) { held.part.up(held.key); held = null; } };
+  canvas.addEventListener('pointerup', release); canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('wheel', (e) => { if (hud.open) return; e.preventDefault(); const n = e.deltaY < 0 ? 1 : -1, x = held ?? over; if (station && x) { x.part.step(x.key, n * (e.shiftKey ? 4 : 1)); hud.tip(x.part.label(x.key), ((mouse.x + 1) / 2) * canvas.clientWidth, ((1 - mouse.y) / 2) * canvas.clientHeight); } else if (!station && third) reach = Math.max(90, Math.min(330, reach - n * 18)); }, { passive: false });
+  function turn(dx: number, dy: number) { yaw -= dx * 0.0024; pitch = Math.max(-1.15, Math.min(1.05, pitch - dy * 0.0021)); }
+  document.addEventListener('pointerlockchange', () => { const on = document.pointerLockElement === canvas; if (captured && !on && !station && !hud.open && run) hud.pause(now?.title ?? k('pause')); captured = on; });
+  function camKey(n: number) { const c = CAMS[n - 1]; if (station === 'mixer') { s.mixer = mx.prepare(s.mixer, c); store.changed('mixer', `pvw:${c}`); } else { s.hand = c; s.router = connect(connect(s.router, 'monitor', c), 'scope', c); store.changed('router', `push:${c}`); } sound.play('key'); }
+  const onKey = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || !hud.el.isConnected) return; const c = e.code;
+    if (hud.open) { if (c === 'Escape' && hud.open === 'pause') { hud.close(); if (!station) capture(); e.preventDefault(); } return; }
+    if (/^(Key[WASD]|Arrow|Shift|Space|Key[CEVH]|Tab)/.test(c)) e.preventDefault();
+    if (c === 'Escape') { if (station) stand(); else hud.pause(now?.title ?? k('pause')); return; }
+    if (e.repeat) return; keys.add(c);
+    if (station && /^Key[WASD]$/.test(c)) { stand(); return; }
+    if (c === 'KeyE') { if (station) stand(); else use(); } else if (c === 'KeyV' && !station) { third = !third; saved.third = third; save(); fly(0.3); } else if (c === 'KeyH') hint(); else if (/^Digit[1-4]$/.test(c)) camKey(Number(c.slice(5)));
+    else if (station === 'mixer' && c === 'Space') { s.mixer = mx.cut(s.mixer); store.changed('mixer', 'cut'); sound.play('key'); } else if (station === 'mixer' && c === 'Enter') { s.mixer = mx.auto(s.mixer); store.changed('mixer', 'auto'); sound.play('key'); }
+  };
+  addEventListener('keydown', onKey); window.addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
+  /** Gamepad: left stick walks, right stick looks, A uses, B gets up, X hint, Y view, start pauses; while a screen is open only A leads on. */
+  function gamepad(dt: number): Wish {
+    const g = navigator.getGamepads?.().find((x) => x?.connected && x.mapping === 'standard'), z = (v: number) => (Math.abs(v) < 0.16 ? 0 : v), wish: Wish = { side: 0, ahead: 0, run: false, crouch: false }; if (!g) return wish;
+    const was = pad.buttons, hit = (i: number) => g.buttons[i]?.pressed && !was[i]; pad.buttons = g.buttons.map((b) => b.pressed);
+    if (hud.open) { if (hit(0)) hud.confirm(); return wish; } if (station === 'laptop') { if (hit(1)) stand(); return wish; }
+    if (hit(0)) use(); if (hit(1)) stand(); if (hit(2)) hint(); if (hit(3)) { third = !third; fly(0.3); } if (hit(9)) hud.pause(now?.title ?? k('pause')); for (const [b, n] of [[12, 1], [15, 2], [13, 3], [14, 4]]) if (station && hit(b)) camKey(n);
+    if (station) { const v = z(g.axes[1]); if (station !== 'mixer' && v) { pad.y += -v * dt * 50; const n = Math.trunc(pad.y); if (n) { pad.y -= n; const p = devices.touch.find((x) => x.id === 'rcp'); p?.step(`iris:${s.hand}`, n); } } return wish; }
+    turn(z(g.axes[2]) * dt * 1100, z(g.axes[3]) * dt * 900); wish.side = z(g.axes[0]); wish.ahead = -z(g.axes[1]); wish.run = !!g.buttons[10]?.pressed || (g.buttons[7]?.value ?? 0) > 0.4; wish.crouch = !!g.buttons[4]?.pressed; return wish;
+  }
+
+  // ---------------------------------------------------------------- every frame
+  function move(dt: number) {
+    const p = gamepad(dt), down = (a: string, b: string) => (keys.has(a) || keys.has(b) ? 1 : 0), free = !station && !hud.open && !busy;
+    const wish: Wish = free ? { side: p.side + down('KeyD', 'KeyD') - down('KeyA', 'KeyA') + (stick?.dx ?? 0), ahead: p.ahead + down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown') - (stick?.dy ?? 0), run: p.run || keys.has('ShiftLeft') || keys.has('ShiftRight'), crouch: p.crouch || keys.has('KeyC') } : { side: 0, ahead: 0, run: false, crouch: false };
+    if (!station) w = walk(w, wish, yaw, dt, blocks, !third);
+    if (free) yaw += (down('ArrowLeft', 'ArrowLeft') - down('ArrowRight', 'ArrowRight')) * dt * 2.2;
+    if (free && noLock && Math.abs(mouse.x) > 0.86) yaw -= Math.sign(mouse.x) * dt * 1.6;
+    const v = speedOf(w); me.root.position.set(w.x, FLOOR, w.z); me.root.rotation.y = w.yaw;
+    if (station) { me.pose(station === 'wall' ? 'stand' : 'sit'); if (reaching && clock > reaching) { me.reach('r', null); reaching = 0; } me.lookAt(null); }
+    else {
+      const carry = s.studio.chart === 'carried'; me.pose(carry ? 'carry' : busy ? 'operate' : w.crouch > 0.5 && v < 12 ? 'crouch' : 'stand', v);
+      if (carry) { const f = 44, cx = w.x - Math.sin(w.yaw) * f, cz = w.z - Math.cos(w.yaw) * f; studio.hold([cx, FLOOR, cz], w.yaw + Math.PI); const rx = Math.cos(w.yaw) * 33, rz = -Math.sin(w.yaw) * 33; me.reach('r', [cx + rx, FLOOR + 100, cz + rz]); me.reach('l', [cx - rx, FLOOR + 100, cz - rz]); } else if (!busy) { me.reach('l', null); me.reach('r', null); }
+      const d = lookDir(yaw, pitch); me.lookAt([w.x + d[0] * 300, FLOOR + EYES + d[1] * 300, w.z + d[2] * 300]); stepped += v * dt; if (stepped > (v > 260 ? 118 : 74)) { stepped = 0; sound.play('step', roomAt(w.x) === 'studio' ? 0.7 : 0.4); }
+    }
+    me.headless(!third && !station ? true : !!station); me.update(dt); sound.room(roomAt(w.x) === 'studio' ? 1 : 0);
+  }
+  /** Behind the shoulder; walls and ceilings push the camera in at once, afterwards it drifts out again. */
+  let arm = reach;
+  function eye(dt: number) {
+    if (hud.open === 'menu') { const a = clock * 0.06; goal.p.set(120 + 60 * Math.sin(a), 70, 262 - 20 * Math.cos(a)); aimCam.position.copy(goal.p); aimCam.lookAt(-30, 20, -200); goal.q.copy(aimCam.quaternion); goal.fov = 56; }
+    else if (station) { const st = STATIONS[station], [ex, ey, ez] = st.eye; goal.p.set(ex, ey, ez); aimCam.position.copy(goal.p); aimCam.lookAt(st.at[0] + (station === 'laptop' ? 0 : mouse.x * 9), st.at[1] + (station === 'laptop' ? 0 : mouse.y * 6), st.at[2]); goal.q.copy(aimCam.quaternion); goal.fov = st.fov * (cam.aspect < 1.5 ? 1.5 / Math.max(0.7, cam.aspect) : 1); }
+    else {
+      const d = lookDir(yaw, pitch), high = FLOOR + EYES - 62 * w.crouch; aimCam.rotation.set(pitch, yaw, 0, 'YXZ'); goal.q.copy(aimCam.quaternion); goal.fov = third ? 58 : 66;
+      if (!third) goal.p.set(w.x - Math.sin(w.yaw) * 9, high, w.z - Math.cos(w.yaw) * 9);
+      else { const head: V3 = [w.x, high - 4, w.z], rt: V3 = [Math.cos(yaw) * side, 0, -Math.sin(yaw) * side], out = boom(head, rt, 36, blocks, 9), sh: V3 = [head[0] + rt[0] * out, head[1], head[2] + rt[2] * out], can = boom(sh, [-d[0], -d[1], -d[2]], reach, blocks, 9); arm = can < arm ? can : arm + (can - arm) * (1 - Math.exp(-dt * 5)); goal.p.set(sh[0] - d[0] * arm, sh[1] - d[1] * arm, sh[2] - d[2] * arm); }
+    }
+    from.at = Math.min(1, from.at + dt / from.len); const u = from.at, e = u * u * (3 - 2 * u); cam.position.lerpVectors(from.p, goal.p, e); cam.quaternion.slerpQuaternions(from.q, goal.q, e); const fov = from.fov + (goal.fov - from.fov) * e; if (Math.abs(fov - cam.fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); } cam.updateMatrixWorld();
+    me.root.visible = !(third && !station && arm < 42) && hud.open !== 'menu';
+  }
+  function signs() {
+    if (busy) { hud.prompt(`${Math.min(100, Math.round(100 * (1 - (busy.until - clock) / busy.total)))} %`, busy.text); if (clock > busy.until) { busy.done(); busy = null; hud.prompt('E', null); } }
+    else if (!station && !hud.open) { const x = nearby(); hud.prompt('E', x ? x.part.label(x.key) : null); hud.aim(!!x); }
+    const o = run?.objectives().find((x) => !x.done), to = o?.where ? (typeof o.where === 'string' ? STATIONS[o.where].body.p : o.where) : null;
+    if (to && !station && !hud.open) {
+      // through the door first when the goal is next door
+      const here = roomAt(w.x), there = roomAt(to[0]), p: V3 = here !== there && here !== 'passage' ? [400, FLOOR, 250] : to, far = Math.hypot(to[0] - w.x, to[2] - w.z); va.set(p[0], FLOOR + 175, p[2]).project(cam); const W = canvas.clientWidth, H = canvas.clientHeight, behind = va.z > 1;
+      let x = va.x, y = va.y; if (behind) { x = -x; y = -1; } const m = Math.max(Math.abs(x) / 0.92, Math.abs(y) / 0.8, 1); x /= m; y /= m; hud.mark(far > 90 ? { x: ((x + 1) / 2) * W, y: ((1 - y) / 2) * H, m: far / 100 } : null);
+    } else hud.mark(null);
+    if (!station) hud.map(w.x, w.z, yaw, blocks, to ? [to[0], to[2]] : null);
+  }
+  // fewer pixels where the graphics cannot keep up, back again when they can
+  let ratio = SHARP, slow = 0;
+  function pace(dt: number) {
+    slow += ((dt > 0.03 ? 1 : dt < 0.019 ? -0.5 : 0) - slow * 0.02) * Math.min(1, dt * 30);
+    const to = slow > 25 ? Math.max(Math.min(0.7, SHARP), ratio - 0.25) : slow < -20 ? Math.min(SHARP, ratio + 0.25) : ratio; if (Math.abs(slow) > 25 || to !== ratio) slow = 0; if (to !== ratio) { ratio = to; renderer.setPixelRatio(ratio); size(); }
+  }
+  const seen = new Set<Parameters<typeof feeds.texture>[0]>(); let last = 0;
+  function frame(ms: number) {
+    const dt = Math.min(0.1, (ms - last) / 1000); last = ms; clock += dt; pace(dt); const stopped = !!hud.open && hud.open !== 'menu', pdt = stopped ? 0 : dt;
+    if (!stopped && s.studio) s.studio.t += dt; if (talking && clock > talking.until) { voices[talking.who]?.speaking(false); talking = null; }
+    move(pdt); regie.update(dt, s); studio.update(pdt, s); devices.update(dt, s); laptop.update(dt, s);
+    seen.clear(); for (const x of ['pgm', 'pvw', s.router.out.monitor, s.router.out.floor, s.router.out.led] as const) seen.add(x); routed.monitor.map = feeds.texture(s.router.out.monitor); routed.floor.map = feeds.texture(s.router.out.floor); routed.led.map = feeds.texture(s.router.out.led);
+    feeds.watch(run ? CAMS : []); scene.updateMatrixWorld(); feeds.update(clock, s, seen as never); if (!stopped) mission(dt);
+    eye(dt); signs(); laptop.place(cam, canvas.clientWidth, canvas.clientHeight); renderer.render(scene, cam);
+  }
+  function size() { const W = hud.el.clientWidth || innerWidth, H = hud.el.clientHeight || innerHeight; renderer.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); }
+  addEventListener('resize', size); size(); eye(0); cam.position.copy(goal.p); cam.quaternion.copy(goal.q); from.at = 1; await renderer.compileAsync(scene, cam).catch(() => undefined);
+  menu(); hud.loading(null); renderer.setAnimationLoop(frame);
+  return { s, store, hud, cam, feeds, studio, regie, devices, laptop, begin, sit, stand, use, camKey, get run() { return run; }, get player() { return { w, yaw, pitch, third, station, me, arm }; }, put(x: number, z: number, y = 0, p = -0.08) { w = walkerAt(x, z, y); yaw = y; pitch = p; }, setThird(on: boolean) { third = on; }, blocks, info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+}

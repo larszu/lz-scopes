@@ -21,6 +21,10 @@ import scene from './en/scene';
 import scope from './en/scope';
 import shading from './en/shading';
 import shsim from './en/shsim';
+import shdev from './en/shdev';
+import shplay from './en/shplay';
+import shmis from './en/shmis';
+import shlap from './en/shlap';
 import source from './en/source';
 import testmedia from './en/testmedia';
 import native from './en/native';
@@ -79,6 +83,10 @@ export const en = {
   ...scope,
   ...shading,
   ...shsim,
+  ...shdev,
+  ...shplay,
+  ...shmis,
+  ...shlap,
   ...source,
   ...testmedia,
   ...native,

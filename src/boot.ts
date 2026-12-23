@@ -1,5 +1,6 @@
-// ?out=… pattern generator, ?view=… output window, ?widget=… embeddable view, otherwise the scope app.
+// ?out=… pattern generator, ?view=… output window, ?widget=… embeddable view, ?simfeed=1 inside the shading simulator, otherwise the scope app.
 import { t } from './i18n';
+import { inSimulator, prepare } from './simFeed';
 
 const q = new URLSearchParams(location.search);
 // own images and logo (IndexedDB, #52) first, so ?out=img:… finds its pattern
@@ -10,7 +11,8 @@ else if (q.has('widget')) import('./widget').then((m) => m.runWidget());
 else if ((window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()) {
   // iOS/iPadOS app (ios/, docs/ios.md): native set-up around the same web app
   import('./native/ios').then(async (n) => { await n.beforeApp(); await import('./main'); n.afterApp(); });
-} else import('./main').catch(bootFailed);
+} else if (inSimulator()) { prepare(); import('./main').catch(bootFailed); } // the laptop in the shading simulator
+else import('./main').catch(bootFailed);
 
 /** The scope app failed to load (a chunk missing, an error while starting): say so instead of an empty window. */
 function bootFailed(e: unknown) {

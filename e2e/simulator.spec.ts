@@ -8,8 +8,8 @@ import { ROOT, freePort, until } from './app';
 
 // Shading simulator (simulator.html, src/simulator): played in headless Chromium, no Electron – the
 // bridge serves the built dist. That the exercises can be solved at all is proven in
-// test/simulator.test.ts; here the knobs, the buttons, the saved progress and the phone layout, on the
-// flat page (?view=2d) and in the 3D control room (?view=3d&probe: window.simWorld for the tests).
+// test/simulator.test.ts and test/simMissions.test.ts; here the flat page (?view=2d: knobs, buttons, saved
+// progress, phone layout) and the game (?view=3d&probe: window.game for the tests).
 
 const SHOTS = join(ROOT, 'test-results', 'simulator');
 let bridge: ChildProcess, base = '', config = '';
@@ -136,6 +136,7 @@ test('Bühne lädt noch: der Monitor bleibt schwarz und zeigt nicht das Bild der
   const picture = () => page.evaluate(() => { const c = document.querySelector<HTMLCanvasElement>('.picbox canvas')!, d = c.getContext('2d')!.getImageData(280, 60, 80, 200).data; let s = 0; for (let i = 0; i < d.length; i++) s += d[i]; return s; });
   const black = 80 * 200 * 255;
   await page.goto(`${base}simulator.html?view=2d#iris`);
+  await expect(page.locator('.picbox canvas')).toBeVisible();
   await expect.poll(picture).toBeGreaterThan(black * 1.05);
   await page.locator('.levels [data-level="follow"]').click();
   await expect(page.locator('.task h2')).toHaveText('Verfolger');
@@ -200,241 +201,180 @@ test('Showfile: MVR und Kameraliste laden, Lampen und Namen wirken, zurück zur 
   await ctx.close();
 });
 
-/** Opens the 3D room and waits until the camera stands still. */
-async function enterRoom(page: Page, hash: string) {
-  await page.goto(`${base}simulator.html?view=3d&probe${hash}`);
-  await expect(page.locator('.roomload')).toBeHidden();
-  await still(page);
-}
-type Probe = { simWorld: { moving: boolean; place: string; locate(c: string): { x: number; y: number }; screens: Map<string, HTMLCanvasElement> } };
-/** The loading note can be hidden before the room exists: wait for the room itself. */
-const still = (page: Page) => page.waitForFunction(() => (window as unknown as Partial<Probe>).simWorld?.moving === false);
-const place = (page: Page) => page.evaluate(() => (window as unknown as Probe).simWorld.place);
-/** Where a key of the mixer or the router panel is on the screen, in page pixels. */
-async function keySpot(page: Page, panel: 'mixer' | 'router' | 'laptop', kx: number, ky: number) {
-  return page.evaluate(([name, ux, uy]) => {
-    const w = (window as unknown as { simWorld: PanelProbe }).simWorld;
-    let mesh: PanelMesh | null = null;
-    w.scene.traverse((o: PanelMesh) => { if (o.userData?.screen === name) mesh = o; });
-    const g = (mesh as unknown as PanelMesh).geometry, pos = g.attributes.position, uv = g.attributes.uv;
-    const at = (u: number, v: number) => {
-      for (let i = 0; i < uv.count; i++) if (Math.abs(uv.getX(i) - u) < 0.01 && Math.abs(uv.getY(i) - v) < 0.01) return [pos.getX(i), pos.getY(i), pos.getZ(i)];
-      throw new Error('corner missing');
-    };
-    const tl = at(0, 1), tr = at(1, 1), bl = at(0, 0), f = (i: number) => tl[i] + (tr[i] - tl[i]) * (ux as number) + (bl[i] - tl[i]) * (uy as number);
-    const q = (mesh as unknown as PanelMesh).position.clone().set(f(0), f(1), f(2));
-    q.project(w.camera);
-    const c = w.canvas.getBoundingClientRect();
-    return { x: c.left + (q.x * 0.5 + 0.5) * c.width, y: c.top + (-q.y * 0.5 + 0.5) * c.height };
-  }, [panel, kx, ky] as const);
-}
-interface PanelMesh {
-  userData?: { screen?: string };
-  geometry: { attributes: { position: Numbers; uv: Numbers } };
-  position: { clone(): { set(x: number, y: number, z: number): Vec } };
-}
-interface Numbers { count: number; getX(i: number): number; getY(i: number): number; getZ(i: number): number }
-interface Vec { project(cam: unknown): void; x: number; y: number }
-interface PanelProbe { scene: { traverse(f: (o: PanelMesh) => void): void }; camera: unknown; canvas: HTMLCanvasElement }
+// ------------------------------------------------------------------ the game
+// CI draws it on the processor: few pictures a second, but the same rooms, devices and signals. So the tests wait for
+// states, never for a time, and read the state of the game from window.game. Everything is done with mouse and keys.
+test.describe.configure({ timeout: 300_000 });
 
-/** Drags a control of the 3D panel by some pixels. */
-async function drag(page: Page, control: string, dx: number, dy: number) {
-  const at = await page.evaluate((c) => (window as unknown as Probe).simWorld.locate(c), control);
-  const box = (await page.locator('canvas.world').boundingBox())!, x = box.x + at.x, y = box.y + at.y;
-  await page.mouse.move(x, y); await page.mouse.down();
-  await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 3 }); await page.mouse.move(x + dx, y + dy, { steps: 3 });
+type Station = 'shading' | 'mixer' | 'router' | 'laptop' | 'wall';
+interface Game {
+  s: { mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number } }> };
+  cam: { position: { clone(): Point; toArray(): number[] }; quaternion: { toArray(): number[] } };
+  devices: { keyPosition(key: string, to: Point): Point | null };
+  player: { w: { x: number; z: number }; station: Station | null; third: boolean };
+  hud: { open: string | null };
+  begin(id: string): void; sit(id: Station): void; stand(): void;
+}
+interface Point { x: number; y: number; project(cam: unknown): Point }
+declare global { interface Window { game?: Game } }
+
+/** Opens the game and starts a mission; the briefing is left with its button. */
+async function play(page: Page, mission: string, address = `${base}simulator.html?view=3d&probe`) {
+  await page.goto(address);
+  await page.waitForFunction(() => !!window.game, null, { timeout: 150_000 });
+  await page.evaluate((id) => window.game!.begin(id), mission);
+  await page.locator('.g3 .btn2.main').click();
+  await expect.poll(() => page.evaluate(() => window.game!.hud.open)).toBeNull();
+}
+/** Waits until the camera stands. */
+async function calm(page: Page) {
+  let last = '';
+  await expect.poll(async () => {
+    const now = await page.evaluate(() => new Promise<string>((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const c = window.game!.cam; done([...c.position.toArray(), ...c.quaternion.toArray()].map((v) => v.toFixed(2)).join());
+    }))));
+    const same = now === last; last = now; return same;
+  }).toBe(true);
+}
+async function sit(page: Page, place: Station) { await page.evaluate((id) => window.game!.sit(id), place); await calm(page); }
+/** Points at a key of a device. The head follows the mouse a little, so the aim is taken more than once. */
+async function aim(page: Page, key: string): Promise<[number, number]> {
+  let at: [number, number] = [0, 0];
+  for (let i = 0; i < 3; i++) {
+    at = await page.evaluate((id) => {
+      const g = window.game!, p = g.devices.keyPosition(id, g.cam.position.clone()); if (!p) throw new Error(`no key ${id}`);
+      p.project(g.cam); const c = document.querySelector('canvas.view')!.getBoundingClientRect();
+      return [c.left + ((p.x + 1) / 2) * c.width, c.top + ((1 - p.y) / 2) * c.height] as [number, number];
+    }, key);
+    await page.mouse.move(at[0], at[1]); await calm(page);
+  }
+  return at;
+}
+async function press(page: Page, key: string) { await aim(page, key); await page.mouse.down(); await page.waitForTimeout(80); await page.mouse.up(); }
+async function pull(page: Page, key: string, dy: number) {
+  const [x, y] = await aim(page, key); await page.mouse.down();
+  for (let i = 1; i <= 6; i++) await page.mouse.move(x, y + (dy * i) / 6);
   await page.mouse.up();
 }
+const state = <T,>(page: Page, read: (g: Game) => T) => expect.poll(() => page.evaluate(`(${read.toString()})(window.game)`) as Promise<T>);
+const small = { viewport: { width: 760, height: 460 }, locale: 'de-DE' };
 
-test('Bildregie in 3D: am Blendenhebel ziehen löst Aufgabe 1, die Monitore zeigen es', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  const errors: string[] = [];
+test('Spiel: der Blendenhebel fährt die Blende, ein Druck darauf legt die Kamera auf Monitor und Scopes', async ({ browser }) => {
+  const ctx = await browser.newContext(small), page = await ctx.newPage(), errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await enterRoom(page, '#iris');
-  const iris = page.locator('[data-ctl="iris"] .kn-fader');
-  const level = () => page.evaluate(() => {
-    const c = (window as unknown as Probe).simWorld.screens.get('monitor')!, d = c.getContext('2d')!.getImageData(600, 300, 60, 60).data;
-    let s = 0; for (let i = 1; i < d.length; i += 4) s += d[i];
-    return s / (d.length / 4);
-  });
-  await expect(iris).toHaveAttribute('aria-valuenow', '108');
-  const dark = await level();
-  await drag(page, 'iris', 0, -60);
-  const v = Number(await iris.getAttribute('aria-valuenow'));
-  expect(v).toBeGreaterThan(130);
-  await expect.poll(level).toBeGreaterThan(dark * 1.2);
-  // the last steps with the keyboard, as at the real panel with a light hand
-  await page.keyboard.press('i');
-  for (let i = v; i !== 158; i += Math.sign(158 - i)) await page.keyboard.press(v < 158 ? 'ArrowUp' : 'ArrowDown');
-  await act(page, 'check');
-  await expect(verdict(page)).toHaveText('Geschafft!');
-  await page.screenshot({ path: join(SHOTS, 'room.png') });
+  await play(page, 'first'); await sit(page, 'shading');
+  await press(page, 'rcp/iris:cam3');
+  await state(page, (g) => [g.s.router.out.scope, g.s.router.out.monitor]).toEqual(['cam3', 'cam3']);
+  await press(page, 'rcp/iris:cam2');
+  await state(page, (g) => [g.s.router.out.scope, g.s.router.out.monitor]).toEqual(['cam2', 'cam2']);
+  const before = await page.evaluate(() => window.game!.s.ccu.cam2.controls.iris);
+  await pull(page, 'rcp/iris:cam2', -40);
+  await state(page, (g) => g.s.ccu.cam2.controls.iris).toBeGreaterThan(before);
+  await page.screenshot({ path: join(SHOTS, 'game-shading.png') });
   expect(errors).toEqual([]);
   await ctx.close();
 });
 
-test('Bildregie in 3D: Standorte, seitlich am Hebel ist Schwarz, zurück zur einfachen Ansicht', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  await enterRoom(page, '#match');
-  await page.keyboard.press('7'); await still(page);
-  expect(await place(page)).toBe('panel');
-  await expect(page.locator('.places button[aria-pressed="true"]').first()).toHaveText('Bedienfeld');
-  await drag(page, 'masterBlack', 40, 0);
-  const black = page.locator('[data-ctl="masterBlack"] .kn-dial'), whiteR = page.locator('[data-ctl="whiteR"] .kn-dial');
-  expect(Number(await black.getAttribute('aria-valuenow'))).toBeGreaterThan(Number(await page.locator('[data-ctl="blackR"] .kn-dial').getAttribute('aria-valuenow')) + 10);
-  const before = Number(await whiteR.getAttribute('aria-valuenow'));
-  await drag(page, 'whiteR', 0, -30);
-  expect(Number(await whiteR.getAttribute('aria-valuenow'))).toBe(before + 15);
-  // knobs this exercise does not need stay where they are
-  await drag(page, 'saturation', 0, -30);
-  await expect(page.locator('[data-ctl="saturation"]')).toHaveCount(0);
-  const value = await whiteR.getAttribute('aria-valuenow');
-  await page.locator('.top .seg button', { hasText: '2D' }).click();
+test('Spiel: Bildmischer schneidet und blendet', async ({ browser }) => {
+  const ctx = await browser.newContext(small), page = await ctx.newPage(), errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await play(page, 'mixer'); await sit(page, 'mixer');
+  const was = await page.evaluate(() => window.game!.s.mixer.pgm);
+  await press(page, 'mixer/pvw:cam2');
+  await state(page, (g) => g.s.mixer.pvw).toBe('cam2');
+  await press(page, 'mixer/fn:cut');
+  await state(page, (g) => [g.s.mixer.pgm, g.s.mixer.pvw]).toEqual(['cam2', was]);
+  await press(page, 'mixer/pvw:cam3');
+  await press(page, 'mixer/fn:auto');
+  await state(page, (g) => [g.s.mixer.pgm, g.s.mixer.pvw]).toEqual(['cam3', 'cam2']);
+  await page.screenshot({ path: join(SHOTS, 'game-mixer.png') });
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
+
+test('Spiel: die Kreuzschiene schaltet erst mit TAKE', async ({ browser }) => {
+  const ctx = await browser.newContext(small), page = await ctx.newPage(), errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await play(page, 'router'); await sit(page, 'router');
+  const led = await page.evaluate(() => window.game!.s.router.out.led);
+  await press(page, 'router/out:led'); await press(page, 'router/in:cam4');
+  expect(await page.evaluate(() => window.game!.s.router.out.led)).toBe(led);
+  await press(page, 'router/take');
+  await state(page, (g) => g.s.router.out.led).toBe('cam4');
+  await page.screenshot({ path: join(SHOTS, 'game-router.png') });
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
+
+test('Spiel: auf dem Laptop läuft das echte LZ Scopes mit dem geschalteten Signal', async ({ browser }) => {
+  const ctx = await browser.newContext({ ...small, viewport: { width: 1000, height: 640 } }), page = await ctx.newPage(), errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await play(page, 'first'); await sit(page, 'laptop');
+  await expect.poll(() => page.frames().some((f) => f.url().includes('index.html'))).toBe(true);
+  const app = page.frames().find((f) => f.url().includes('index.html'))!;
+  await app.waitForFunction(() => document.querySelectorAll('canvas').length > 1, null, { timeout: 120_000 });
+  // the frame answers to its own name on the bridge, not to that of the main window
+  expect(new URL(app.url()).searchParams.get('window')).toBe('simulator');
+  await expect(app.locator('body')).toContainText(/960×540\s*SDI/, { timeout: 60_000 });
+  // a press on the iris lever of another camera, and LZ Scopes gets the picture of that one
+  await app.evaluate(() => { const w = window as unknown as { got: string }; addEventListener('message', (e) => { if (e.data?.lz === 'frame') w.got = e.data.name; }); });
+  const measured = () => app.evaluate(() => (window as unknown as { got?: string }).got);
+  await sit(page, 'shading'); await press(page, 'rcp/iris:cam4');
+  await expect.poll(measured).toContain('4');
+  await sit(page, 'laptop');
+  await expect(page.locator('.g3 .ttip.on')).toHaveCount(0);
+  await page.screenshot({ path: join(SHOTS, 'game-laptop.png') });
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
+
+test('Spiel: laufen, Ansicht wechseln, Pause hält an, zurück ins Menü', async ({ browser }) => {
+  const ctx = await browser.newContext(small), page = await ctx.newPage(), errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await play(page, 'first');
+  expect(await page.evaluate(() => [window.game!.player.third, window.game!.player.station])).toEqual([true, null]);
+  const spot = () => page.evaluate(() => { const { x, z } = window.game!.player.w; return [x, z] as const; }), from = await spot();
+  await page.keyboard.down('s');
+  await expect.poll(async () => { const p = await spot(); return Math.hypot(p[0] - from[0], p[1] - from[1]); }).toBeGreaterThan(20);
+  await page.keyboard.up('s');
+  await page.screenshot({ path: join(SHOTS, 'game-walk.png') });
+  await page.keyboard.press('v');
+  await state(page, (g) => g.player.third).toBe(false);
+  await page.keyboard.press('Escape');
+  await state(page, (g) => g.hud.open).toBe('pause');
+  const held = await spot();
+  await page.keyboard.down('w'); await page.waitForTimeout(700); await page.keyboard.up('w');
+  expect(await spot()).toEqual(held);
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
+
+test('Spiel auf dem Handy: Menü und Auftrag passen, Tippen bedient', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 740, height: 360 }, hasTouch: true, isMobile: true, locale: 'de-DE' }), page = await ctx.newPage();
+  await page.goto(`${base}simulator.html?view=3d&probe`);
+  await page.waitForFunction(() => !!window.game, null, { timeout: 150_000 });
+  await page.locator('[data-mission="first"]').tap();
+  await page.locator('.g3 .btn2.main').tap();
+  await expect.poll(() => page.evaluate(() => window.game!.hud.open)).toBeNull();
+  await expect(page.locator('.quest')).toBeVisible();
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(wide).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: join(SHOTS, 'game-phone.png') });
+  await ctx.close();
+});
+
+test('Ohne Grafikchip öffnet sich die einfache Seite, das Spiel auf Wunsch', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' }), page = await ctx.newPage();
+  await page.goto(`${base}simulator.html`);
+  const soft = await page.evaluate(() => { const g = document.createElement('canvas').getContext('webgl2'), i = g?.getExtension('WEBGL_debug_renderer_info'); return !!g && !!i && /swiftshader|llvmpipe/i.test(String(g.getParameter(i.UNMASKED_RENDERER_WEBGL))); });
+  test.skip(!soft, 'dieser Rechner zeichnet mit einem Grafikchip');
   await expect(page.locator('.picbox')).toBeVisible();
-  await expect(whiteR).toHaveAttribute('aria-valuenow', value!);
+  await act(page, 'to3d');
+  await expect(page.locator('[data-mission="first"]')).toBeVisible({ timeout: 150_000 });
   await ctx.close();
 });
 
-test('Laufen wie im Spiel: gehen, Regler anvisieren und drehen, auch mit dem Gamepad', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 760 }, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  await page.addInitScript(() => {
-    const w = window as unknown as { pad: Gamepad | null };
-    w.pad = null; navigator.getGamepads = () => [w.pad, null, null, null];
-  });
-  await enterRoom(page, '#match');
-  type Walk = { simWorld: { goal: { p: { x: number; z: number }; yaw: number }; stance: { x: number; z: number; eye: string; seated: boolean; crouch: number }; avatar: { group: { visible: boolean } } | null } };
-  const at = () => page.evaluate(() => { const g = (window as unknown as Walk).simWorld.goal; return { x: g.p.x, z: g.p.z, yaw: g.yaw }; });
-  const stance = () => page.evaluate(() => (window as unknown as Walk).simWorld.stance);
-  const value = async (c: string) => Number(await page.locator(`[data-ctl="${c}"] [role="slider"]`).getAttribute('aria-valuenow'));
-  // S is a step back here, not the saturation; W forward, not the waveform
-  const from = await at();
-  await page.keyboard.press('f');
-  await expect(page.locator('.cross')).toBeVisible();
-  await page.keyboard.down('s'); await expect.poll(async () => (await at()).z).toBeGreaterThan(from.z + 40); await page.keyboard.up('s');
-  await expect(page.locator('.bar2 button[aria-pressed="true"]', { hasText: 'RGB-Parade' })).toBeVisible();
-  // standing up: no longer on the chair, and V shows the operator from behind
-  expect((await stance()).seated).toBe(false);
-  await page.keyboard.press('v');
-  await expect(page.locator('.places button[aria-pressed="true"]', { hasText: '3. Person' })).toBeVisible();
-  const third = await stance();
-  expect(third.eye).toBe('third');
-  // in the middle of the room the figure is far enough from the camera to be drawn
-  await page.evaluate(() => { const w = (window as unknown as { simWorld: { body: { x: number; z: number }; wake(): void } }).simWorld; w.body.x = -4; w.body.z = 150; w.wake(); });
-  await expect.poll(async () => page.evaluate(() => (window as unknown as Walk).simWorld.avatar?.group.visible)).toBe(true);
-  await page.keyboard.down('c'); await expect.poll(async () => (await stance()).crouch).toBe(1); await page.keyboard.up('c');
-  await expect.poll(async () => (await stance()).crouch).toBe(0);
-  await page.screenshot({ path: join(SHOTS, 'third-person.png') });
-  await page.keyboard.press('v');
-  await expect.poll(async () => (await stance()).eye).toBe('first');
-  await page.keyboard.press('q'); await still(page);
-  expect(await place(page)).toBe('seat');
-  await page.keyboard.press('f');
-  await expect(page.locator('.cross')).toBeHidden();
-  // the gamepad takes over with the first button: next control, trigger turns it, start checks
-  const pad = (buttons: Record<number, number>, axes = [0, 0, 0, 0]) => page.evaluate(([b, a]) => {
-    const on = b as Record<number, number>;
-    (window as unknown as { pad: unknown }).pad = { connected: true, mapping: 'standard', axes: a, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: (on[i] ?? 0) > 0.1, value: on[i] ?? 0 })) };
-    window.dispatchEvent(new Event('gamepadconnected'));
-  }, [buttons, axes] as const);
-  const iris = await value('iris');
-  await pad({ 5: 1 }); await expect(page.locator('.cross.held')).toBeVisible();
-  await pad({ 7: 1 }); await expect.poll(() => value('iris')).toBeGreaterThan(iris + 10);
-  await pad({}, [0, 0, 1, 0]); const yaw = (await at()).yaw; await expect.poll(async () => (await at()).yaw).toBeLessThan(yaw - 0.2);
-  await pad({ 9: 1 }); await expect(verdict(page)).toBeVisible();
-  await pad({ 1: 1 }); await expect(page.locator('.cross.held')).toHaveCount(0);
-  await ctx.close();
-});
-
-test('Bildmischer und Kreuzschiene: Tasten drücken, Tally folgt, Messgeräte hängen am Programm', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  await enterRoom(page, '#match');
-  // the cards lie over the room; this test clicks the devices in it
-  await page.addStyleTag({ content: '.side { display: none }' });
-  type Vision = { simVision: () => { mixer: { pgm: string; pvw: string; trans: string }; router: { scope: string }; view: string } };
-  const seen = () => page.evaluate(() => (window as unknown as Vision).simVision());
-  // the room eases to the place first, then the key is where the projection says
-  const at = async (name: string) => {
-    await page.locator('.places button', { hasText: name }).click();
-    // the flight to the place starts a frame later; only when it is over does the projection hold
-    await page.waitForTimeout(500);
-    await still(page);
-  };
-  const press = async (panel: 'mixer' | 'router', kx: number, ky: number) => {
-    const s = await keySpot(page, panel, kx, ky);
-    await page.mouse.click(s.x, s.y);
-  };
-
-  await at('Bildmischer');
-  expect(await place(page)).toBe('mixer');
-  expect((await seen()).mixer).toMatchObject({ pgm: 'cam1', pvw: 'cam2' });
-  // program row, second key: camera 2 goes on air at once
-  await press('mixer', 0.3775, 0.1925);
-  await expect.poll(async () => (await seen()).mixer.pgm).toBe('cam2');
-  expect((await seen()).mixer.pvw).toBe('cam1');
-  // preview colour bars, then take: after the dissolve they are on air
-  await press('mixer', 0.6125, 0.4225);
-  await expect.poll(async () => (await seen()).mixer.pvw).toBe('bars');
-  await press('mixer', 0.835, 0.705);
-  await expect.poll(async () => (await seen()).mixer.pgm).toBe('bars');
-  await page.screenshot({ path: join(SHOTS, 'mixer.png') });
-
-  // the router puts the program bus on the instruments; bars carry no picture, so camera 2 stays
-  await at('Kreuzschiene');
-  await press('router', 0.604, 0.22);
-  await expect.poll(async () => (await seen()).router.scope).toBe('pgm');
-  expect((await seen()).view).toBe('cam2');
-  // camera 1 on air, and the instruments follow the program
-  await at('Bildmischer');
-  await press('mixer', 0.1425, 0.1925);
-  await expect.poll(async () => (await seen()).view).toBe('cam1');
-  await expect(page.locator('.bar2 button[aria-pressed="true"]', { hasText: 'Kamera 1' }).first()).toBeVisible();
-  expect(errors).toEqual([]);
-  await ctx.close();
-});
-
-test('Laptop im Raum: das echte LZ Scopes läuft darin und lässt sich bedienen', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  await enterRoom(page, '#iris');
-  await expect(page.locator('.lapbox')).toBeHidden();
-  await page.locator('.places button', { hasText: 'Laptop' }).click();
-  await still(page);
-  // at the laptop a click on its screen opens the lid
-  const s = await keySpot(page, 'laptop', 0.5, 0.5);
-  await page.mouse.click(s.x, s.y);
-  await expect(page.locator('.lapbox')).toBeVisible();
-  const app = page.frameLocator('.lapframe');
-  // the room keeps drawing beside it, so the app in the frame needs a moment
-  await page.waitForFunction(() => document.querySelector<HTMLIFrameElement>('.lapframe')?.contentDocument?.readyState === 'complete', null, { timeout: 60_000 });
-  await expect(app.locator('body')).toContainText('Quellen', { timeout: 60_000 });
-  await expect(app.getByRole('button', { name: 'Einfrieren' })).toBeVisible();
-  await page.screenshot({ path: join(SHOTS, 'laptop.png') });
-  await act(page, 'lap-close');
-  await expect(page.locator('.lapbox')).toBeHidden();
-  expect(errors).toEqual([]);
-  await ctx.close();
-});
-
-test('Bildregie in 3D auf dem Handy: Raum und Regler zusammen im Blick', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  await enterRoom(page, '#match');
-  await page.locator('[data-ctl="whiteR"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
-  for (const sel of ['canvas.world', '[data-ctl="whiteR"] .kn-dial', '[data-act="check"]']) await expect(page.locator(sel), sel).toBeInViewport({ ratio: 0.9 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-  await page.screenshot({ path: join(SHOTS, 'room-phone.png') });
-  await ctx.close();
-});
-
-test('Ohne WebGL kommt die einfache Ansicht, ohne Absturz', async ({ browser }) => {
+test('Ohne WebGL kommt die einfache Seite, ohne Absturz', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
   const page = await ctx.newPage();
   await page.addInitScript(() => {
@@ -443,19 +383,20 @@ test('Ohne WebGL kommt die einfache Ansicht, ohne Absturz', async ({ browser }) 
   });
   await page.goto(`${base}simulator.html?view=3d#iris`);
   await expect(page.locator('.picbox')).toBeVisible();
-  await expect(page.locator('.top .seg button', { hasText: '3D' })).toHaveCount(0);
+  await expect(page.locator('[data-act="to3d"]')).toHaveCount(0);
   await ctx.close();
 });
 
-test('Einzeldatei: die 3D-Bildregie läuft von der Festplatte, ohne eine Anfrage nach draußen', async ({ browser }) => {
+test('Einzeldatei: das Spiel läuft von der Festplatte, ohne eine Anfrage nach draußen', async ({ browser }) => {
+  test.setTimeout(420_000);
   execFileSync(process.execPath, [join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), 'build', '-c', 'vite.simulator.config.ts'], { cwd: ROOT, stdio: 'ignore' });
-  const ctx = await browser.newContext({ viewport: { width: 900, height: 700 }, locale: 'de-DE' });
+  const ctx = await browser.newContext(small);
   const page = await ctx.newPage(), asked: string[] = [];
-  page.on('request', (r) => { if (!/^(data|blob):/.test(r.url())) asked.push(r.url()); });
-  await page.goto(`${pathToFileURL(join(ROOT, 'dist-simulator', 'shading-simulator.html'))}?view=3d&probe#iris`);
-  await page.waitForFunction(() => ((window as unknown as Probe).simWorld?.screens.size ?? 0) > 10);
-  await expect(page.locator('.roomload')).toBeHidden();
-  await expect(page.locator('canvas.world')).toBeVisible();
-  expect(asked).toHaveLength(1);
+  page.on('request', (r) => { if (!/^(data|blob|about):/.test(r.url())) asked.push(r.url()); });
+  await play(page, 'first', `${pathToFileURL(join(ROOT, 'dist-simulator', 'shading-simulator.html'))}?view=3d&probe`);
+  await sit(page, 'laptop');
+  await expect.poll(async () => { for (const f of page.frames().slice(1)) if (await f.locator('canvas').count().catch(() => 0) > 1) return true; return false; }, { timeout: 120_000 }).toBe(true);
+  await page.screenshot({ path: join(SHOTS, 'game-file.png') });
+  expect(asked.filter((u) => !u.startsWith('file:'))).toEqual([]);
   await ctx.close();
 });

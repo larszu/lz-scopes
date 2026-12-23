@@ -41,12 +41,27 @@ export function zipEntries(b: Uint8Array): ZipEntry[] {
   // the end record is at the back, behind it at most a comment of 64 KiB
   for (let i = n - 22; i >= 0 && i >= n - 22 - 0xffff; i--) if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
   if (end < 0) fail('zip', 'no directory');
-  const count = v.getUint16(end + 10, true), text = new TextDecoder();
+  let count = v.getUint16(end + 10, true), p = v.getUint32(end + 16, true);
+  const text = new TextDecoder(), long = (at: number) => (at + 8 > n ? fail('zip', 'directory') : v.getUint32(at, true) + v.getUint32(at + 4, true) * 2 ** 32);
+  // ZIP64: some programs write it for small files as well; the real numbers are in a record of its own
+  if (end >= 20 && v.getUint32(end - 20, true) === 0x07064b50) {
+    const at = long(end - 12);
+    if (at + 56 > n || v.getUint32(at, true) !== 0x06064b50) fail('zip', 'directory');
+    count = long(at + 32); p = long(at + 48);
+  }
   if (count > LIMITS.entries) fail('many', 'entries');
-  let p = v.getUint32(end + 16, true);
   for (let i = 0; i < count; i++) {
     if (p + 46 > n || v.getUint32(p, true) !== 0x02014b50) fail('zip', 'directory');
-    const flags = v.getUint16(p + 8, true), method = v.getUint16(p + 10, true), packed = v.getUint32(p + 20, true), nameLen = v.getUint16(p + 28, true), local = v.getUint32(p + 42, true);
+    const flags = v.getUint16(p + 8, true), method = v.getUint16(p + 10, true), nameLen = v.getUint16(p + 28, true);
+    let packed = v.getUint32(p + 20, true), local = v.getUint32(p + 42, true);
+    // sizes that do not fit are all ones here and stand in the extra field 1, in this order: size, packed, place
+    if (packed === 0xffffffff || local === 0xffffffff) for (let x = p + 46 + nameLen, stop = Math.min(n - 4, x + v.getUint16(p + 30, true)); x < stop; x += 4 + v.getUint16(x + 2, true)) {
+      if (v.getUint16(x, true) !== 1) continue;
+      let at = x + 4; if (v.getUint32(p + 24, true) === 0xffffffff) at += 8;
+      if (packed === 0xffffffff) { packed = long(at); at += 8; }
+      if (local === 0xffffffff) local = long(at);
+      break;
+    }
     if (p + 46 + nameLen > n || local + 30 > n) fail('zip', 'directory');
     const name = text.decode(b.subarray(p + 46, p + 46 + nameLen));
     // the extra field of the local header may have another length than the one in the directory

@@ -561,3 +561,43 @@ test('Laptop can move physically on desk and show the actual picture monitor bes
   await page.getByRole('button',{name:'Aufstehen'}).click();await state(page,g=>g.player.station).toBeNull();
   await expect(left).toBeHidden();await ctx.close();
 });
+
+
+test('Seated head-look and physical laptop grip keep the Scopes iframe interactive', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1440,height:900},locale:'de-DE'}), page=await ctx.newPage(), errors:string[]=[];
+  page.on('pageerror', e=>errors.push(e.message));
+  await play(page,'first'); await sit(page,'shading');
+  const q=()=>page.evaluate(()=>window.game!.cam.quaternion.toArray());
+  const before=await q();
+  await page.mouse.move(600,280); await page.mouse.down({button:'right'});await page.mouse.move(940,280,{steps:10});await page.mouse.up({button:'right'});await calm(page);
+  const turned=await q();
+  expect(Math.abs(before.reduce((sum,n,i)=>sum+n*turned[i],0))).toBeLessThan(0.9);
+  await page.getByRole('button',{name:'Blick zurücksetzen'}).click();await calm(page);
+  const reset=await q();expect(Math.abs(before.reduce((sum,n,i)=>sum+n*reset[i],0))).toBeGreaterThan(0.98);
+  await page.mouse.move(400,110);await page.mouse.down();await page.mouse.move(70,110,{steps:10});await page.mouse.up();await calm(page);
+  const leftTurn=await q();expect(Math.abs(reset.reduce((sum,n,i)=>sum+n*leftTurn[i],0))).toBeLessThan(0.9);
+  expect(Math.abs(turned.reduce((sum,n,i)=>sum+n*leftTurn[i],0))).toBeLessThan(0.65);
+  await page.getByRole('button',{name:'Blick zurücksetzen'}).click();await calm(page);
+  const left=page.getByRole('button',{name:'Laptop nach links verschieben'});
+  await expect(left).toBeVisible(); await left.click();
+  await state(page,g=>g.laptop.root.position.x).toBe(76);
+  await page.keyboard.press('ArrowRight');await state(page,g=>g.laptop.root.position.x).toBe(84);
+  // Shading may not frame the physical base until a turn; the combined view
+  // automatically goes to the laptop and exposes its grip below the real display.
+  await page.getByRole('button',{name:'Bild + Scopes'}).click();await calm(page);
+  await state(page,g=>g.player.station).toBe('laptop');
+  const grip=page.getByRole('button',{name:'Laptop greifen und ziehen (Pfeiltasten zum Verschieben)'});
+  await expect(grip).toBeVisible();
+  const box=(await grip.boundingBox())!, x=box.x+box.width/2,y=box.y+box.height/2;
+  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+210,y,{steps:12});await page.mouse.up();await calm(page);
+  await state(page,g=>g.laptop.root.position.x).toBe(100);
+  const moved=(await grip.boundingBox())!, gx=moved.x+moved.width/2,gy=moved.y+moved.height/2;
+  await page.mouse.move(gx,gy);await page.mouse.down();await page.mouse.move(gx-350,gy,{steps:12});await page.mouse.up();await calm(page);
+  await state(page,g=>g.laptop.root.position.x).toBe(68);
+  const hist=await laptopPoint(page,'#sim-measure [data-measure="hist"]');
+  expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.tagName,hist)).toBe('IFRAME');
+  await page.mouse.click(hist.x,hist.y);
+  const app=page.frames().find(f=>f.url().includes('index.html'))!;
+  await expect(app.locator('[data-scope="hist"] .plead select').first()).toBeVisible();
+  expect(errors).toEqual([]);await ctx.close();
+});

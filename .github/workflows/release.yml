@@ -163,7 +163,7 @@ jobs:
             packages/bridge
             packages/nmos
       - run: node scripts/build-camera-bridge.mjs --required
-      # Dry runs may build unsigned. Only the two Windows packages of v1.20.4 may ship unsigned.
+      # Dry runs may build unsigned. Only Windows v1.20.4 and the owner-approved v1.22.0 may ship unsigned.
       - name: Prepare macOS signing
         if: runner.os == 'macOS'
         shell: bash
@@ -201,7 +201,7 @@ jobs:
         if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
-          REQUIRE_SIGNING: ${{ github.ref == 'refs/tags/v1.20.4' && '0' || '1' }}
+          REQUIRE_SIGNING: ${{ (github.ref == 'refs/tags/v1.20.4' || github.ref == 'refs/tags/v1.22.0') && '0' || '1' }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
@@ -211,6 +211,10 @@ jobs:
           AZURE_SIGNING_PUBLISHER: ${{ secrets.AZURE_SIGNING_PUBLISHER }}
         run: |
           set -eu
+          # Owner-approved one-off unsigned Windows release. Future tags still require valid signing.
+          if [[ "$GITHUB_REF" == refs/tags/v1.22.0 ]]; then
+            echo "::warning::Windows v1.22.0: owner-approved unsigned installer and portable"; exit 0
+          fi
           keys=(AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_SIGNING_PROFILE AZURE_SIGNING_PUBLISHER)
           missing=()
           for v in "${keys[@]}"; do
@@ -304,10 +308,10 @@ jobs:
         run: |
           set -eu
           if [[ "$RUNNER_OS" != Linux && "${DISTRIBUTION_SIGNED:-}" != 1 ]]; then
-            if [[ "$RUNNER_OS" != Windows || "$GITHUB_REF" != refs/tags/v1.20.4 ]]; then
+            if [[ "$RUNNER_OS" != Windows || ( "$GITHUB_REF" != refs/tags/v1.20.4 && "$GITHUB_REF" != refs/tags/v1.22.0 ) ]]; then
               echo "::error::Missing verified signature for $RUNNER_OS"; exit 1
             fi
-            echo "::warning::Windows v1.20.4 only: Authenticode pending identity validation"
+            echo "::warning::Windows $GITHUB_REF_NAME: approved unsigned distribution; Authenticode pending identity validation"
           fi
           shopt -s nullglob
           files=(release/*.exe release/*.dmg release/*.zip release/*.AppImage release/*.deb release/*.blockmap release/latest*.yml)

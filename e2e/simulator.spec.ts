@@ -492,3 +492,68 @@ test('Einzeldatei: das Spiel läuft von der Festplatte, ohne eine Anfrage nach d
   expect(asked.filter((u) => !u.startsWith('file:'))).toEqual([]);
   await ctx.close();
 });
+
+// Real mouse hit testing with transformed DOM, not selectOption()/scripted DOM change.
+async function laptopPoint(page: Page, selector: string): Promise<{x:number;y:number}> {
+  const app = page.frames().find(f=>f.url().includes('index.html'))!;
+  const pt = await app.locator(selector).first().evaluate(el=>{const r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}});
+  return page.evaluate(({x,y})=>{const frame=document.querySelector<HTMLIFrameElement>('.lap-app')!;const p=new DOMPoint(x,y,0,1).matrixTransform(new DOMMatrix(getComputedStyle(frame).transform));return {x:p.x/p.w,y:p.y/p.w}},pt);
+}
+test('Laptop: real pointer reaches scope selection', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1280,height:800},locale:'de-DE'}), page=await ctx.newPage();
+  await play(page,'first'); await sit(page,'shading');
+  await page.locator('.places button').filter({hasText:'LZ Scopes'}).click();await calm(page);
+  const app=page.frames().find(f=>f.url().includes('index.html'))!;
+  await app.waitForFunction(()=>document.querySelectorAll('canvas').length>1);
+  const selector='[data-scope="wf-luma"] .plead select';
+  await expect(app.locator(selector).first()).toBeVisible();
+  const pt=await laptopPoint(page,selector);
+  const hit=await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.tagName,pt);
+  console.log('Projected control top-level hit',hit,pt);
+  expect(hit).toBe('IFRAME');
+  await page.mouse.click(pt.x,pt.y);
+  expect(await app.locator(selector).first().evaluate(el=>document.activeElement===el)).toBe(true);
+  // The direct on-screen shortcuts live inside the real Scopes UI (not the game canvas).
+  const hist=await laptopPoint(page,'#sim-measure [data-measure="hist"]');
+  await page.mouse.click(hist.x,hist.y);
+  if(!await app.locator('[data-scope="hist"] .plead select').count()) await page.mouse.click(hist.x,hist.y);
+  await expect(app.locator('[data-scope="hist"] .plead select').first()).toBeVisible();
+  const wave=await laptopPoint(page,'#sim-measure [data-measure="wf-luma"]');await page.mouse.click(wave.x,wave.y);
+  await expect(app.locator(selector).first()).toBeVisible();
+  // Open the actual settings popover by pointer and operate a real range control.
+  const settings=`[data-scope="wf-luma"] .opts .pop:has(.psettings) > .pop-trigger`;
+  const gear=await laptopPoint(page,settings); await page.mouse.click(gear.x,gear.y);
+  await expect(app.locator('[popover]:popover-open')).toBeVisible();
+  const range='[popover]:popover-open input[type="range"]';
+  await expect(app.locator(range).first()).toBeVisible();
+  const r=await laptopPoint(page,range); await page.mouse.click(r.x,r.y);
+  const previous=await app.locator(range).first().inputValue(); await page.keyboard.press('ArrowRight');
+  await expect.poll(()=>app.locator(range).first().inputValue()).not.toBe(previous);
+  await page.keyboard.press('Escape'); await expect(app.locator('[popover]:popover-open')).toHaveCount(0);
+  await state(page,g=>g.player.station).toBe('laptop');
+  await page.keyboard.press('Escape'); await state(page,g=>g.player.station).toBeNull();
+  await expect(page.locator('canvas.view')).not.toHaveCSS('pointer-events','none');
+  await ctx.close();
+});
+
+
+test('Laptop: standard controller D-pad selects real scopes, B leaves seat', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1280,height:800},locale:'de-DE'});
+  await ctx.addInitScript(()=>{
+    const buttons=Array.from({length:17},()=>({pressed:false,touched:false,value:0}));
+    const host=window as unknown as {testPad:{buttons:typeof buttons}};host.testPad={buttons};
+    Object.defineProperty(navigator,'getGamepads',{value:()=>[{connected:true,mapping:'standard',axes:[0,0,0,0],buttons}]});
+  });
+  const page=await ctx.newPage();await play(page,'first');await sit(page,'shading');
+  await press(page,'rcp/iris:cam3');await state(page,g=>g.s.router.out.scope).toBe('cam3');
+  await page.locator('.places button').filter({hasText:'LZ Scopes'}).click();await calm(page);
+  const app=page.frames().find(f=>f.url().includes('index.html'))!;
+  await expect(app.locator('[data-scope="wf-luma"] .plead select').first()).toBeVisible();
+  async function tap(i:number){await page.evaluate(async i=>{const p=(window as unknown as {testPad:{buttons:{pressed:boolean;value:number}[]}}).testPad.buttons[i];p.pressed=true;p.value=1;await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));p.pressed=false;p.value=0;await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));},i)}
+  await tap(14);await expect(app.locator('[data-scope="hist"] .plead select').first()).toBeVisible();
+  await tap(15);await expect(app.locator('[data-scope="hist"] .plead select')).toHaveCount(0);
+  await tap(13);await tap(12);await expect(app.locator('[data-scope="wf-luma"] .plead select').first()).toBeVisible();
+  await state(page,g=>g.s.router.out.scope).toBe('cam3');
+  await tap(1);await state(page,g=>g.player.station).toBeNull();
+  await ctx.close();
+});

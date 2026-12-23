@@ -5,7 +5,7 @@
 import { CanvasTexture, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoBlending, PlaneGeometry, SRGBColorSpace, Vector3, Vector4, type Camera, type Raycaster, type Texture } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { ScopeType } from '../../graticule';
-import { SIM_QUERY, type AppToSim, type SimToApp } from '../../simFeed';
+import { SIM_QUERY, type AppToSim, type SimToApp, type LaptopMeasureScope } from '../../simFeed';
 import { t } from '../../i18n';
 import { h } from '../../ui/dom';
 import { DEVICE_AT, type Hit, type LaptopPart, type Touchable } from '../contract';
@@ -104,6 +104,7 @@ export function createLaptop({ app, env = null }: LaptopOptions): LaptopPart {
       if (css && css !== last) { frame.style.transform = css; last = css; }
     },
     focus(on) { sitting = on; frame.tabIndex = on ? 0 : -1; if (on) frame.focus({ preventScroll: true }); else if (document.activeElement === frame) frame.blur(); },
+    measure(scope: LaptopMeasureScope) { if (state === 'ready' && sitting) send({ lz: 'measure', scope }); },
     preset({ scopes, area = null }) {
       want = { lz: 'view', scopes: scopes.filter((s) => s !== 'falsecolor').map((s) => SCOPE[s as keyof typeof SCOPE]), falseColor: scopes.includes('falsecolor'), roi: area };
       if (state === 'ready') send(want);

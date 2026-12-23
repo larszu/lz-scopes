@@ -9,6 +9,7 @@
 
 import type { Camera, Group, Object3D, Raycaster, Texture, Vector3 } from 'three';
 import type { Bias, CameraId, Controls, Light } from './camera';
+import type { LaptopMeasureScope } from '../simFeed';
 
 export const FLOOR = -78;
 export const DESK = -4;
@@ -293,6 +294,8 @@ export interface LaptopPart extends Part {
   place(camera: Camera, width: number, height: number): void;
   /** true = the pointer works in LZ Scopes (the player sits at the laptop) */
   focus(on: boolean): void;
+  /** Controller shortcut changes a visible measurement pane on the real scopes display. */
+  measure(scope: LaptopMeasureScope): void;
   /** which scopes a mission opens and which part of the picture they measure */
   preset(p: { scopes: readonly ('waveform' | 'parade' | 'vectorscope' | 'falsecolor' | 'histogram')[]; area?: Rect | null }): void;
   readonly state: 'loading' | 'ready' | 'failed';

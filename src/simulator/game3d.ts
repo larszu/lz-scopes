@@ -5,6 +5,7 @@ import { Color, HemisphereLight, Mesh, NeutralToneMapping, PMREMGenerator, Persp
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { t, type Key } from '../i18n';
 import { h } from '../ui/dom';
+import type { LaptopMeasureScope } from '../simFeed';
 import { dimDecor, plainLight } from './plain';
 import { CAMS, CREW_AT, FLOOR, LAYER, STATIONS, plugOf, type AreaId, type Block, type CamId, type Footage, type Hit, type MissionCard, type MissionRun, type Speaker, type StationId, type Store, type Touchable, type V3 } from './contract';
 import { createDevices } from './devices';
@@ -162,7 +163,13 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   function gamepad(dt: number): Wish {
     const g = navigator.getGamepads?.().find((x) => x?.connected && x.mapping === 'standard'), z = (v: number) => (Math.abs(v) < 0.16 ? 0 : v), wish: Wish = { side: 0, ahead: 0, run: false, crouch: false }; if (!g) return wish;
     const was = pad.buttons, hit = (i: number) => g.buttons[i]?.pressed && !was[i]; pad.buttons = g.buttons.map((b) => b.pressed);
-    if (hud.open) { if (hit(0)) hud.confirm(); return wish; } if (station === 'laptop') { if (hit(1)) stand(); return wish; }
+    if (hud.open) { if (hit(0)) hud.confirm(); return wish; }
+    if (station === 'laptop') {
+      if (hit(1)) { stand(); return wish; }
+      const shortcuts: [number, LaptopMeasureScope][] = [[12, 'wf-luma'], [15, 'parade'], [13, 'vector'], [14, 'hist']];
+      const selected = shortcuts.find(([b]) => hit(b)); if (selected) laptop.measure(selected[1]);
+      return wish;
+    }
     if (hit(0)) use(); if (hit(1)) stand(); if (hit(2)) hint(); if (hit(3)) { third = !third; fly(0.3); } if (hit(9)) hud.pause(now?.title ?? k('pause')); for (const [b, n] of [[12, 1], [15, 2], [13, 3], [14, 4]]) if (station && hit(b)) camKey(n);
     if (station) { const v = z(g.axes[1]); if (station !== 'mixer' && v) { pad.y += -v * dt * 50; const n = Math.trunc(pad.y); if (n) { pad.y -= n; const p = devices.touch.find((x) => x.id === 'rcp'); p?.step(`iris:${s.hand}`, n); } } return wish; }
     turn(z(g.axes[2]) * dt * 1100, z(g.axes[3]) * dt * 900); wish.side = z(g.axes[0]); wish.ahead = -z(g.axes[1]); wish.run = !!g.buttons[10]?.pressed || (g.buttons[7]?.value ?? 0) > 0.4; wish.crouch = !!g.buttons[4]?.pressed; return wish;

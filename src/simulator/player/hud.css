@@ -62,3 +62,6 @@
 /* Mixer/router legends stay in the top HUD margin instead of following the pointer over keys. */
 .g3 .ttip.panel-label{left:50%;top:8px;transform:translateX(-50%);max-width:42vw;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:900px){.g3 .ttip.panel-label{font-size:12px;max-width:34vw}}
+
+.g3 .lap-layout{position:absolute;left:28px;bottom:28px;display:flex;gap:6px;align-items:center;padding:6px;border-radius:12px;background:rgba(12,14,17,.8);color:#e7ebef;pointer-events:auto;font:600 13px/1 var(--font,system-ui)}.g3 .lap-layout[hidden]{display:none}.g3 .lap-layout span{padding:0 6px}.g3 .lap-layout button{border:0;border-radius:8px;min-height:44px;min-width:44px;padding:8px 12px;background:#282c32;color:#fff;cursor:pointer;font:inherit}.g3 .lap-layout button:disabled{opacity:.35;cursor:default}.g3 .lap-layout button[aria-pressed=true]{background:#e8ebee;color:#111418}@media(max-width:1000px){.g3 .lap-layout{left:12px;bottom:84px}}
+.g3.at-laptop .say{left:28px;right:28px;bottom:94px;max-width:none;width:auto;transform:none;text-align:center}@media(max-width:1000px){.g3.at-laptop .say{bottom:150px}}@media(max-width:760px){.g3 .lap-layout{bottom:154px;max-width:calc(100% - 24px);box-sizing:border-box;flex-wrap:wrap}.g3.at-laptop .say{left:14px;right:14px;bottom:220px;font-size:17px}}

@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
 import { inSimulator, laptopMeasurementPanel, laptopStorage, stayHome } from '../src/simFeed';
+import { DEVICE_AT, DESKS, STATIONS } from '../src/simulator/contract';
+import { laptopView, laptopX, LAPTOP_MIN_X, LAPTOP_MAX_X } from '../src/simulator/laptop/layout';
 import { cssMatrix, screenMatrix } from '../src/simulator/laptop';
 
 describe('memory of the laptop', () => {
@@ -60,5 +62,23 @@ describe('laptop gamepad measurement target', () => {
   it('keeps one picture when all visible panes are picture, rejects missing indices', () => {
     expect(laptopMeasurementPanel([{ scope: 'picture' }, { scope: 'picture' }], [0, 1])).toBe(1);
     expect(laptopMeasurementPanel(panels, [99, -1, 0])).toBeUndefined();
+  });
+});
+
+describe('laptop desk movement', () => {
+  it('limits the laptop footprint to a clear strip of the shading desk', () => {
+    // The full rotated footprint stays outside the camera panel and paper stack,
+    // within the tabletop, and away from lamp at [54,64] and cup at [128,76].
+    const {w,d,yaw,p}=DEVICE_AT.laptop;
+    const halfX=(Math.abs(Math.cos(yaw))*w+Math.abs(Math.sin(yaw))*d)/2;
+    const halfZ=(Math.abs(Math.sin(yaw))*w+Math.abs(Math.cos(yaw))*d)/2;
+    expect(LAPTOP_MIN_X-halfX).toBeGreaterThan(43); // paper and RCP far edge
+    expect(LAPTOP_MAX_X+halfX).toBeLessThan(123.8); // cup left edge
+    expect(p[2]-halfZ).toBeGreaterThan(68.2); // lamp base back edge
+    expect(p[2]+halfZ).toBeLessThan(DESKS.shading.z[1]);
+    expect(laptopX(-1000)).toBe(LAPTOP_MIN_X);expect(laptopX(1000)).toBe(LAPTOP_MAX_X);
+    expect(laptopView(p[0],false).eye).toEqual(STATIONS.laptop.eye);
+    expect(laptopView(LAPTOP_MAX_X,false).eye[0]-STATIONS.laptop.eye[0]).toBe(16);
+    expect(laptopView(LAPTOP_MAX_X,true).eye[2]).toBeGreaterThan(STATIONS.laptop.eye[2]);
   });
 });

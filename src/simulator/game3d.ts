@@ -14,6 +14,7 @@ import { connect } from './devices/router';
 import { createFeeds, screenMaterial, type Concert } from './feeds';
 import { clipped, level } from './judge';
 import { createLaptop, type LaptopOptions } from './laptop';
+import { laptopView, laptopX, LAPTOP_STEP } from './laptop/layout';
 import { cards, freePractice, newGame, startMission, type Results, type Stars } from './missions';
 import { createPeople } from './people';
 import { createHud } from './player/hud';
@@ -41,7 +42,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const scene = new Scene(), cam = new PerspectiveCamera(58, 1, 3, 3200), env = opt.light ? null : new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.background = new Color(0x020203); cam.layers.enable(LAYER.studio);
   const sound = createSound(); sound.muted = saved.muted; const s = newGame(), store: Store = { s, changed: (what, detail) => changed(what, detail) };
   const laptop = createLaptop({ app: opt.app, env }), hud = createHud(canvas, laptop.layer, {
-    start: (id) => begin(id), go: () => { hud.close(); capture(); }, resume: () => { hud.close(); if (!station) capture(); }, menu: () => menu(), hint: () => hint(), place: (id) => sit(id), stand: () => stand(), use: () => use(),
+    start: (id) => begin(id), go: () => { hud.close(); capture(); }, resume: () => { hud.close(); if (!station) capture(); }, menu: () => menu(), hint: () => hint(), place: (id) => sit(id), stand: () => stand(), use: () => use(), laptopMove: (dir) => moveLaptop(dir), laptopTogether: () => toggleTogether(),
     who: (f) => { saved.female = f; save(); body(); menu(); }, mute: (on) => { saved.muted = sound.muted = on; save(); menu(); }, flat: () => opt.flat(),
   }, opt.appUrl);
   host.replaceChildren(hud.el); hud.loading(0.05);
@@ -70,9 +71,21 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const va = new Vector3(), aimCam = new PerspectiveCamera(), mouse = new Vector2(), ray = new Raycaster(); ray.layers.enable(LAYER.studio);
   const keys = new Set<string>(), pad = { x: 0, y: 0, buttons: [] as boolean[] }; let held: Hit | null = null, over: Hit | null = null, captured = false, noLock = false;
   function capture() { sound.start(); if (!matchMedia('(pointer:coarse)').matches) void Promise.resolve(canvas.requestPointerLock ? canvas.requestPointerLock() : Promise.reject(new Error('no pointer lock'))).then(() => { if (document.pointerLockElement) noLock = false; }, () => { noLock = true; }); canvas.focus({ preventScroll: true }); }
+  let together = false;
+  function updateLaptopLayout() { hud.laptopLayout(laptop.root.position.x, together); }
+  function moveLaptop(dir: number) {
+    if (station !== 'laptop' || hud.open) return;
+    const x = laptopX(laptop.root.position.x + Math.sign(dir) * LAPTOP_STEP);
+    if (x === laptop.root.position.x) return;
+    laptop.root.position.x = x; fly(0.35); updateLaptopLayout();
+  }
+  function toggleTogether() {
+    if (station !== 'laptop' || hud.open) return;
+    together = !together; fly(0.45); updateLaptopLayout();
+  }
   function sit(id: StationId) {
     hud.tip(null); hover(null); // the control under the pointer stays behind
-    if (held) { held.part.up(held.key); held = null; } if (station === id) return; station = id; fly(id === 'wall' ? 0.8 : 0.6); regie.seat(id); document.exitPointerLock?.(); hud.seated(id); hud.prompt('E', null); hud.mark(null); sound.play('open'); laptop.focus(id === 'laptop'); hover(null);
+    if (held) { held.part.up(held.key); held = null; } if (station === id) return; station = id; fly(id === 'wall' ? 0.8 : 0.6); regie.seat(id); document.exitPointerLock?.(); hud.seated(id); updateLaptopLayout(); hud.prompt('E', null); hud.mark(null); sound.play('open'); laptop.focus(id === 'laptop'); hover(null);
     const b = STATIONS[id].body; w = { ...walkerAt(b.p[0], b.p[2], b.yaw) };
   }
   function stand() {
@@ -195,7 +208,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   let arm = reach;
   function eye(dt: number) {
     if (hud.open === 'menu') { const a = clock * 0.06; goal.p.set(120 + 60 * Math.sin(a), 70, 262 - 20 * Math.cos(a)); aimCam.position.copy(goal.p); aimCam.lookAt(-30, 20, -200); goal.q.copy(aimCam.quaternion); goal.fov = 56; }
-    else if (station) { const st = STATIONS[station], [ex, ey, ez] = st.eye; goal.p.set(ex, ey, ez); aimCam.position.copy(goal.p); aimCam.lookAt(st.at[0] + (station === 'laptop' ? 0 : mouse.x * 9), st.at[1] + (station === 'laptop' ? 0 : mouse.y * 6), st.at[2]); goal.q.copy(aimCam.quaternion); goal.fov = st.fov * (cam.aspect < 1.5 ? 1.5 / Math.max(0.7, cam.aspect) : 1); }
+    else if (station) { const st = station === 'laptop' ? laptopView(laptop.root.position.x, together) : STATIONS[station], [ex, ey, ez] = st.eye; goal.p.set(ex, ey, ez); aimCam.position.copy(goal.p); aimCam.lookAt(st.at[0] + (station === 'laptop' ? 0 : mouse.x * 9), st.at[1] + (station === 'laptop' ? 0 : mouse.y * 6), st.at[2]); goal.q.copy(aimCam.quaternion); goal.fov = st.fov * (cam.aspect < 1.5 ? 1.5 / Math.max(0.7, cam.aspect) : 1); }
     else {
       const d = lookDir(yaw, pitch), high = FLOOR + EYES - 62 * w.crouch; aimCam.rotation.set(pitch, yaw, 0, 'YXZ'); goal.q.copy(aimCam.quaternion); goal.fov = third ? 58 : 66;
       if (!third) goal.p.set(w.x - Math.sin(w.yaw) * 9, high, w.z - Math.cos(w.yaw) * 9);

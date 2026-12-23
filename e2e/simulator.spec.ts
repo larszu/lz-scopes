@@ -39,7 +39,9 @@ test('Simulator directly accessible from the main Scopes window', async ({ brows
   await simulator.close();
   await page.setViewportSize({ width: 900, height: 700 });
   await expect(button).toBeHidden();
-  if (!await page.locator('#simulator-side').isVisible()) await page.locator('#toggle-side').click();
+  // Wait for the responsive matchMedia listener to close the drawer after resize.
+  await expect(page.locator('#simulator-side')).toBeHidden();
+  await page.locator('#toggle-side').click();
   await expect(page.locator('#simulator-side')).toBeVisible();
   await ctx.close();
 });
@@ -228,12 +230,15 @@ type Station = 'shading' | 'mixer' | 'router' | 'laptop' | 'wall';
 interface Game {
   s: { mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number } }> };
   cam: { position: { clone(): Point; toArray(): number[] }; quaternion: { toArray(): number[] } };
+  laptop: { root: { position: { x:number; y:number; z:number } } };
+  regie: { screens: { shading: { position: { clone(): WorldPoint }; localToWorld(p: WorldPoint): WorldPoint } } };
   devices: { keyPosition(key: string, to: Point): Point | null };
   player: { w: { x: number; z: number }; station: Station | null; third: boolean; travelling: boolean; me: { root: { visible: boolean }; headHidden: boolean } };
-  hud: { open: string | null };
+  hud: { open: string | null; say(who:string,text:string):void };
   begin(id: string): void; sit(id: Station): void; stand(): void; put(x: number, z: number, yaw?: number): void;
 }
 interface Point { x: number; y: number; project(cam: unknown): Point }
+interface WorldPoint extends Point { z: number; set(x: number,y: number,z: number): WorldPoint }
 declare global { interface Window { game?: Game } }
 
 /** Opens the game and starts a mission; the briefing is left with its button. */
@@ -517,4 +522,42 @@ test('Laptop: standard controller D-pad selects real scopes, B leaves seat', asy
   await state(page,g=>g.s.router.out.scope).toBe('cam3');
   await tap(1);await state(page,g=>g.player.station).toBeNull();
   await ctx.close();
+});
+
+
+test('Laptop can move physically on desk and show the actual picture monitor beside working scopes', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1440,height:900},locale:'de-DE'}), page=await ctx.newPage();
+  await play(page,'first'); await sit(page,'shading');
+  await press(page,'rcp/iris:cam3'); await state(page,g=>g.s.router.out.scope).toBe('cam3');
+  await page.locator('.places button').filter({hasText:'LZ Scopes'}).click();await calm(page);
+  const app=page.frames().find(f=>f.url().includes('index.html'))!;
+  await app.waitForFunction(()=>document.querySelectorAll('canvas').length>1);
+  const left=page.getByRole('button',{name:'Laptop nach links verschieben'}), right=page.getByRole('button',{name:'Laptop nach rechts verschieben'});
+  await state(page,g=>g.laptop.root.position.x).toBe(84);
+  await left.click();await left.click();await calm(page);
+  await state(page,g=>g.laptop.root.position.x).toBe(68);await expect(left).toBeDisabled();
+  for(let n=0;n<4;n++)await right.click(); await calm(page);
+  await state(page,g=>g.laptop.root.position.x).toBe(100);await expect(right).toBeDisabled();
+  await left.click();await left.click();await calm(page);
+  const together=page.getByRole('button',{name:'Bild + Scopes'});
+  await together.click();await calm(page);await expect(together).toHaveAttribute('aria-pressed','true');
+  const bounds=await page.evaluate(()=>{
+    const g=window.game!, screen=g.regie.screens.shading, frame=document.querySelector<HTMLIFrameElement>('.lap-app')!;
+    const points=[[-30,-16.875],[30,-16.875],[-30,16.875],[30,16.875]].map(([x,y])=>screen.localToWorld(screen.position.clone().set(x,y,0)).project(g.cam));
+    const picture={left:Math.min(...points.map(p=>(p.x+1)*innerWidth/2)),right:Math.max(...points.map(p=>(p.x+1)*innerWidth/2)),top:Math.min(...points.map(p=>(1-p.y)*innerHeight/2)),bottom:Math.max(...points.map(p=>(1-p.y)*innerHeight/2))};
+    const f=frame.getBoundingClientRect();return {picture,scopes:{left:f.left,right:f.right,top:f.top,bottom:f.bottom},width:innerWidth,height:innerHeight};
+  });
+  for(const b of [bounds.picture,bounds.scopes]){expect(b.left).toBeGreaterThan(0);expect(b.right).toBeLessThan(bounds.width);expect(b.top).toBeGreaterThan(0);expect(b.bottom).toBeLessThan(bounds.height);}
+  expect(bounds.picture.right).toBeLessThan(bounds.scopes.left);
+  await page.screenshot({path:join(SHOTS,'game-laptop-together.png')});
+  await page.evaluate(()=>window.game!.hud.say('Regie','Bitte Kamera 3 abgleichen.'));
+  const caption=(await page.locator('.say.on').boundingBox())!, move=(await page.locator('.lap-layout').boundingBox())!;
+  expect(caption.y+caption.height).toBeLessThan(move.y);
+  const hist=await laptopPoint(page,'#sim-measure [data-measure="hist"]');
+  expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.tagName,hist)).toBe('IFRAME'); await page.mouse.click(hist.x,hist.y);
+  await expect(app.locator('[data-scope="hist"] .plead select').first()).toBeVisible();
+  await state(page,g=>g.s.router.out.scope).toBe('cam3');
+  await together.click();await calm(page);await expect(together).toHaveAttribute('aria-pressed','false');
+  await page.getByRole('button',{name:'Aufstehen'}).click();await state(page,g=>g.player.station).toBeNull();
+  await expect(left).toBeHidden();await ctx.close();
 });

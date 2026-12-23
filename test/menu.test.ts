@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildMenu, dispatch, type MenuActions, type MenuState } from '../src/menu/appMenu';
+import { buildMenu, dispatch, openSimulator, type MenuActions, type MenuState } from '../src/menu/appMenu';
 import { commandIds, formatAccel, forPage, registersNatively } from '../src/menu/model';
 import { SHORTCUTS } from '../src/menu/shortcuts';
 import { setLang } from '../src/i18n';
@@ -39,6 +39,19 @@ describe('application menu (#53)', () => {
       expect(calls.some((c) => c.startsWith('other(')), id).toBe(false);
     }
     vi.unstubAllGlobals();
+  });
+
+  it('direct simulator control and help command open the same page', () => {
+    const open = vi.fn();
+    vi.stubGlobal('window', { open });
+    try {
+      openSimulator();
+      dispatch('simulator', {} as MenuActions);
+      expect(open.mock.calls).toEqual([
+        ['./simulator.html', '_blank', 'noopener'],
+        ['./simulator.html', '_blank', 'noopener'],
+      ]);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('Settings opens with Cmd/Ctrl+, and shows the shortcut per platform', () => {

@@ -91,7 +91,7 @@ import { attachResolvePlayback, isLocalHost, routeText } from './resolvePlayback
 import { openManual } from './manual';
 import { Source, type AudioInput, type AudioStreamInfo, type SourceKind, type SourceSettings } from './sources';
 import { bridgeFfmpegText, fetchBridgeHealth, formatsLine, pushFfmpegText, sourceFfmpegText, type BridgeHealth } from './ffmpegInfo';
-import { SOURCE_ITEMS, mountMenu, refreshMenu, registerMenuCommand, type MenuActions, type MenuState } from './menu/appMenu';
+import { SOURCE_ITEMS, mountMenu, refreshMenu, registerMenuCommand, openSimulator, type MenuActions, type MenuState } from './menu/appMenu';
 import { openSettings, refreshSettings, registerSettingsSection } from './menu/settings';
 import { initPlayback, onPlaybackMessage, openRecordingsDialog, playbackBar, sourceGone, transport as playbackTransport } from './record/playback';
 import { freezeMoment } from './record/sync';
@@ -257,6 +257,7 @@ const side = h('aside', { class: 'side', id: 'side' },
   // scrolled out of sight below two expanded cards)
   h('div', { class: 'add-group found', id: 'found', hidden: true }),
   h('div', { class: 'add', id: 'add' }),
+  button(t('menu.simulator'), openSimulator, { attrs: { id: 'simulator-side' } }),
   h('input', { type: 'search', class: 'src-search', id: 'source-search', hidden: true, placeholder: t('main.src.search'), 'aria-label': t('main.src.search'), autocomplete: 'off', oninput: (e: Event) => { srcFilter = (e.target as HTMLInputElement).value; renderSources(); } }),
   h('div', { id: 'source-list' }),
   h('div', { class: 'resolve-live', id: 'resolve-live', hidden: true }));
@@ -274,7 +275,8 @@ app.replaceChildren(
       sideToggle,
       h('div', { class: 'group', id: 'layouts' }),
       h('div', { class: 'group', id: 'globals' }),
-      moreMenu),
+      moreMenu,
+      button(t('menu.simulatorShort'), openSimulator, { title: t('menu.simulator'), attrs: { id: 'simulator-btn', 'aria-label': t('menu.simulator') } })),
     h('div', { class: 'spacer' }),
     h('span', { class: 'fps', id: 'fps', title: t('main.fpsTitle') }),
     gpuWarn,

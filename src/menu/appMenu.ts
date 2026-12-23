@@ -198,6 +198,9 @@ export const URLS: Record<string, string> = {
 };
 
 /** Run a command id from the page or the native menu. */
+/** Shared entry point; the desktop opens the simulator in its own window. */
+export function openSimulator() { window.open('./simulator.html', '_blank', 'noopener'); }
+
 export function dispatch(id: string, a: MenuActions) {
   const [cmd, arg] = [id.split(':')[0], id.slice(id.indexOf(':') + 1)];
   const has = id.includes(':');
@@ -224,7 +227,7 @@ export function dispatch(id: string, a: MenuActions) {
     case 'help': return a.help?.();
     case 'open': { const u = URLS[arg]; if (u) window.open(u, '_blank', 'noopener'); return; }
     // own page next to the app (simulator.html); the desktop app opens it in a window of its own
-    case 'simulator': window.open('./simulator.html', '_blank', 'noopener'); return;
+    case 'simulator': openSimulator(); return;
     case 'manual': return a.manual?.(arg === 'en' ? 'en' : 'de');
   }
   a.other?.(id);

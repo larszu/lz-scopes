@@ -844,3 +844,8 @@ dialog.cameras .cam-row { gap: 8px; padding-block: 12px; }
 .tablet-share .tablet-url { margin: 0; overflow-wrap: anywhere; }
 .tablet-share .tablet-code b { font-size: 1.5rem; font-variant-numeric: tabular-nums; letter-spacing: .12em; }
 .tablet-share .row { align-items: center; gap: 8px; }
+
+/* Direct simulator entry without crowding the monitoring header on smaller screens. */
+#simulator-btn { display: none; }
+@container bar (min-width: 1440px) { #simulator-btn { display: inline-flex; } }
+#simulator-side { width: 100%; margin-bottom: 6px; }

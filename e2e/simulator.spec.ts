@@ -26,6 +26,24 @@ test.afterAll(() => { bridge?.kill(); rmSync(config, { recursive: true, force: t
 const verdict = (page: Page) => page.locator('.verdict > b');
 const act = (page: Page, name: string) => page.locator(`[data-act="${name}"]`).click();
 
+test('Simulator directly accessible from the main Scopes window', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, locale: 'de-DE' });
+  const page = await ctx.newPage();
+  await page.goto(base);
+  const button = page.locator('#simulator-btn');
+  await expect(button).toBeVisible();
+  const popup = page.waitForEvent('popup');
+  await button.click();
+  const simulator = await popup;
+  await expect(simulator).toHaveURL(/simulator\.html/);
+  await simulator.close();
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect(button).toBeHidden();
+  if (!await page.locator('#simulator-side').isVisible()) await page.locator('#toggle-side').click();
+  await expect(page.locator('#simulator-side')).toBeVisible();
+  await ctx.close();
+});
+
 test('Aufgabe 1 mit der Tastatur lösen, Fortschritt bleibt', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
   const page = await ctx.newPage();
@@ -211,9 +229,9 @@ interface Game {
   s: { mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number } }> };
   cam: { position: { clone(): Point; toArray(): number[] }; quaternion: { toArray(): number[] } };
   devices: { keyPosition(key: string, to: Point): Point | null };
-  player: { w: { x: number; z: number }; station: Station | null; third: boolean };
+  player: { w: { x: number; z: number }; station: Station | null; third: boolean; travelling: boolean; me: { root: { visible: boolean }; headHidden: boolean } };
   hud: { open: string | null };
-  begin(id: string): void; sit(id: Station): void; stand(): void;
+  begin(id: string): void; sit(id: Station): void; stand(): void; put(x: number, z: number, yaw?: number): void;
 }
 interface Point { x: number; y: number; project(cam: unknown): Point }
 declare global { interface Window { game?: Game } }
@@ -280,6 +298,8 @@ test('Spiel: Bildmischer schneidet und blendet', async ({ browser }) => {
   page.on('pageerror', (e) => errors.push(e.message));
   await play(page, 'mixer'); await sit(page, 'mixer');
   const was = await page.evaluate(() => window.game!.s.mixer.pgm);
+  await aim(page, 'mixer/pvw:cam2');
+  await expect(page.locator('.ttip')).toHaveClass(/panel-label/);
   await press(page, 'mixer/pvw:cam2');
   await state(page, (g) => g.s.mixer.pvw).toBe('cam2');
   await press(page, 'mixer/fn:cut');
@@ -297,6 +317,8 @@ test('Spiel: die Kreuzschiene schaltet erst mit TAKE', async ({ browser }) => {
   page.on('pageerror', (e) => errors.push(e.message));
   await play(page, 'router'); await sit(page, 'router');
   const led = await page.evaluate(() => window.game!.s.router.out.led);
+  await aim(page, 'router/out:led');
+  await expect(page.locator('.ttip')).toHaveClass(/panel-label/);
   await press(page, 'router/out:led'); await press(page, 'router/in:cam4');
   expect(await page.evaluate(() => window.game!.s.router.out.led)).toBe(led);
   await press(page, 'router/take');
@@ -346,6 +368,37 @@ test('Spiel: laufen, Ansicht wechseln, Pause hält an, zurück ins Menü', async
   await page.keyboard.down('w'); await page.waitForTimeout(700); await page.keyboard.up('w');
   expect(await spot()).toEqual(held);
   expect(errors).toEqual([]);
+  await ctx.close();
+});
+
+test('Spiel: E im Third-Person-Modus – keine kopflose Figur beim Hinsetzen und Aufstehen', async ({ browser }) => {
+  const ctx = await browser.newContext(small), page = await ctx.newPage();
+  await play(page, 'first');
+  await page.evaluate(() => window.game!.put(0, 245, 0));
+  await calm(page);
+  await state(page, (g) => [g.player.third, g.player.me.headHidden]).toEqual([true, false]);
+  const watch = () => page.evaluate(() => new Promise<{ travelling: boolean; visible: boolean; headHidden: boolean }[]>((resolve) => {
+    const frames: { travelling: boolean; visible: boolean; headHidden: boolean }[] = [];
+    function sample() {
+      const p = window.game!.player;
+      frames.push({ travelling: p.travelling, visible: p.me.root.visible, headHidden: p.me.headHidden });
+      if (frames.length > 200 || (frames.some((f) => f.travelling) && !p.travelling)) resolve(frames);
+      else requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+  }));
+  const sitting = watch(); await page.keyboard.press('e');
+  await state(page, (g) => g.player.station).toBe('shading');
+  const sitFrames = await sitting;
+  expect(sitFrames.some((f) => f.travelling && f.visible && !f.headHidden)).toBe(true);
+  expect(sitFrames.filter((f) => f.travelling && f.visible && f.headHidden)).toEqual([]);
+  await state(page, (g) => [g.player.travelling, g.player.me.headHidden]).toEqual([false, true]);
+  const standing = watch(); await page.keyboard.press('e');
+  await state(page, (g) => g.player.station).toBeNull();
+  const standFrames = await standing;
+  expect(standFrames.some((f) => f.travelling && f.visible && !f.headHidden)).toBe(true);
+  expect(standFrames.filter((f) => f.travelling && f.visible && f.headHidden)).toEqual([]);
+  await state(page, (g) => [g.player.third, g.player.travelling, g.player.me.headHidden]).toEqual([true, false, false]);
   await ctx.close();
 });
 

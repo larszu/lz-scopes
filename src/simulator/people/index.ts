@@ -73,8 +73,9 @@ class Figure implements Person {
   speaking(on: boolean) { this.wantTalk = on; }
   reach(side: 'l' | 'r', p: V3 | null) { const h = this.hands[side]; h.want = p ? (h.want ?? new Vector3()).set(p[0], p[1], p[2]) : null; }
   /** Without head, for the view out of the own eyes. */
-  headless(on: boolean) { if (on === this.noHead) return; this.noHead = on; const l = this.mesh.material as MeshStandardMaterial[]; this.full ??= l; this.mesh.material = on ? this.full.map((m, i) => { if (!/head|hair|opacity|glasses/.test(DATA.people[this.role].groups[i][0])) return m; const c = m.clone(); c.visible = false; return c; }) : this.full; this.mesh.castShadow = !on; }
-  private noHead = false; private full: MeshStandardMaterial[] | null = null;
+  headless(on: boolean) { if (on === this.noHead) return; this.noHead = on; this.full ??= this.mesh.material as MeshStandardMaterial[]; if (on) this.withoutHead ??= this.full.map((m, i) => { if (!/head|hair|opacity|glasses/.test(DATA.people[this.role].groups[i][0])) return m; const c = m.clone(); c.visible = false; return c; }); this.mesh.material = on ? this.withoutHead! : this.full; this.mesh.castShadow = !on; }
+  get headHidden() { return this.noHead; }
+  private noHead = false; private full: MeshStandardMaterial[] | null = null; private withoutHead: MeshStandardMaterial[] | null = null;
   layers(mask: number) { this.root.traverse((o) => { o.layers.mask = mask; }); }
 
   update(dt: number) {
@@ -160,7 +161,7 @@ class Figure implements Person {
   }
   /** Place of a bone in the world, for things that are held. */
   joint(n: 'handL' | 'handR' | 'head' | 'footL' | 'footR', out: Vector3) { return this.bones[{ handL: B.l.hand, handR: B.r.hand, head: B.head, footL: B.l.foot, footR: B.r.foot }[n]].getWorldPosition(out); }
-  dispose() { this.skeleton.dispose(); this.blob.geometry.dispose(); (this.blob.material as MeshBasicMaterial).dispose(); this.root.removeFromParent(); }
+  dispose() { this.skeleton.dispose(); this.withoutHead?.forEach((m, i) => { if (m !== this.full?.[i]) m.dispose(); }); this.blob.geometry.dispose(); (this.blob.material as MeshBasicMaterial).dispose(); this.root.removeFromParent(); }
 }
 export type { Figure };
 

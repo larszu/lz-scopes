@@ -65,6 +65,7 @@ import { services as st2110Services, startSt2110 } from './st2110stream.mjs';
 import { AutoCapture } from './autocapture.mjs';
 import { OpsConfig, parseRtpWatch } from './opsConfig.mjs';
 import { TrapSender } from './snmp.mjs';
+import { groupArgs, pickGroup, soundTracks, trackGroups } from './tracks.mjs';
 import { parseDolbyEUrl, startDolbyE } from './dolbye.mjs';
 import { savedPath, writeSaved } from './pcap.mjs';
 import { St2110Service } from './st2110/service.mjs';
@@ -369,6 +370,9 @@ async function probe(url, transport, device = {}) {
         const au = streams.find((x) => x.codec_type === 'audio' && Number(x.channels) > 0);
         if (!s && !au) throw err.trim() ? new Error(err.trim()) : new BridgeError('ffprobe.exit', `ffprobe exited with ${code}`, { code });
         const audio = au ? { codec: au.codec_name, sampleRate: Number(au.sample_rate), channels: Number(au.channels), layout: au.channel_layout ?? '' } : null;
+        // several sound tracks of a file (server/tracks.mjs, #362)
+        const tracks = mediaFile(url) ? soundTracks(streams) : [];
+        if (audio && tracks.length > 1) audio.groups = trackGroups(tracks);
         if (!s) return ok({ width: 0, height: 0, fps: 0, audio });
         const rate = (r) => { const [n, d] = String(r ?? '0/1').split('/').map(Number); return d ? n / d : 0; };
         // start time code of the container (MOV tmcd, MXF …): stream tag of the video, any stream, or the format
@@ -443,16 +447,17 @@ export function outputSize(w, h, maxWidth) {
  * `pts: true` (protocol 2): showinfo/ashowinfo print the presentation timestamps on stderr
  * (parsed by PtsTracker); needs `-loglevel info`. Not in 'split' mode: two ffmpeg
  * processes open two sessions whose timestamps cannot be compared.
+ * `tracks`: the group of sound tracks to measure (server/tracks.mjs), otherwise the first track.
  * `clip` (transport on the file path, server/clip.mjs): `{ pos, rate, frames }` – where the
  * decoder starts, how fast it reads, and `frames: 1` for the single picture of a pause.
  */
-export function ffmpegArgs({ url, transport = 'tcp', vf = '', depth = 8, video = true, audio = 'none', pts = false, device = {}, pixFmt = '', log = 'error', codec = 'raw', gop = 50, ownInput = null, extra = [], clip = null }) {
+export function ffmpegArgs({ url, transport = 'tcp', vf = '', depth = 8, video = true, audio = 'none', pts = false, device = {}, pixFmt = '', log = 'error', codec = 'raw', gop = 50, ownInput = null, extra = [], clip = null, tracks = null }) {
   const test = url in TEST_PATTERNS;
   const withPts = pts && audio !== 'split';
   // time code (#28) and PTS (#24) both read showinfo output; level+info keeps the error lines recognisable
   const level = log !== 'error' ? log : withPts ? 'info' : 'error';
   const head = ['-hide_banner', '-loglevel', level, '-nostdin', ...(level === 'error' ? [] : ['-nostats'])];
-  const pcm = (map, target) => ['-map', map, '-vn', '-sn', '-dn', ...(withPts ? ['-af', 'ashowinfo'] : []), '-c:a', 'pcm_f32le', '-f', 'f32le', target];
+  const pcm = (map, target) => [...(tracks ? groupArgs(tracks, withPts) : ['-map', map]), '-vn', '-sn', '-dn', ...(withPts && !(tracks?.tracks.length > 1) ? ['-af', 'ashowinfo'] : []), '-c:a', 'pcm_f32le', '-f', 'f32le', target];
   // PTS need a showinfo at the end of the chain (after fps=); the time-code showinfo at the start serves when nothing drops frames
   const needShowinfo = withPts && !(/^showinfo=/.test(vf) && !/(^|,)fps=/.test(vf));
   const vfPts = needShowinfo ? `${vf},showinfo=checksum=0` : vf;
@@ -657,7 +662,9 @@ async function startStream(ws, params) {
   if (ws.readyState !== ws.OPEN) return;
   // a still carries no frame rate of its own: ffmpeg repeats it at STILL_FPS (server/media.mjs)
   if (mediaFile(url)?.still) info = { ...info, fps: STILL_FPS };
-  const audioInfo = wantAudio && info.audio?.sampleRate && info.audio?.channels ? info.audio : null;
+  const trackGroup = info.audio?.groups ? pickGroup(info.audio.groups, params.get('track')) : null;
+  const heard = trackGroup ? { ...info.audio, ...trackGroup } : info.audio;
+  const audioInfo = wantAudio && heard?.sampleRate && heard?.channels ? heard : null;
   const video = !!info.width && !(wantAudio && params.get('video') === '0');
   if (!video && !audioInfo) return fail(ws, wantAudio ? bmsg('source.noPictureNoSound', 'Neither picture nor sound in this source') : bmsg('source.noVideo', 'No video stream in this source'));
   // crop before the scaler (#217, server/tiles.mjs): the analysis picture is one part of the input
@@ -743,6 +750,7 @@ async function startStream(ws, params) {
       audio: audioInfo ? {
         sampleRate: audioInfo.sampleRate, channels: audioInfo.channels, format: 'f32le', layout: audioInfo.layout || '',
         codec: audioInfo.codec, sourceSampleRate: audioInfo.sampleRate, sourceChannels: audioInfo.channels,
+        ...(trackGroup ? { track: trackGroup.id, groups: audioInfo.groups.map((g) => ({ id: g.id, channels: g.channels })) } : {}),
       } : null,
     });
   }
@@ -919,7 +927,7 @@ async function startStream(ws, params) {
     const tileFd = 4 + rec.pipes;
     const tileArgs = tilePlan ? ['-filter_complex', tilePlan.graph, ...tileOutputArgs(outs, tilePixFmt, tileFd, paused ? 1 : 0)] : [];
     const args = ffmpegArgs({ url, transport, vf: vf.join(','), depth, video, audio: sound ? mode : 'none', pts: withPts, device, pixFmt: yp?.yuv ? 'ayuv64le' : '', log: wantTc || wantSignal ? 'level+info' : 'error',
-      codec: h264 ? 'h264' : 'raw', gop: Math.max(10, Math.round((rates.preview || 25) * 2)), ownInput: own?.inputArgs ?? null, extra: [...rec.args, ...tileArgs], clip: clipIn });
+      codec: h264 ? 'h264' : 'raw', gop: Math.max(10, Math.round((rates.preview || 25) * 2)), ownInput: own?.inputArgs ?? null, extra: [...rec.args, ...tileArgs], clip: clipIn, tracks: trackGroup });
     pts = withPts ? new PtsTracker(audioInfo.sampleRate, (index, t) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'apts', index, pts: t })); }) : null;
     const t0 = Date.now();
     let audioBytes = 0;

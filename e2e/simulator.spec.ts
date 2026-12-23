@@ -126,6 +126,25 @@ test('Verfolger: das Messfeld geht mit der Person, die Vorführung hält das Ges
   await ctx.close();
 });
 
+test('Bühne lädt noch: der Monitor bleibt schwarz und zeigt nicht das Bild der vorigen Aufgabe', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
+  const page = await ctx.newPage();
+  let release = () => {};
+  const held = new Promise<void>((ok) => { release = ok; });
+  await page.route(/stage-.*\.webp/, async (r) => { await held; await r.continue(); });
+  // sum of a part of the picture; black is only the alpha
+  const picture = () => page.evaluate(() => { const c = document.querySelector<HTMLCanvasElement>('.picbox canvas')!, d = c.getContext('2d')!.getImageData(280, 60, 80, 200).data; let s = 0; for (let i = 0; i < d.length; i++) s += d[i]; return s; });
+  const black = 80 * 200 * 255;
+  await page.goto(`${base}simulator.html?view=2d#iris`);
+  await expect.poll(picture).toBeGreaterThan(black * 1.05);
+  await page.locator('.levels [data-level="follow"]').click();
+  await expect(page.locator('.task h2')).toHaveText('Verfolger');
+  await expect.poll(picture).toBe(black);
+  release();
+  await expect.poll(picture).toBeGreaterThan(black * 1.05);
+  await ctx.close();
+});
+
 test('Showfile: MVR und Kameraliste laden, Lampen und Namen wirken, zurück zur eingebauten Bühne', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'de-DE' });
   const page = await ctx.newPage();

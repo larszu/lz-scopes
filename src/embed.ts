@@ -4,7 +4,7 @@
 
 import { LUMA, detectDisplay } from './color';
 import { scopeMenu, type ScopeType, type Unit } from './graticule';
-import { DEFAULT_SKIN, defaultPanel, drawPanel, panelSignature, type PanelState, type Tint } from './panel';
+import { DEFAULT_SKIN, defaultPanel, drawPanelNoted, panelSignature, type PanelState, type Tint } from './panel';
 import { Renderer } from './renderer';
 import type { Source } from './sources';
 import { t, useLang, type Lang } from './i18n';
@@ -132,7 +132,7 @@ export class ScopeView {
       const ctx = p.overlay.getContext('2d')!;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, b.width, b.height);
-      drawPanel(this.renderer, ctx, `e${i}`, p.state, src, body, o);
+      drawPanelNoted(this.renderer, ctx, `e${i}`, p.state, src, body, o);
     });
   };
 

@@ -82,9 +82,9 @@ meaning. Settings can be filtered by section name. Escape clears a nonempty sear
 
 | Width | Header | Sources | Dock | Popovers / dialogs |
 |---|---|---|---|---|
-| > 1000 px | menu bar, layout presets, scale, fps, freeze, ⚙, full screen | side column (toggle ◧, B) | dockview, drag to split/stack | anchored popovers, centred dialogs |
-| 941–1000 px | presets and scale under ⋯ | side column | dockview | anchored |
-| 641–940 px | menu bar behind ☰ up to 900 px, presets and scale under ⋯ | drawer over the scopes with scrim, starts closed, not saved as closed | dockview | anchored |
+| > 1000 px | menu bar, layout button (name of the layout), scale, fps, freeze, ⚙, full screen | side column (toggle ◧, B) | dockview, drag to split/stack | anchored popovers, centred dialogs |
+| 941–1000 px | scale under ⋯, layout button without its name | side column | dockview | anchored |
+| 641–940 px | menu bar behind ☰ up to 900 px, scale under ⋯ | drawer over the scopes with scrim, starts closed, not saved as closed | dockview | anchored |
 | ≤ 640 px (phones; also ≤ 900 × 500 landscape) | product name and fps hidden; ≤ 440 px full screen only in the View menu | drawer | **compact**: all open panels as tabs of one group, dragging off; the full layout is kept aside and comes back unchanged when the window gets wide | **bottom sheets**, dialogs full screen |
 
 - The header reacts to its own width (container query `bar`), panel heads to the panel width
@@ -96,8 +96,9 @@ meaning. Settings can be filtered by section name. Escape clears a nonempty sear
   its scope panel (`over` option, `placeOver()` in `src/ui/popover.ts`; on a panel shorter than
   160 px below the head it stays anchored), a long press on the panel body opens it
   (`src/longPress.ts`, opens on release so the popover's light dismiss does not close it again),
-  panel-head controls are 44 px (phones keep 36 px for the scope area) and the layout presets move
-  into "⋯" up to a header width of 1400 px instead of wrapping. `e2e/tablet.spec.ts` checks
+  panel-head controls are 44 px (phones keep 36 px for the scope area) and the scale moves into "⋯"
+  up to a header width of 1400 px instead of wrapping. The layouts are one button at every width;
+  the eight arrangements and the user's own layouts are in its dialog. `e2e/tablet.spec.ts` checks
   768 × 1024 and 1024 × 768 with real CDP touch events.
 - No horizontal page scroll at any size; `e2e/responsive.spec.ts` checks 375 × 812,
   768 × 1024, 1280 × 800 and 1920 × 1080 with both OS preferences (headless Chromium, no Electron) and

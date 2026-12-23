@@ -26,6 +26,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') }}
     runs-on: ubuntu-latest
     outputs:
       seite-aktiv: ${{ steps.pages-status.outputs.aktiv }}
@@ -83,7 +84,7 @@ jobs:
 
   deploy:
     needs: build
-    if: needs.build.outputs.seite-aktiv == 'true'
+    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && (needs.build.outputs.seite-aktiv == 'true') }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages

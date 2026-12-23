@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createSocket } from 'node:dgram';
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:net';
 import { describe, expect, it } from 'vitest';
@@ -17,7 +18,19 @@ function testFrame(w: number, h: number) {
   return f;
 }
 
-const freePort = () => new Promise<number>((ok) => { const s = createServer().listen(0, '127.0.0.1', () => { const p = (s.address() as { port: number }).port; s.close(() => ok(p)); }); });
+// SRT uses UDP, not TCP. On Windows the permitted/occupied ephemeral port ranges
+// differ by protocol, so a TCP reservation is not evidence that FFmpeg can bind UDP.
+const freePort = (proto: 'tcp' | 'srt') => new Promise<number>((ok, fail) => {
+  if (proto === 'srt') {
+    const s = createSocket('udp4');
+    s.once('error', fail);
+    s.bind(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); });
+  } else {
+    const s = createServer();
+    s.once('error', fail);
+    s.listen(0, '127.0.0.1', () => { const p = (s.address() as { port: number }).port; s.close(() => ok(p)); });
+  }
+});
 
 /** Listening ffmpeg: first frame of the stream as raw yuv422p10le, plus its log. `proto` tcp or srt. */
 function receive(port: number, fmt: string, extra: string[] = [], proto: 'tcp' | 'srt' = 'tcp') {
@@ -72,7 +85,7 @@ describe('10-bit output: formats and arguments', () => {
 
 describe.skipIf(!shippedFfmpeg)('10-bit output through the shipped ffmpeg', () => {
   it.each(['tcp', 'srt'] as const)('v210 over %s: every code arrives unchanged (bit-exact)', async (proto) => {
-    const w = 192, h = 108, f = testFrame(w, h), port = await freePort();
+    const w = 192, h = 108, f = testFrame(w, h), port = await freePort(proto);
     const rx = receive(port, 'nut', [], proto);
     await new Promise((r) => setTimeout(r, LISTEN_WAIT));
     const ws = fakeWs();
@@ -90,7 +103,7 @@ describe.skipIf(!shippedFfmpeg)('10-bit output through the shipped ffmpeg', () =
 
   // (ffmpeg-static 6.0 for Linux crashed here as the HEVC receiver; the shipped build does not)
   it.each(['tcp', 'srt'] as const)('hevc10 over %s: HEVC Main 10 with BT.709 tags', async (proto) => {
-    const w = 192, h = 108, port = await freePort();
+    const w = 192, h = 108, port = await freePort(proto);
     const rx = receive(port, 'mpegts', [], proto);
     await new Promise((r) => setTimeout(r, LISTEN_WAIT));
     const ws = fakeWs();

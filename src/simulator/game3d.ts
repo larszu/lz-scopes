@@ -8,6 +8,7 @@ import { h } from '../ui/dom';
 import { dimDecor, plainLight } from './plain';
 import { CAMS, CREW_AT, FLOOR, LAYER, STATIONS, plugOf, type AreaId, type Block, type CamId, type Footage, type Hit, type MissionCard, type MissionRun, type Speaker, type StationId, type Store, type Touchable, type V3 } from './contract';
 import { createDevices } from './devices';
+import { createCoffee } from './coffee';
 import * as mx from './devices/mixer';
 import { connect } from './devices/router';
 import { createFeeds, screenMaterial, type Concert } from './feeds';
@@ -57,6 +58,10 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const show = (o: Object3D | undefined, level2: number) => { const m = screenMaterial(null, level2); if (o) (o as Mesh).material = m; return m; };
   for (const [n, id] of [['wallL', 'multi1'], ['wallR', 'multi2'], ['pvw', 'pvw'], ['pgm', 'pgm']] as const) show(regie.screens[n], 0.92).map = feeds.texture(id);
   const routed = { monitor: show(regie.screens.shading, 0.95), floor: show(studio.screens.floor, 0.95), led: show(studio.screens.led, 0.6) };
+  // Only the simulated shading desk is affected; never change feed routing or hardware.
+  const normalMonitorColor = routed.monitor.color.clone();
+  const coffee = createCoffee(on => { if (on) routed.monitor.color.setScalar(0); else routed.monitor.color.copy(normalMonitorColor); }, text => hud.toast(text));
+  scene.add(coffee.root); hud.el.append(coffee.panel);
   feeds.onScope = (rgba, w, hh) => laptop.feed(rgba, w, hh, s.router.names[s.router.out.scope] ?? s.router.out.scope.toUpperCase()); laptop.onLeave = () => stand();
   devices.onSound = (what, down) => sound.play(what === 'key' ? (down ? 'key' : 'keyUp') : what === 'knob' ? 'tick' : 'bar');
 
@@ -85,21 +90,22 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const seat = (id: StationId, what: string): Touchable => ({ id: `seat-${id}`, root: regie.root, station: id, pick: () => null, label: () => k('sit', { what: k(what) }), kind: () => 'use', down: () => sit(id), drag() {}, up() {}, step() {}, hover() {} });
   const cable: Touchable = { id: 'cable', root: studio.root, pick: () => null, label: (c) => k('cable', { cam: `CAM ${c.slice(3)}` }), kind: () => 'use', down(c) { if (busy) return; busy = { until: clock + 1.6, total: 1.6, text: cable.label(c), done: () => { s.ccu[c as CamId].dead = false; store.changed('ccu', c); sound.play('done'); } }; sound.play('open'); }, drag() {}, up() {}, step() {}, hover() {} };
   const drop: Touchable = { id: 'drop', root: studio.root, pick: () => null, label: (x) => k(`chart.${x}`), kind: () => 'use', down(x) { s.studio.chart = x as 'mark' | 'home'; store.changed('studio', 'chart'); sound.play('key'); }, drag() {}, up() {}, step() {}, hover() {} };
-  const seats = { shading: seat('shading', 'seat'), mixer: seat('mixer', 'p.mixer') }, parts: Touchable[] = [...devices.touch, ...laptop.touch, ...studio.touch];
+  const seats = { shading: seat('shading', 'seat'), mixer: seat('mixer', 'p.mixer') }, parts: Touchable[] = [...devices.touch, ...laptop.touch, ...studio.touch, coffee.touch];
   /** The nearest thing within reach of a standing player; no need to aim at it exactly. */
   function nearby(): Hit | null {
     const best: { hit: Hit; d: number }[] = [], add = (part: Touchable, key: string, x: number, z: number, max: number) => { const d = Math.hypot(w.x - x, w.z - z); if (d < max && Math.cos(turnTo(yaw, Math.atan2(-(x - w.x), -(z - w.z)))) > (d < 60 ? -1 : 0.1)) best.push({ hit: { part, key, dist: d }, d }); };
     if (s.studio.chart === 'carried') { add(drop, 'mark', CREW_AT.chart.p[0], CREW_AT.chart.p[2], 190); add(drop, 'home', CREW_AT.chartHome.p[0], CREW_AT.chartHome.p[2], 190); }
-    else { const c = s.studio.chart === 'mark' ? CREW_AT.chart.p : CREW_AT.chartHome.p; add(studio.touch[0], 'chart', c[0], c[2], 120); for (const c2 of CAMS) if (s.ccu[c2].dead) add(cable, c2, plugOf(c2)[0], plugOf(c2)[2], 170); for (const id of ['shading', 'mixer'] as const) add(seats[id], id, STATIONS[id].body.p[0], STATIONS[id].body.p[2], 125); }
+    else { const cup = coffee.nearby(); if (cup) add(coffee.touch, cup.key, cup.p[0], cup.p[2], 110); const c = s.studio.chart === 'mark' ? CREW_AT.chart.p : CREW_AT.chartHome.p; if (coffee.phase !== 'carried') add(studio.touch[0], 'chart', c[0], c[2], 120); for (const c2 of CAMS) if (s.ccu[c2].dead) add(cable, c2, plugOf(c2)[0], plugOf(c2)[2], 170); for (const id of ['shading', 'mixer'] as const) add(seats[id], id, STATIONS[id].body.p[0], STATIONS[id].body.p[2], 125); }
     return best.sort((a, b) => a.d - b.d)[0]?.hit ?? null;
   }
   function use() { if (hud.open) return; sound.start(); if (station) return; const x = nearby(); if (x) { x.part.down(x.key); hud.prompt('E', null); } }
 
   // ---------------------------------------------------------------- missions
   let run: MissionRun | null = null, now: MissionCard | null = null, clock = 0;
-  const list = () => cards(saved.done), menu = () => { run = null; hud.menu(list(), saved.female, sound.muted, footage?.credit); document.exitPointerLock?.(); if (station) stand(); hud.objectives('', []); hud.live(null, null); };
+  const list = () => cards(saved.done), menu = () => { run = null; coffee.setEnabled(false); hud.menu(list(), saved.female, sound.muted, footage?.credit); document.exitPointerLock?.(); if (station) stand(); hud.objectives('', []); hud.live(null, null); };
   function begin(id: string) {
     sound.start(); steps = 0; const all = list(), i = now ? now.no : 0; if (id === 'again') id = now?.id ?? all[0].id; if (id === 'next') id = all[i]?.id ?? 'free';
+    coffee.setEnabled(id === 'free');
     if (station) { laptop.focus(false); station = null; regie.seat(null); hud.seated(null); } w = walkerAt(60, 262, 0.35); yaw = 0.35; pitch = -0.08; busy = null; hud.tip(null); hover(null);
     if (id === 'free') { now = null; run = freePractice(store, 1 + (Date.now() % 9973)); hud.close(); sit('rcp'); return; }
     now = all.find((c) => c.id === id)!; run = startMission(id, store); hud.live(null, null); hud.brief(now);
@@ -122,7 +128,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
 
   // ---------------------------------------------------------------- input
   const point = (e: PointerEvent) => { const b = canvas.getBoundingClientRect(); mouse.set(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2); return [e.clientX - b.left, e.clientY - b.top] as const; };
-  const pick = (): Hit | null => { ray.setFromCamera(mouse, cam); return parts.map((p) => p.pick(ray)).filter((x): x is Hit => !!x).sort((a, b) => a.dist - b.dist)[0] ?? null; };
+  const pick = (): Hit | null => { ray.setFromCamera(mouse, cam); return parts.filter(p => !coffee.blocks(p.id)).map((p) => p.pick(ray)).filter((x): x is Hit => !!x).sort((a, b) => a.dist - b.dist)[0] ?? null; };
   const handPos = new Vector3(); let reaching = 0;
   const grab = (x: Hit) => { const p = devices.keyPosition(`${x.part.id}/${x.key}`, handPos); if (p) { me.reach('r', [p.x, p.y + 1.5, p.z + 1]); reaching = clock + 0.45; } };
   let look: { id: number; x: number; y: number } | null = null, stick: { id: number; x: number; y: number; dx: number; dy: number } | null = null;
@@ -143,10 +149,10 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   });
   const release = (e: PointerEvent) => { if (stick?.id === e.pointerId) stick = null; if (look?.id === e.pointerId) look = null; if (held) { held.part.up(held.key); held = null; } };
   canvas.addEventListener('pointerup', release); canvas.addEventListener('pointercancel', release);
-  canvas.addEventListener('wheel', (e) => { if (hud.open) return; e.preventDefault(); const n = e.deltaY < 0 ? 1 : -1, x = held ?? over; if (station && x) { x.part.step(x.key, n * (e.shiftKey ? 4 : 1)); hud.tip(x.part.label(x.key), ((mouse.x + 1) / 2) * canvas.clientWidth, ((1 - mouse.y) / 2) * canvas.clientHeight, station === 'mixer' || station === 'router'); } else if (!station && third) reach = Math.max(90, Math.min(330, reach - n * 18)); }, { passive: false });
+  canvas.addEventListener('wheel', (e) => { if (hud.open) return; e.preventDefault(); const n = e.deltaY < 0 ? 1 : -1, x = held ?? over; if (station && x && !coffee.blocks(x.part.id)) { x.part.step(x.key, n * (e.shiftKey ? 4 : 1)); hud.tip(x.part.label(x.key), ((mouse.x + 1) / 2) * canvas.clientWidth, ((1 - mouse.y) / 2) * canvas.clientHeight, station === 'mixer' || station === 'router'); } else if (!station && third) reach = Math.max(90, Math.min(330, reach - n * 18)); }, { passive: false });
   function turn(dx: number, dy: number) { yaw -= dx * 0.0024; pitch = Math.max(-1.15, Math.min(1.05, pitch - dy * 0.0021)); }
   document.addEventListener('pointerlockchange', () => { const on = document.pointerLockElement === canvas; if (captured && !on && !station && !hud.open && run) hud.pause(now?.title ?? k('pause')); captured = on; });
-  function camKey(n: number) { const c = CAMS[n - 1]; if (station === 'mixer') { s.mixer = mx.prepare(s.mixer, c); store.changed('mixer', `pvw:${c}`); } else { s.hand = c; s.router = connect(connect(s.router, 'monitor', c), 'scope', c); store.changed('router', `push:${c}`); } sound.play('key'); }
+  function camKey(n: number) { if (coffee.outage && station !== 'mixer') return; const c = CAMS[n - 1]; if (station === 'mixer') { s.mixer = mx.prepare(s.mixer, c); store.changed('mixer', `pvw:${c}`); } else { s.hand = c; s.router = connect(connect(s.router, 'monitor', c), 'scope', c); store.changed('router', `push:${c}`); } sound.play('key'); }
   const onKey = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey || !hud.el.isConnected) return; const c = e.code;
     if (hud.open) { if (c === 'Escape' && hud.open === 'pause') { hud.close(); if (!station) capture(); e.preventDefault(); } return; }
@@ -164,11 +170,12 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     const was = pad.buttons, hit = (i: number) => g.buttons[i]?.pressed && !was[i]; pad.buttons = g.buttons.map((b) => b.pressed);
     if (hud.open) { if (hit(0)) hud.confirm(); return wish; } if (station === 'laptop') { if (hit(1)) stand(); return wish; }
     if (hit(0)) use(); if (hit(1)) stand(); if (hit(2)) hint(); if (hit(3)) { third = !third; fly(0.3); } if (hit(9)) hud.pause(now?.title ?? k('pause')); for (const [b, n] of [[12, 1], [15, 2], [13, 3], [14, 4]]) if (station && hit(b)) camKey(n);
-    if (station) { const v = z(g.axes[1]); if (station !== 'mixer' && v) { pad.y += -v * dt * 50; const n = Math.trunc(pad.y); if (n) { pad.y -= n; const p = devices.touch.find((x) => x.id === 'rcp'); p?.step(`iris:${s.hand}`, n); } } return wish; }
+    if (station) { const v = z(g.axes[1]); if (station !== 'mixer' && !coffee.outage && v) { pad.y += -v * dt * 50; const n = Math.trunc(pad.y); if (n) { pad.y -= n; const p = devices.touch.find((x) => x.id === 'rcp'); p?.step(`iris:${s.hand}`, n); } } return wish; }
     turn(z(g.axes[2]) * dt * 1100, z(g.axes[3]) * dt * 900); wish.side = z(g.axes[0]); wish.ahead = -z(g.axes[1]); wish.run = !!g.buttons[10]?.pressed || (g.buttons[7]?.value ?? 0) > 0.4; wish.crouch = !!g.buttons[4]?.pressed; return wish;
   }
 
   // ---------------------------------------------------------------- every frame
+  let holdingCoffee = false;
   function move(dt: number) {
     const p = gamepad(dt), down = (a: string, b: string) => (keys.has(a) || keys.has(b) ? 1 : 0), free = !station && !hud.open && !busy;
     const wish: Wish = free ? { side: p.side + down('KeyD', 'KeyD') - down('KeyA', 'KeyA') + (stick?.dx ?? 0), ahead: p.ahead + down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown') - (stick?.dy ?? 0), run: p.run || keys.has('ShiftLeft') || keys.has('ShiftRight'), crouch: p.crouch || keys.has('KeyC') } : { side: 0, ahead: 0, run: false, crouch: false };
@@ -182,7 +189,11 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
       if (carry) { const f = 44, cx = w.x - Math.sin(w.yaw) * f, cz = w.z - Math.cos(w.yaw) * f; studio.hold([cx, FLOOR, cz], w.yaw + Math.PI); const rx = Math.cos(w.yaw) * 33, rz = -Math.sin(w.yaw) * 33; me.reach('r', [cx + rx, FLOOR + 100, cz + rz]); me.reach('l', [cx - rx, FLOOR + 100, cz - rz]); } else if (!busy) { me.reach('l', null); me.reach('r', null); }
       const d = lookDir(yaw, pitch); me.lookAt([w.x + d[0] * 300, FLOOR + EYES + d[1] * 300, w.z + d[2] * 300]); stepped += v * dt; if (stepped > (v > 260 ? 118 : 74)) { stepped = 0; sound.play('step', roomAt(w.x) === 'studio' ? 0.7 : 0.4); }
     }
-    me.update(dt); sound.room(roomAt(w.x) === 'studio' ? 1 : 0);
+    coffee.update(dt, w.x, w.z, w.yaw, !!station);
+    const carryingCoffee = coffee.phase === 'carried';
+    if (carryingCoffee) { const p = coffee.mug.position; me.reach('r', [p.x + 4, p.y + 4, p.z]); }
+    else if (holdingCoffee) me.reach('r', null);
+    holdingCoffee = carryingCoffee; me.update(dt); sound.room(roomAt(w.x) === 'studio' ? 1 : 0);
   }
   /** Behind the shoulder; walls and ceilings push the camera in at once, afterwards it drifts out again. */
   let arm = reach;
@@ -228,5 +239,5 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   function size() { const W = hud.el.clientWidth || innerWidth, H = hud.el.clientHeight || innerHeight; renderer.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); }
   addEventListener('resize', size); size(); eye(0); cam.position.copy(goal.p); cam.quaternion.copy(goal.q); from.at = 1; await renderer.compileAsync(scene, cam).catch(() => undefined);
   menu(); hud.loading(null); renderer.setAnimationLoop(frame);
-  return { s, store, hud, cam, feeds, studio, regie, devices, laptop, begin, sit, stand, use, camKey, get run() { return run; }, get player() { return { w, yaw, pitch, third, station, me, arm, travelling: from.at < 1 }; }, put(x: number, z: number, y = 0, p = -0.08) { w = walkerAt(x, z, y); yaw = y; pitch = p; }, setThird(on: boolean) { third = on; }, blocks, info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+  return { s, store, hud, cam, feeds, studio, regie, devices, laptop, coffee, begin, sit, stand, use, camKey, get run() { return run; }, get player() { return { w, yaw, pitch, third, station, me, arm, travelling: from.at < 1 }; }, put(x: number, z: number, y = 0, p = -0.08) { w = walkerAt(x, z, y); yaw = y; pitch = p; }, setThird(on: boolean) { third = on; }, blocks, info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 }

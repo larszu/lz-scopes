@@ -849,3 +849,8 @@ dialog.cameras .cam-row { gap: 8px; padding-block: 12px; }
 #simulator-btn { display: none; }
 @container bar (min-width: 1440px) { #simulator-btn { display: inline-flex; } }
 #simulator-side { width: 100%; margin-bottom: 6px; }
+
+/* Only in the simulator laptop: direct measurement controls in the actual Scopes UI, no 3D overlay. */
+.sim-measure-tools { display:flex; align-items:center; flex:0 0 auto; gap:6px; padding:4px 8px; min-width:0; overflow-x:auto; background:var(--surface-2); border-bottom:1px solid var(--line-1); }
+.sim-measure-tools .btn { flex:0 0 auto; min-height:32px; }
+@media (pointer:coarse) { .sim-measure-tools .btn { min-height:44px; } }

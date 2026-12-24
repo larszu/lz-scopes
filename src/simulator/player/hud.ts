@@ -27,7 +27,7 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
   let open: Hud['open'] = null, sayTimer = 0, toastTimer = 0, objKey = '', main: HTMLElement | null = null; const mc = map.getContext('2d')!;
   const btn = (text: string, f: () => void, cls = '') => h('button', { type: 'button', class: `btn2 ${cls}`, onclick: f }, text);
   function screen(name: NonNullable<Hud['open']>, title: string, ...kids: (Node | null)[]) { open = name; sheet.hidden = false; sheet.setAttribute('aria-label', title); inner.replaceChildren(...kids.filter((x): x is Node => !!x)); el.classList.add('menu'); main = inner.querySelector('.main, .next'); main?.focus({ preventScroll: true }); }
-  const KEYS: [string[], string][] = [[['W', 'A', 'S', 'D'], 'k.walk'], [['Shift'], 'k.run'], [['E'], 'k.use'], [['V'], 'k.view'], [['1', '…', '4'], 'k.cams'], [['H'], 'k.hint'], [['Esc'], 'k.esc']];
+  const KEYS: [string[], string][] = [[['W', 'A', 'S', 'D'], 'k.walk'], [['Shift'], 'k.run'], [['E'], 'k.use'], [['V'], 'k.view'], [['1', '…', '4'], 'k.cams'], [['H'], 'k.hint'], [['Esc'], 'k.esc'], [['D-Pad'], 'k.laptopPad']];
   const keys = () => h('div', null, h('p', { class: 'fingers' }, k('fingers')), h('div', { class: 'keylist' }, KEYS.flatMap(([ks, text]) => [h('span', null, ks.map((x) => (x === '…' ? '…' : h('kbd', null, x)))), h('div', null, k(text))])));
   return {
     el, get open() { return open; },

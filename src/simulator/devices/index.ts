@@ -9,6 +9,7 @@ import { CONTROL_IDS, RANGE, clampControl, type ControlId } from '../camera';
 import { CAMS, DEVICE_AT, INPUTS, OUTPUTS, type CamId, type GameState, type Hit, type InputId, type Lamp, type OutputId, type Part, type Place3, type SourceId, type StationId, type Store, type Touchable } from '../contract';
 import { controlName, knobText } from '../knobs';
 import * as mix from './mixer';
+import { loadClassicParts } from './classic';
 import { Display, KeyBank, KnobBank, font, housing, type GlowName, type KeyDef, type KnobDef } from './parts';
 import * as rt from './router';
 
@@ -195,7 +196,8 @@ export async function createDevices(store: Store, env: Texture | null = null): P
     });
   });
   place(cHouse.root, C);
-  const cKeys = new KeyBank(ck, env), cKnobs = new KnobBank(kd, env), shows = CAMS.map((_, i) => new Display(11.9, 3.9, unit(i), -11.8, 30));
+  const classic = await loadClassicParts(); if (classic) trash.push(classic);
+  const cKeys = new KeyBank(ck, env), cKnobs = new KnobBank(kd, env, classic), shows = CAMS.map((_, i) => new Display(11.9, 3.9, unit(i), -11.8, 30));
   cHouse.deck.add(cKeys.root, cKnobs.root, ...shows.map((d) => d.root));
   const rcp = new Device('rcp', cHouse.root, cHouse.deck, 'rcp', (key) => { cKeys.hover(key); cKnobs.hover(key); held.hover = key; });
   const held = { hover: null as string | null }, fine: Partial<Record<CamId, boolean>> = {}, rest = { v: 0 };
@@ -208,6 +210,11 @@ export async function createDevices(store: Store, env: Texture | null = null): P
     const collarG = new CylinderGeometry(2.05, 2.2, 1.25, 44), knobG = new CylinderGeometry(1.55, 1.25, 2.7, 36), topMat = new MeshBasicMaterial({ color: 0x2a2d31, toneMapped: false }), topG = new CylinderGeometry(1.12, 1.12, 0.12, 36), markG = new RoundedBoxGeometry(0.2, 0.1, 0.8, 1, 0.04), mark = new MeshBasicMaterial({ color: 0xf2f4f6 });
     const collar = new Group(), a = new Mesh(collarG, ring), b = new Mesh(markG, mark), knob = new Mesh(knobG, dark), top = new Mesh(topG, topMat), post = new Mesh(new CylinderGeometry(0.5, 0.5, 2, 16), ring);
     a.position.y = 1.25; b.position.set(0, 1.9, -1.75); collar.add(a, b); post.position.y = 0.6; knob.position.y = 3.5; top.position.y = 4.87; g.add(post, collar, knob, top);
+    if (classic) {
+      // Original engraved grip, with the current independent black collar and live tally kept underneath.
+      knob.visible = post.visible = false; const historic = classic.lever(); historic.position.y = 0.02; g.add(historic);
+      top.position.y = 5.01; top.scale.set(0.52, 1, 0.52); // small live indicator, do not cover the original grip
+    }
     g.position.x = unit(i); cHouse.deck.add(g); trash.push(collarG, knobG, topG, markG, dark, ring, topMat, mark, post.geometry);
     return { cam, g, collar, topMat, z: LEVER.shut };
   });

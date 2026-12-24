@@ -127,7 +127,18 @@ jobs:
             packages/bridge
             packages/nmos
       # Electron downloads its binary on first use; WebGL runs in SwiftShader (slow, see e2e/playwright.config.ts)
-      - run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/8
+      # Playwright's default file-granularity sharding packs the entire slow simulator
+      # into one job. Keep eight runners and one worker per runner, but reserve two
+      # test-granularity shards for the simulator; neither its timeouts nor assertions change.
+      - name: Run balanced E2E shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ "$SHARD" -le 6 ]; then
+            xvfb-run -a npm run test:e2e -- --grep-invert 'simulator\.spec\.ts' --shard="$SHARD/6"
+          else
+            xvfb-run -a npm run test:e2e -- simulator.spec.ts --fully-parallel --shard="$((SHARD - 6))/2"
+          fi
 
   # The ffmpeg builds the installers ship, run on their own OS: licence (no nonfree), SRT,
   # v210/HEVC 10 over TCP and SRT (test/ffmpeg.test.ts, test/out10.test.ts).

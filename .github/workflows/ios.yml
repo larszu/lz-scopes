@@ -48,7 +48,7 @@ env:
 jobs:
   # Swift unit tests (recorded packets, VideoToolbox) and live tests against mediamtx
   lzrtsp:
-    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && !startsWith(github.ref, 'refs/heads/dot/private-paid-') }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -79,7 +79,7 @@ jobs:
           retention-days: 14
 
   simulator:
-    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && !startsWith(github.ref, 'refs/heads/dot/private-paid-') }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:

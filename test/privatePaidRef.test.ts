@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 const workflows = join(__dirname, '..', '.github', 'workflows');
 const PREFIX = "!startsWith(github.ref, 'refs/tags/v-private-paid-')";
+const BRANCH = "!startsWith(github.ref, 'refs/heads/dot/private-paid-')";
 const files = readdirSync(workflows).filter(f => /\.ya?ml$/.test(f));
 function jobs(text: string): { name: string; block: string }[] {
   const body = text.split(/^jobs:\s*$/m)[1];
@@ -28,7 +29,9 @@ describe('Reserved private paid source refs do not run existing public workflows
     for (const j of parsed) {
       const condition = j.block.match(/^    if: \$\{\{ (.+) \}\}$/m)?.[1];
       expect(condition, `${f}/${j.name}`).toBeDefined();
-      expect(condition === PREFIX || (condition!.startsWith(PREFIX + ' && (') && condition!.endsWith(')')), `${f}/${j.name}`).toBe(true);
+      const guard = f === 'private-scopes-signing.yml' ? PREFIX : `${PREFIX} && ${BRANCH}`;
+      expect(condition === guard || (condition!.startsWith(guard + ' && (') && condition!.endsWith(')')), `${f}/${j.name}`).toBe(true);
+      if(f === 'private-scopes-signing.yml') { expect(condition).toContain("github.ref == 'refs/heads/dot/private-paid-scopes-signing-20261224'"); expect(condition).toContain("github.event_name == 'push'"); }
     }
   });
 });

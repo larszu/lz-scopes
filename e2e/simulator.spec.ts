@@ -39,7 +39,10 @@ test('Simulator directly accessible from the main Scopes window', async ({ brows
   await simulator.close();
   await page.setViewportSize({ width: 900, height: 700 });
   await expect(button).toBeHidden();
-  if (!await page.locator('#simulator-side').isVisible()) await page.locator('#toggle-side').click();
+  // The responsive media-query event resets the drawer asynchronously after resize.
+  // Wait for that real closed state, then exercise the normal open action.
+  await expect(page.locator('#side')).toHaveClass(/\bhidden\b/);
+  await page.locator('#toggle-side').click();
   await expect(page.locator('#simulator-side')).toBeVisible();
   await ctx.close();
 });

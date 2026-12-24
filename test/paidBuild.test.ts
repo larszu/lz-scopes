@@ -83,3 +83,18 @@ it.runIf(expected)('commercial desktop bridge rejects unsigned Pro API even with
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Import through Node's CJS bridge, as the real Electron native updater does.
+it('never queries public GitHub for a paid candidate, regardless of licence state', async () => {
+  const { createRequire } = await import('node:module');
+  const { findRelease, publicUpdatesAllowed } = createRequire(import.meta.url)('../electron/updater.cjs');
+  expect(await publicUpdatesAllowed()).toBe(!expected);
+  if (!expected) return; // the existing updateManifest suite exercises the legacy channel
+  const old = globalThis.fetch; let requests = 0;
+  globalThis.fetch = async (..._args) => { requests++; throw Error('unexpected network request'); };
+  try {
+    for (const until of [undefined, '2099-12-31'])
+      await expect(findRelease('darwin/universal/dmg', () => until)).rejects.toThrow('protected update channel');
+    expect(requests).toBe(0);
+  } finally { globalThis.fetch = old; }
+});

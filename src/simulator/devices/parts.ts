@@ -193,7 +193,7 @@ export class KnobBank {
 export interface Housing { root: Group; /** the tilted working surface: x right, z towards the player, y = 0 on the plate */ deck: Group; dispose(): void }
 
 /** Wedge shaped housing `w` × `d` with a plate on it; `print` draws the engraving in centimetres from the middle of the plate. */
-export function housing(w: number, d: number, front: number, tilt: number, env: Texture | null, print: (c: CanvasRenderingContext2D) => void): Housing {
+export function housing(w: number, d: number, front: number, tilt: number, env: Texture | null, print: (c: CanvasRenderingContext2D) => void, transparentPlate = false): Housing {
   const root = new Group(), deck = new Group(), rise = Math.sin(tilt) * d, run = Math.cos(tilt) * d, r = 0.45;
   const side = new Shape([[-d / 2, 0], [d / 2, 0], [d / 2, front - r], [d / 2 - r * 0.6, front - 0.06], [d / 2 - run + r, front + rise - r * Math.tan(tilt) - 0.06], [d / 2 - run, front + rise - r], [-d / 2, r]].map(([a, b]) => new Vector2(a, b)));
   const body = new ExtrudeGeometry(side, { depth: w - 0.6, bevelEnabled: true, bevelSize: 0.3, bevelThickness: 0.3, bevelOffset: -0.3, bevelSegments: 3 });
@@ -203,20 +203,20 @@ export function housing(w: number, d: number, front: number, tilt: number, env: 
   root.add(new Mesh(body, shell));
   const px = Math.min(28, 2600 / w), cv = document.createElement('canvas'); cv.width = Math.round(w * px); cv.height = Math.round(d * px);
   const c = cv.getContext('2d')!;
-  c.fillStyle = '#33373c'; c.fillRect(0, 0, cv.width, cv.height);
+  if (!transparentPlate) { c.fillStyle = '#33373c'; c.fillRect(0, 0, cv.width, cv.height); }
   // brushed along the long side
-  for (let i = 0; i < cv.height * 1.6; i++) { c.fillStyle = `rgba(${i & 1 ? '255,255,255' : '0,0,0'},${0.012 + ((i * 7919) % 13) / 700})`; c.fillRect(((i * 104729) % cv.width) - cv.width / 2, (i * 7907) % cv.height, cv.width * (0.4 + ((i * 31) % 10) / 16), 1); }
+  for (let i = 0; !transparentPlate && i < cv.height * 1.6; i++) { c.fillStyle = `rgba(${i & 1 ? '255,255,255' : '0,0,0'},${0.012 + ((i * 7919) % 13) / 700})`; c.fillRect(((i * 104729) % cv.width) - cv.width / 2, (i * 7907) % cv.height, cv.width * (0.4 + ((i * 31) % 10) / 16), 1); }
   c.setTransform(px, 0, 0, px, cv.width / 2, cv.height / 2);
   c.fillStyle = '#d6dade'; c.strokeStyle = 'rgba(214,218,222,.38)'; c.lineWidth = 0.07; c.textAlign = 'center'; c.textBaseline = 'middle';
   print(c);
   const tex = new CanvasTexture(cv); tex.colorSpace = SRGBColorSpace; tex.anisotropy = 8;
-  const plateMat = new MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.05, roughness: 0.5, metalness: 0.45, envMap: env, envMapIntensity: 0.8 });
+  const plateMat = new MeshStandardMaterial({ transparent: transparentPlate, alphaTest: transparentPlate ? 0.1 : 0, map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.05, roughness: 0.5, metalness: 0.45, envMap: env, envMapIntensity: 0.8 });
   const plate = new Mesh(new PlaneGeometry(w - 1, d - 1).rotateX(-Math.PI / 2), plateMat);
   { const uv = plate.geometry.getAttribute('uv'); for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + (uv.getX(i) - 0.5) * ((w - 1) / w), 0.5 + (uv.getY(i) - 0.5) * ((d - 1) / d)); }
-  plate.position.y = 0.02;
+  plate.position.y = 0.035;
   const screw = new InstancedMesh(mergeGeometries([new CylinderGeometry(0.3, 0.34, 0.12, 20), new CylinderGeometry(0.13, 0.13, 0.13, 6)])!, new MeshStandardMaterial({ color: 0x8d9298, roughness: 0.35, metalness: 0.9, envMap: env, flatShading: true }), 4);
   [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b], i) => screw.setMatrixAt(i, m4.makeTranslation(a * (w / 2 - 1.1), 0.06, b * (d / 2 - 1.1))));
-  const inner = new Group(); inner.position.z = -d / 2; inner.add(plate, screw);
+  const inner = new Group(); inner.position.z = -d / 2; inner.add(plate, screw); screw.visible = !transparentPlate;
   deck.position.set(0, front, d / 2); deck.quaternion.setFromAxisAngle(X, tilt); deck.add(inner);
   root.add(deck);
   return { root, deck: inner, dispose() { body.dispose(); shell.dispose(); plate.geometry.dispose(); plateMat.dispose(); tex.dispose(); screw.geometry.dispose(); (screw.material as MeshStandardMaterial).dispose(); screw.dispose(); } };

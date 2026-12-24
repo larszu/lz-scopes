@@ -520,29 +520,64 @@ test('Laptop: standard controller D-pad selects real scopes, B leaves seat', asy
   await ctx.close();
 });
 
-test('Spiel: Original-RCP-Griffe und Drehknöpfe bewegen vier echte Kamerasteuerungen', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' }), page = await ctx.newPage(), errors: string[] = [];
-  page.on('pageerror', e => errors.push(e.message));
-  await play(page, 'first'); await sit(page, 'shading');
-  const parts = () => page.evaluate(() => {
-    const names: Record<string, number> = {}; (window.game!.devices as unknown as { root: { traverse(f: (o: { name: string; visible: boolean }) => void): void } }).root.traverse(o => { if (o.name.startsWith('historic-rcp:') && o.visible) names[o.name] = (names[o.name] ?? 0) + 1; }); return names;
+// Keep each real pointer workflow within its own test budget. The browser may use software WebGL;
+// do not spend a single 5-minute budget repeatedly settling a camera across all 12 devices.
+const rcpViewport = { width: 1000, height: 650 };
+async function rcpAim(page: Page, key: string): Promise<[number,number]> {
+  const projected = () => page.evaluate(id => {
+    const g=window.game!, p=g.devices.keyPosition(id,g.cam.position.clone()); if(!p)throw Error(`no key ${id}`);
+    p.project(g.cam); const r=document.querySelector('canvas.view')!.getBoundingClientRect();
+    return [r.left+(p.x+1)*r.width/2,r.top+(1-p.y)*r.height/2] as [number,number];
+  },key);
+  let at: [number,number]=await projected();
+  await expect.poll(async()=>{
+    await page.mouse.move(...at);
+    // As the seated head follows the pointer, wait one actual rendered frame, then reproject.
+    await page.evaluate(()=>new Promise<void>(r=>requestAnimationFrame(()=>r())));
+    const next=await projected(), delta=Math.hypot(next[0]-at[0],next[1]-at[1]);
+    if(delta>1.5)at=next;
+    return delta;
+  }).toBeLessThanOrEqual(1.5);
+  expect(await page.evaluate(([x,y])=>document.elementFromPoint(x,y)?.tagName,at)).toBe('CANVAS');
+  return at;
+}
+async function rcpPull(page:Page,key:string,dy:number) {
+  const [x,y]=await rcpAim(page,key);await page.mouse.down();
+  for(let i=1;i<=6;i++)await page.mouse.move(x,y+dy*i/6);
+  await page.mouse.up();
+}
+const otherCameras=(page:Page)=>page.evaluate(()=>JSON.stringify(Object.fromEntries(Object.entries(window.game!.s.ccu).filter(([id])=>id!=='cam4'))));
+
+test('Spiel: Original-RCP-Gehäuse, vier echte Iris-Taster und Blendensteuerung', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:rcpViewport,locale:'de-DE'}), page=await ctx.newPage(),errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'first');await sit(page,'shading');
+  const parts=await page.evaluate(()=>{
+    const names:Record<string,number>={};(window.game!.devices as unknown as {root:{traverse(f:(o:{name:string;visible:boolean})=>void):void}}).root.traverse(o=>{if(o.name.startsWith('historic-rcp:')&&o.visible)names[o.name]=(names[o.name]??0)+1;});return names;
   });
-  expect(await parts()).toEqual(Object.fromEntries(['lever', 'knob_gamma', 'knob_knee', 'knob_sat', 'knob_hue', 'knob_whiteR', 'knob_whiteB', 'knob_blackR', 'knob_blackB'].map(n => [`historic-rcp:${n}`, 4])));
-  const shells=await page.evaluate(()=> { let n=0; (window.game!.devices as unknown as {root:{traverse(f:(o:{name:string})=>void):void}}).root.traverse(o=>{if(o.name==='historic-rcp-shell') n++;}); return n; });
-  expect(shells).toBe(4);
-  for(const cam of ['cam1','cam2','cam3','cam4']) {
-    const positions=await page.evaluate(id=>{const g=window.game!, p=(key:string)=>g.devices.keyPosition(`rcp/${key}:${id}`,g.cam.position.clone())!;return {wr:p('whiteR').x,wb:p('whiteB').x,br:p('blackR').x,bb:p('blackB').x};},cam);
-    expect(positions.wr).toBeLessThan(positions.wb); expect(positions.br).toBeLessThan(positions.bb);
+  expect(parts).toEqual(Object.fromEntries(['lever','knob_gamma','knob_knee','knob_sat','knob_hue','knob_whiteR','knob_whiteB','knob_blackR','knob_blackB'].map(n=>[`historic-rcp:${n}`,4])));
+  expect(await page.evaluate(()=>{let n=0;(window.game!.devices as unknown as {root:{traverse(f:(o:{name:string})=>void):void}}).root.traverse(o=>{if(o.name==='historic-rcp-shell')n++;});return n;})).toBe(4);
+  for(const cam of ['cam1','cam2','cam3','cam4']){
+    const positions=await page.evaluate(id=>{const g=window.game!,p=(key:string)=>g.devices.keyPosition(`rcp/${key}:${id}`,g.cam.position.clone())!;return {wr:p('whiteR').x,wb:p('whiteB').x,br:p('blackR').x,bb:p('blackB').x};},cam);
+    expect(positions.wr).toBeLessThan(positions.wb);expect(positions.br).toBeLessThan(positions.bb);
+    await rcpAim(page,`rcp/iris:${cam}`); await page.mouse.down();await page.waitForTimeout(80);await page.mouse.up();
+    await state(page,g=>g.s.router.out.scope).toBe(cam);
   }
-  for (const id of ['cam1', 'cam2', 'cam3', 'cam4']) {
-    await press(page, `rcp/iris:${id}`);
-    await state(page, g => g.s.router.out.scope).toBe(id);
-  }
-  const read = () => page.evaluate(() => ({ iris: window.game!.s.ccu.cam4.controls.iris, white: (window.game!.s.ccu.cam4.controls as unknown as {whiteR: number}).whiteR }));
-  const before = await read();
-  await pull(page, 'rcp/iris:cam4', -40); await expect.poll(async () => (await read()).iris).toBeGreaterThan(before.iris);
-  await pull(page, 'rcp/whiteR:cam4', -30); await expect.poll(async () => (await read()).white).not.toBe(before.white);
-  for(const control of ['whiteB','blackR','blackB','masterGamma','knee','saturation','hue']) { const get=()=>page.evaluate(k=>(window.game!.s.ccu.cam4.controls as unknown as Record<string,number>)[k],control); const v=await get(); await pull(page,`rcp/${control}:cam4`,-20); await expect.poll(get).not.toBe(v); }
-  await page.screenshot({path: join(SHOTS, 'game-restored-rcp-shell.png')});
-  expect(errors).toEqual([]); await ctx.close();
+  const other=await otherCameras(page), read=()=>page.evaluate(()=>window.game!.s.ccu.cam4.controls.iris),before=await read();
+  await rcpPull(page,'rcp/iris:cam4',-40);await expect.poll(read).toBeGreaterThan(before);
+  expect(await otherCameras(page)).toBe(other); expect(errors).toEqual([]);await ctx.close();
 });
+for(const group of [{name:'Weiß-/Schwarzabgleich',controls:['whiteR','whiteB','blackR','blackB']},{name:'Gamma/Knee/Farbe',controls:['masterGamma','knee','saturation','hue']}]){
+  test(`Spiel: Original-RCP-Drehknöpfe ${group.name} verändern nur Kamera 4`,async({browser})=>{
+    const ctx=await browser.newContext({viewport:rcpViewport,locale:'de-DE'}),page=await ctx.newPage(),errors:string[]=[];
+    page.on('pageerror',e=>errors.push(e.message));await play(page,'first');await sit(page,'shading');
+    const other=await otherCameras(page);
+    for(const control of group.controls){
+      const get=()=>page.evaluate(k=>(window.game!.s.ccu.cam4.controls as unknown as Record<string,number>)[k],control);
+      const v=await get();await rcpPull(page,`rcp/${control}:cam4`,-20);await expect.poll(get).not.toBe(v);
+      expect(await otherCameras(page)).toBe(other);
+    }
+    await expect.poll(()=>page.evaluate(()=>window.game!.s.hand)).toBe('cam4');
+    expect(errors).toEqual([]);await ctx.close();
+  });
+}

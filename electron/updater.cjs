@@ -12,7 +12,14 @@ async function get(path, timeout = 15000) {
   if (!r.ok) throw Error('HTTP '+r.status);
   return r;
 }
+async function publicUpdatesAllowed() {
+  const { OFFICIAL_PAID_BUILD } = await import('../server/officialPaidBuild.mjs');
+  return !OFFICIAL_PAID_BUILD;
+}
 async function findRelease(id, until) {
+  // Public GitHub manifests describe legacy packages, not protected commercial installers.
+  // Even an entitled paid customer must never be downgraded through this legacy channel.
+  if (!await publicUpdatesAllowed()) throw Error('protected update channel not configured');
   let latest;
   for (let page=1; ; page++) {
     const releases = await (await get('https://api.github.com/repos/'+repo+'/releases?per_page=50&page='+page)).json();
@@ -43,6 +50,7 @@ function setupUpdater(win, origin) {
       buttons:action ? [text('updateCancel'),action] : ['OK'], defaultId:0, cancelId:0,
     })).response === 1;
     try {
+      if (!await publicUpdatesAllowed()) return await show(text('updateProtected'));
       const id = target(process.platform,process.arch,process.env);
       if (!id) return await show(text('updatePackageManager'));
       if (!app.isPackaged || !key || process.env.LZS_NO_UPDATE === '1' || process.env.LZS_USER_DATA)
@@ -78,4 +86,4 @@ function setupUpdater(win, origin) {
     } finally { busy = false; }
   });
 }
-module.exports = { setupUpdater, findRelease };
+module.exports = { setupUpdater, findRelease, publicUpdatesAllowed };

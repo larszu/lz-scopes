@@ -518,3 +518,23 @@ test('Laptop: standard controller D-pad selects real scopes, B leaves seat', asy
   await tap(1);await state(page,g=>g.player.station).toBeNull();
   await ctx.close();
 });
+
+test('Spiel: Original-RCP-Griffe und Drehknöpfe bewegen vier echte Kamerasteuerungen', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' }), page = await ctx.newPage(), errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await play(page, 'first'); await sit(page, 'shading');
+  const parts = () => page.evaluate(() => {
+    const names: Record<string, number> = {}; (window.game!.devices as unknown as { root: { traverse(f: (o: { name: string; visible: boolean }) => void): void } }).root.traverse(o => { if (o.name.startsWith('historic-rcp:') && o.visible) names[o.name] = (names[o.name] ?? 0) + 1; }); return names;
+  });
+  expect(await parts()).toEqual(Object.fromEntries(['lever', 'knob_gamma', 'knob_knee', 'knob_sat', 'knob_hue', 'knob_whiteR', 'knob_whiteB', 'knob_blackR', 'knob_blackB'].map(n => [`historic-rcp:${n}`, 4])));
+  for (const id of ['cam1', 'cam2', 'cam3', 'cam4']) {
+    await press(page, `rcp/iris:${id}`);
+    await state(page, g => g.s.router.out.scope).toBe(id);
+  }
+  const read = () => page.evaluate(() => ({ iris: window.game!.s.ccu.cam4.controls.iris, white: (window.game!.s.ccu.cam4.controls as unknown as {whiteR: number}).whiteR }));
+  const before = await read();
+  await pull(page, 'rcp/iris:cam4', -40); await expect.poll(async () => (await read()).iris).toBeGreaterThan(before.iris);
+  await pull(page, 'rcp/whiteR:cam4', -30); await expect.poll(async () => (await read()).white).not.toBe(before.white);
+  await page.screenshot({path: join(SHOTS, 'game-restored-rcp.png')});
+  expect(errors).toEqual([]); await ctx.close();
+});

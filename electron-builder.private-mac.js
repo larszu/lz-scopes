@@ -1,0 +1,11 @@
+import basis from './electron-builder.js';
+import { assertPrivateLane } from './scripts/private-scopes-lane.mjs';
+import { assertPackagedLicenceMode } from './scripts/licence-build-mode.mjs';
+import { realpathSync } from 'node:fs';
+import { basename, dirname } from 'node:path';
+assertPrivateLane();
+const output=realpathSync(process.env.LZS_PRIVATE_OUTPUT??'');
+if(dirname(output)!==realpathSync(process.env.RUNNER_TEMP??'')||!basename(output).startsWith('scopes-private-output.'))throw Error('Output must remain isolated in runner temp');
+if(!basis.mac.hardenedRuntime||!basis.mac.notarize||basis.mac.identity==='-')throw Error('Developer ID + notarization required');
+assertPackagedLicenceMode();
+export default {...basis,publish:null,forceCodeSigning:true,dmg:{...basis.dmg,sign:true},directories:{...basis.directories,output},mac:{...basis.mac,artifactName:'LZ-Scopes-${version}-${arch}.${ext}'}};

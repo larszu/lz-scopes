@@ -51,6 +51,7 @@ export default {
   'shplay.k.cams': 'Camera to monitor and LZ Scopes, at the mixer to preview',
   'shplay.k.hint': 'Hint',
   'shplay.k.esc': 'Get up, pause',
+  'shplay.k.laptopPad': 'At LZ Scopes: ↑ waveform · → parade · ↓ vector · ← histogram; B to get up',
   'shplay.credit': 'Outside line: {credit}',
   'shplay.chart.take': 'Take the chart',
   'shplay.gfx.name': 'Dr Jan Brandt',

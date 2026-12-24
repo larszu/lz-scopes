@@ -1,7 +1,7 @@
 // The laptop of the shading simulator: its own memory, and the frame lies exactly on the screen.
 import { describe, expect, it } from 'vitest';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
-import { inSimulator, laptopStorage, stayHome } from '../src/simFeed';
+import { inSimulator, laptopMeasurementPanel, laptopStorage, stayHome } from '../src/simFeed';
 import { cssMatrix, screenMatrix } from '../src/simulator/laptop';
 
 describe('memory of the laptop', () => {
@@ -46,5 +46,19 @@ describe('perspective of the screen', () => {
       const v = new Vector3(x, y, 0).applyMatrix4(plane).project(cam);
       expect(sx).toBeCloseTo(((v.x + 1) / 2) * 1440, 3); expect(sy).toBeCloseTo(((1 - v.y) / 2) * 810, 3);
     }
+  });
+});
+
+
+describe('laptop gamepad measurement target', () => {
+  const panels = [{ scope: 'picture' }, { scope: 'wf-luma' }, { scope: 'vector' }] as const;
+  it('uses the first visible measurement without touching picture or hidden panel', () => {
+    expect(laptopMeasurementPanel(panels, [0, 2])).toBe(2);
+    expect(laptopMeasurementPanel(panels, [1])).toBe(1);
+    expect(laptopMeasurementPanel(panels, [0])).toBeUndefined();
+  });
+  it('keeps one picture when all visible panes are picture, rejects missing indices', () => {
+    expect(laptopMeasurementPanel([{ scope: 'picture' }, { scope: 'picture' }], [0, 1])).toBe(1);
+    expect(laptopMeasurementPanel(panels, [99, -1, 0])).toBeUndefined();
   });
 });

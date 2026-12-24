@@ -8,6 +8,7 @@ import {
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { ClassicParts } from './classic';
 
 const FONT = "'Public Sans', system-ui, sans-serif";
 const X = new Vector3(1, 0, 0), UP = new Vector3(0, 1, 0), ONE = new Vector3(1, 1, 1);
@@ -124,7 +125,8 @@ export class KnobBank {
   private body: InstancedMesh; private cap: InstancedMesh; private mark: InstancedMesh; private ring: InstancedMesh;
   private at = new Map<string, { i: number; def: KnobDef; now: number; goal: number; need: number; hover: number }>();
   private led: InstancedBufferAttribute;
-  constructor(defs: readonly KnobDef[], env: Texture | null) {
+  private historic = new Map<number, Mesh>();
+  constructor(defs: readonly KnobDef[], env: Texture | null, classic: ClassicParts | null = null) {
     const n = defs.length, metal = new MeshStandardMaterial({ color: 0x17191c, roughness: 0.38, metalness: 0.75, envMap: env, envMapIntensity: 1.1, flatShading: true });
     this.body = new InstancedMesh(knurled(1, KNOB_H), metal, n);
     this.cap = new InstancedMesh(new CylinderGeometry(0.78, 0.82, 0.16, 40), new MeshStandardMaterial({ roughness: 0.45, metalness: 0.35, envMap: env }), n);
@@ -156,6 +158,11 @@ export class KnobBank {
     this.root.add(this.ring, this.body, this.cap, this.mark);
     this.update(1, true);
     for (const m of this.root.children as InstancedMesh[]) m.computeBoundingSphere();
+    if (classic) {
+      defs.forEach((def, i) => { const m = classic.knob(def.id.split(':')[0]); if (m) { m.scale.set(def.r, 1, def.r); this.historic.set(i, m); this.root.add(m); } });
+      if (this.historic.size === n) { this.body.visible = this.cap.visible = this.mark.visible = false; this.update(1, true); }
+      else { for (const m of this.historic.values()) m.removeFromParent(); this.historic.clear(); }
+    }
   }
   /** Value of a knob, 0 … 1. */
   set(id: string, f: number) { const k = this.at.get(id); if (k) k.goal = f; }
@@ -168,6 +175,7 @@ export class KnobBank {
         k.now += (k.goal - k.now) * k1;
         const { x, z, r } = k.def, a = -(k.now - 0.5) * SWEEP;
         q4.setFromAxisAngle(UP, a);
+        const historic = this.historic.get(k.i); if (historic) { historic.position.set(x, 0, z); historic.rotation.y = a; }
         this.body.setMatrixAt(k.i, m4.compose(v3.set(x, 0, z), q4, ONE).scale(v3.set(r, 1, r)));
         this.cap.setMatrixAt(k.i, m4.compose(v3.set(x, KNOB_H + 0.02, z), q4, ONE).scale(v3.set(r, 1, r)));
         this.mark.setMatrixAt(k.i, m4.compose(v3.set(x - Math.sin(a) * r * 0.42, KNOB_H + 0.12, z - Math.cos(a) * r * 0.42), q4, ONE).scale(v3.set(1, 1, r)));
@@ -177,7 +185,7 @@ export class KnobBank {
       if (Math.abs(l.getX(k.i) - c) + Math.abs(l.getY(k.i) - k.now) + Math.abs(l.getZ(k.i) - k.need) + Math.abs(l.getW(k.i) - k.hover) > 1e-4) { l.setXYZW(k.i, c, k.now, k.need, k.hover); l.needsUpdate = true; }
     }
   }
-  dispose() { for (const m of this.root.children as InstancedMesh[]) { m.geometry.dispose(); (m.material as MeshStandardMaterial).dispose(); m.dispose(); } }
+  dispose() { for (const m of [this.body, this.cap, this.mark, this.ring]) { m.geometry.dispose(); (m.material as MeshStandardMaterial).dispose(); m.dispose(); } for (const m of this.historic.values()) m.removeFromParent(); this.historic.clear(); }
 }
 
 // ------------------------------------------------------------------ housing, plate, display

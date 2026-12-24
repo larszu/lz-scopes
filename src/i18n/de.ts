@@ -32,6 +32,7 @@ import shading from './de/shading';
 import shsim from './de/shsim';
 import shdev from './de/shdev';
 import shplay from './de/shplay';
+import shcoffee from './de/shcoffee';
 import shmis from './de/shmis';
 import shlap from './de/shlap';
 import source from './de/source';
@@ -88,6 +89,7 @@ export const de: Record<Key, Msg> = {
   ...shsim,
   ...shdev,
   ...shplay,
+  ...shcoffee,
   ...shmis,
   ...shlap,
   ...source,

@@ -541,9 +541,11 @@ async function rcpAim(page: Page, key: string): Promise<[number,number]> {
   expect(await page.evaluate(([x,y])=>document.elementFromPoint(x,y)?.tagName,at)).toBe('CANVAS');
   return at;
 }
-async function rcpPull(page:Page,key:string,dy:number) {
+async function rcpPull(page:Page,key:string,dy:number,segments=2) {
   const [x,y]=await rcpAim(page,key);await page.mouse.down();
-  for(let i=1;i<=6;i++)await page.mouse.move(x,y+dy*i/6);
+  // Two real successive movements exercise the held control without six software-rendered
+  // pointer round trips per knob; the finer (<=14 px) movement path still applies at 20 px.
+  for(let i=1;i<=segments;i++)await page.mouse.move(x,y+dy*i/segments);
   await page.mouse.up();
 }
 const otherCameras=(page:Page)=>page.evaluate(()=>JSON.stringify(Object.fromEntries(Object.entries(window.game!.s.ccu).filter(([id])=>id!=='cam4'))));
@@ -564,11 +566,14 @@ test('Spiel: Original-RCP-Gehäuse, vier echte Iris-Taster und Blendensteuerung'
     await state(page,g=>g.s.router.out.scope).toBe(cam);
   }
   const other=await otherCameras(page), read=()=>page.evaluate(()=>window.game!.s.ccu.cam4.controls.iris),before=await read();
-  await rcpPull(page,'rcp/iris:cam4',-40);await expect.poll(read).toBeGreaterThan(before);
+  await rcpPull(page,'rcp/iris:cam4',-40,6);await expect.poll(read).toBeGreaterThan(before);
   expect(await otherCameras(page)).toBe(other); expect(errors).toEqual([]);await ctx.close();
 });
 for(const group of [{name:'Weiß-/Schwarzabgleich',controls:['whiteR','whiteB','blackR','blackB']},{name:'Gamma/Knee/Farbe',controls:['masterGamma','knee','saturation','hue']}]){
   test(`Spiel: Original-RCP-Drehknöpfe ${group.name} verändern nur Kamera 4`,async({browser})=>{
+    // The four-control sequence is tested on its own CI runner: each mouse command
+    // waits for a WebGL frame on software-backed Chromium, not just JavaScript execution.
+    test.setTimeout(480_000);
     const ctx=await browser.newContext({viewport:rcpViewport,locale:'de-DE'}),page=await ctx.newPage(),errors:string[]=[];
     page.on('pageerror',e=>errors.push(e.message));await play(page,'first');await sit(page,'shading');
     const other=await otherCameras(page);

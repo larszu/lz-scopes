@@ -39,7 +39,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$LZS_PRIVATE_SOURCE_SHA"
           test "$(git rev-parse 'HEAD^{tree}')" = "$LZS_PRIVATE_SOURCE_TREE"
           test -z "$(git status --porcelain --untracked-files=all)"
-          node scripts/private-scopes-lane.mjs
+          node --input-type=module -e "import {assertPrivateLane} from './scripts/private-scopes-lane.mjs';assertPrivateLane()"
           node -e "const p=require('./package.json');if(p.version!==process.env.LZS_PRIVATE_VERSION)process.exit(1)"
           dir=$(mktemp -d "$RUNNER_TEMP/scopes-private-output.XXXXXX")
           chmod 700 "$dir"
@@ -50,8 +50,10 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
+          LZS_DESKTOP_LICENCE_MODE=legacy npx vitest run test/paidBuild.test.ts test/lizenz.test.ts test/privatePaidRef.test.ts test/privateScopesLane.test.ts
+          node scripts/private-scopes-lane.mjs
           node scripts/lizenz-schluessel.mjs
-          npx vitest run test/paidBuild.test.ts test/lizenz.test.ts test/privatePaidRef.test.ts test/privateScopesLane.test.ts
+          npx vitest run test/paidBuild.test.ts test/privatePaidRef.test.ts test/privateScopesLane.test.ts
           npm run build
           node -e "if(require('./dist/licence-build.json').officialPaidBuild!==true)process.exit(1)"
           node scripts/ffmpeg-fetch.mjs darwin-universal

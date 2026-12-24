@@ -11,12 +11,24 @@ import type { ScopeType } from './graticule';
 import type { PanelState } from './panel';
 import type { SourceKind, SourceSettings } from './sources';
 import { validateCommand, type Command } from '../server/control.mjs';
+import { t } from './i18n';
+import { button } from './ui/controls';
+
+export const LAPTOP_MEASURE_SCOPES = ['wf-luma', 'parade', 'vector', 'hist'] as const;
+export type LaptopMeasureScope = typeof LAPTOP_MEASURE_SCOPES[number];
+
+/** Keep the picture present, prefer the existing visible measuring panel. */
+export function laptopMeasurementPanel(panels: readonly Pick<PanelState, 'scope'>[], visible: readonly number[]): number | undefined {
+  const available = visible.filter((i) => Number.isInteger(i) && panels[i]);
+  return available.find((i) => panels[i].scope !== 'picture') ?? available[1];
+}
 
 /** From the game to the app. `frame` carries the picture as a transferred ArrayBuffer. */
 export type SimToApp =
   | { lz: 'frame'; w: number; h: number; name: string; buf: ArrayBuffer }
   | { lz: 'view'; scopes: ScopeType[]; falseColor: boolean; roi: readonly [number, number, number, number] | null }
-  | { lz: 'command'; command: unknown };
+  | { lz: 'command'; command: unknown }
+  | { lz: 'measure'; scope: LaptopMeasureScope };
 /** From the app to the game: running, picture taken over, the player wants to get up (Escape). */
 export type AppToSim = { lz: 'ready' } | { lz: 'taken' } | { lz: 'leave' } | { lz: 'touched' };
 
@@ -73,6 +85,8 @@ export function prepare() {
 
 export interface AppHooks {
   state: { panels: PanelState[] };
+  visiblePanels(): number[];
+  measureControls: HTMLElement;
   addSource(kind: SourceKind, name?: string, url?: string, settings?: Partial<SourceSettings>): Source;
   setLayout(key: string): void;
   execute(c: Command): unknown;
@@ -85,6 +99,15 @@ export function attach(app: AppHooks) {
   const src = app.addSource('stream', 'Router', '', { colorspace: '709', transfer: 'sdr' });
   for (const p of app.state.panels) p.sourceId = src.id;
   let size = '', name = '';
+  // Use one operation for the real on-screen buttons and the controller. Native select popup
+  // hit testing can differ on a transformed iframe; these always work inside the laptop display.
+  const measure = (scope: LaptopMeasureScope) => {
+    let i = laptopMeasurementPanel(app.state.panels, app.visiblePanels());
+    if (i === undefined) { app.setLayout('l2'); i = laptopMeasurementPanel(app.state.panels, app.visiblePanels()); }
+    if (i !== undefined) app.execute({ cmd: 'panel.scope', panel: i + 1, scope } as Command);
+  };
+  const labels = { 'wf-luma': t('shlap.wfm'), parade: t('shlap.parade'), vector: t('shlap.vector'), hist: t('shlap.hist') };
+  app.measureControls.replaceChildren(...LAPTOP_MEASURE_SCOPES.map(scope => button(labels[scope], () => measure(scope), { small: true, attrs: { 'data-measure': scope } })));
   window.addEventListener('message', (e: MessageEvent<SimToApp>) => {
     if (e.source !== host || !e.data || typeof e.data !== 'object') return;
     const m = e.data;
@@ -101,6 +124,8 @@ export function attach(app: AppHooks) {
       src.roi = m.roi && src.width ? [m.roi[0] * src.width, m.roi[1] * src.height, m.roi[2] * src.width, m.roi[3] * src.height].map(Math.round) as [number, number, number, number] : null;
       app.setLayout(list.length < 3 ? 'l2' : 'l4');
       app.refresh();
+    } else if (m.lz === 'measure' && LAPTOP_MEASURE_SCOPES.includes(m.scope)) {
+      measure(m.scope);
     } else if (m.lz === 'command') { const c = validateCommand(m.command); if (c.ok) try { app.execute(c.command); } catch (err) { console.warn('simulator command', err); } }
   });
   // Escape closes what is open in the app first; with nothing open the player gets up

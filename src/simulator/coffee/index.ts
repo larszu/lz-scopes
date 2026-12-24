@@ -14,8 +14,8 @@ export function coffeeNext(phase: CoffeePhase, action: CoffeeAction, enabled: bo
   if (action === 'tip' && phase === 'desk') return 'spilled';
   return phase;
 }
-export const COFFEE_HOME: V3 = [1006, FLOOR + 46, -386]; // existing studio-table cup position
-export const COFFEE_DESK: V3 = [27, DESK, 125]; // beside the RCP, in sight of the shading chair
+export const COFFEE_HOME: V3 = [1035, FLOOR + 46, -374]; // front-right tabletop edge, clear of the chart interaction
+export const COFFEE_DESK: V3 = [39, DESK, 100]; // clear strip between RCP and laptop; above the bottom navigation
 export function deskBlocked(phase: CoffeePhase, id: string): boolean { return phase === 'spilled' && (id === 'rcp' || id === 'router'); }
 
 export function createCoffee(onOutage: (on: boolean) => void, notice: (text: string) => void) {
@@ -31,7 +31,7 @@ export function createCoffee(onOutage: (on: boolean) => void, notice: (text: str
   mug.add(body, rim, base, handle, fill);
   const marker = new Mesh(new RingGeometry(5, 6.4, 32), new MeshBasicMaterial({ color: 0xcbb580, transparent: true, opacity: 0.8, depthWrite: false })); marker.rotation.x = -Math.PI / 2; marker.position.set(COFFEE_DESK[0], DESK + 0.18, COFFEE_DESK[2]); root.add(marker);
   const puddle = new Group(); root.add(puddle);
-  const stains = [[30, DESK + 0.45, 122, 13, 7], [25, DESK + 5.2, 110, 9, 4], [19, DESK + 7, 105, 12, 3], [36, DESK + 0.6, 105, 6, 10]];
+  const stains = [[39, DESK + 0.45, 102, 13, 7], [27, DESK + 5.2, 100, 9, 4], [19, DESK + 7, 97, 12, 3], [36, DESK + 0.6, 95, 6, 10]];
   for (const [x,y,z,rx,rz] of stains) { const m = new Mesh(new CircleGeometry(1, 28), liquid); m.rotation.x = -Math.PI / 2; m.position.set(x,y,z); m.scale.set(rx,rz,1); puddle.add(m); }
   const drops = Array.from({length: 7}, (_, i) => { const m = new Mesh(new SphereGeometry(0.7 - (i % 3) * 0.12, 8, 6), liquid); puddle.add(m); return m; });
   const panel = document.createElement('div'); panel.className = 'coffee-notice'; panel.hidden = true;
@@ -79,7 +79,7 @@ export function createCoffee(onOutage: (on: boolean) => void, notice: (text: str
       if (phase === 'carried') { const forward = seated ? 27 : 36; mug.position.set(x + Math.cos(yaw)*19 - Math.sin(yaw)*forward, FLOOR + (seated ? 88 : 106), z - Math.sin(yaw)*19 - Math.cos(yaw)*forward); }
       if (phase === 'spilled') { spillAt = Math.min(1.6, spillAt + dt); const u = Math.min(1,spillAt / 0.38); mug.rotation.z = u * 1.48; mug.position.y = DESK + u * 4;
         for (let i=0;i<stains.length;i++) { const scale = Math.max(0.001, Math.min(1, (spillAt-i*0.09)/0.7)); const [,,,rx,rz]=stains[i]; puddle.children[i].scale.set(rx*scale,rz*scale,1); }
-        drops.forEach((d,i)=>{const a = Math.max(0,Math.min(1,(spillAt-i*0.045)/0.6));d.visible=a>0&&a<1;d.position.set(28-12*a,DESK+6+4*Math.sin(a*Math.PI),124-17*a+(i%3-1)*3);});
+        drops.forEach((d,i)=>{const a = Math.max(0,Math.min(1,(spillAt-i*0.045)/0.6));d.visible=a>0&&a<1;d.position.set(39-17*a,DESK+6+4*Math.sin(a*Math.PI),100-3*a+(i%3-1)*3);});
       }
     },
   };

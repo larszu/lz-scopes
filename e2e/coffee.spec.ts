@@ -11,8 +11,8 @@ interface Point { x: number; y: number; z: number; clone(): Point; project(cam: 
 interface Probe {
   coffee: { phase: string; enabled: boolean; mug: { position: Point } };
   cam: { position: Point; quaternion: { toArray(): number[] } };
-  player: { travelling: boolean; station: string | null };
-  s: { hand: string; ccu: Record<string,{ controls: { iris:number } }>; router: unknown; mixer: unknown };
+  player: { travelling: boolean; station: string | null; w: {x:number;z:number} };
+  s: { studio: { chart: string }; hand: string; ccu: Record<string,{ controls: { iris:number } }>; router: unknown; mixer: unknown };
   regie: { screens: { shading: { material: { color: { r:number } } } } };
   devices: { keyPosition(key:string,point:Point):Point|null };
   put(x:number,z:number,yaw?:number):void; sit(id:string):void; stand():void;
@@ -30,20 +30,23 @@ async function aim(page:Page, key?:string):Promise<[number,number]> {
   }
   return xy;
 }
-test('Free practice: take coffee, carry, spill, virtual desk fails and resets', async({browser})=>{
-  const ctx=await browser.newContext({viewport:{width:1000,height:650},locale:'en-US'}); const page=await ctx.newPage();
+for (const viewport of [{width:1000,height:650},{width:1440,height:900}]) test(`Free practice: take coffee, carry, spill, virtual desk fails and resets (${viewport.width}×${viewport.height})`, async({browser})=>{
+  const ctx=await browser.newContext({viewport,locale:'en-US'}); const page=await ctx.newPage();
   await page.goto(`${base}simulator.html?view=3d&probe`);
   await page.waitForFunction(()=>!!(window as unknown as {game?:Probe}).game,null,{timeout:150_000});
   await page.locator('[data-mission="free"]').click();
   await phase(page,'home');
-  await page.evaluate(()=>{const g=(window as unknown as {game:Probe}).game;g.stand();g.put(1006,-338,0);});
+  await page.evaluate(()=>{const g=(window as unknown as {game:Probe}).game;g.stand();g.put(1035,-338,0);});
   await page.keyboard.press('e'); await phase(page,'carried');
-  await page.evaluate(()=>{const g=(window as unknown as {game:Probe}).game;g.put(27,149,0);});
+  expect(await page.evaluate(()=> (window as unknown as {game:Probe}).game.s.studio.chart)).toBe('mark');
+  await page.evaluate(()=>{const g=(window as unknown as {game:Probe}).game;g.put(39,160,0);});
   await page.keyboard.press('e'); await phase(page,'desk');
+  expect(await page.evaluate(()=> (window as unknown as {game:Probe}).game.player.station)).toBeNull();
   await page.evaluate(()=> (window as unknown as {game:Probe}).game.sit('shading'));
   await expect.poll(()=>page.evaluate(()=> (window as unknown as {game:Probe}).game.player.travelling)).toBe(false);
   const before=await page.evaluate(()=>{const g=(window as unknown as {game:Probe}).game;return {color:g.regie.screens.shading.material.color.r,hand:g.s.hand,ccu:JSON.stringify(g.s.ccu),router:JSON.stringify(g.s.router),mixer:JSON.stringify(g.s.mixer)};});
-  const [x,y]=await aim(page); expect(x).toBeGreaterThan(0);expect(x).toBeLessThan(1000);expect(y).toBeGreaterThan(0);expect(y).toBeLessThan(650);
+  const [x,y]=await aim(page); expect(x).toBeGreaterThan(0);expect(x).toBeLessThan(viewport.width);expect(y).toBeGreaterThan(0);expect(y).toBeLessThan(viewport.height);
+  expect(await page.evaluate(([x,y])=>document.elementFromPoint(x,y)?.tagName,[x,y])).toBe('CANVAS');
   await page.mouse.down();await page.mouse.move(x+42,y,{steps:5});await page.mouse.up();
   await phase(page,'spilled'); await expect(page.locator('.coffee-notice')).toBeVisible();
   const failed=await page.evaluate(()=>{const g=(window as unknown as {game:Probe}).game;return {color:g.regie.screens.shading.material.color.r,ccu:JSON.stringify(g.s.ccu),router:JSON.stringify(g.s.router),mixer:JSON.stringify(g.s.mixer)};});

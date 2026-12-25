@@ -34,6 +34,11 @@
 .g3 .map{position:absolute;left:28px;bottom:28px;width:176px;height:128px;border-radius:14px;background:rgba(12,14,17,.6)}.g3.seated .map{opacity:0}
 .g3 [hidden]{display:none!important}
 .g3 .places{position:absolute;right:28px;bottom:28px;display:flex;gap:8px;pointer-events:auto}.g3 .places button,.g3 .touch button{appearance:none;border:0;border-radius:12px;background:rgba(12,14,17,.72);color:#f1f3f5;font:600 14px/1 var(--font,system-ui);padding:13px 15px;min-height:44px;cursor:pointer}.g3 .places button:hover{background:rgba(40,45,52,.9)}.g3 .places button[aria-pressed=true]{background:#f1f3f5;color:#111418}
+/* Shading and the close-up RCP seat use a dedicated navigation strip, not a row over
+   the front panel. The renderer follows the actual canvas height, so no button can steal a knob's pointer. */
+.g3.rcp-dock canvas.view{height:calc(100% - 72px)}
+.g3.rcp-dock .places{left:12px;right:12px;top:calc(100% - 72px);bottom:0;align-items:center;overflow-x:auto;justify-content:safe end}
+.g3.rcp-dock .places button{flex:none;white-space:nowrap}
 .g3 .toast{position:absolute;left:50%;top:20%;transform:translate(-50%,-10px);font-size:30px;font-weight:800;opacity:0;transition:opacity .25s,transform .25s;color:#8df0a4}.g3 .toast.on{opacity:1;transform:translate(-50%,0)}
 .g3 .touch{position:absolute;right:28px;bottom:96px;display:none;gap:8px;pointer-events:auto}@media (pointer:coarse){.g3 .touch{display:flex}.g3 .map{display:none}}
 .g3 .sheet{position:absolute;inset:0;display:grid;grid-template-columns:minmax(0,1fr);background:linear-gradient(90deg,rgba(5,7,9,.95),rgba(5,7,9,.86) 62%,rgba(5,7,9,.35));overflow:auto}.g3 .sheet[hidden]{display:none}

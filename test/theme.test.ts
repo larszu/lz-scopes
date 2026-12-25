@@ -54,6 +54,11 @@ describe('neutral interface', () => {
     expect(contrast(colour('sel-text'), colour('sel-bg'))).toBeGreaterThan(4.5);
   });
 
+  it('segment container uses a named radius token, including its 2 px inset', () => {
+    expect(css).toContain('--radius-segment: calc(var(--radius) + 2px)');
+    expect(app).toMatch(/\.seg \{[^}]*border-radius: var\(--radius-segment\)/);
+  });
+
   it('scope background is shared, not part of a skin', () => {
     expect((css.match(/--scope-bg:/g) ?? []).length).toBe(1);
     expect(app).not.toContain('--scope-bg:');

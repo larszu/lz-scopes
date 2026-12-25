@@ -63,7 +63,7 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
       mc.save(); mc.translate(w / 2, hh / 2); mc.rotate(-yaw); mc.fillStyle = '#fff'; mc.beginPath(); mc.moveTo(0, -14); mc.lineTo(9, 10); mc.lineTo(0, 5); mc.lineTo(-9, 10); mc.fill(); mc.restore();
     },
     toast(text) { toast.textContent = text; toast.classList.add('on'); clearTimeout(toastTimer); toastTimer = window.setTimeout(() => toast.classList.remove('on'), 1500); },
-    seated(at) { el.classList.toggle('seated', !!at); el.classList.toggle('at-laptop', at === 'laptop'); places.hidden = !at; if (at) places.replaceChildren(...(placeIds.includes(at) ? placeIds.map((p) => h('button', { type: 'button', 'aria-pressed': String(p === at), onclick: () => on.place(p) }, k(`p.${p}`))) : []), h('button', { type: 'button', onclick: () => on.stand() }, k('stand'))); },
+    seated(at) { el.classList.toggle('seated', !!at); el.classList.toggle('at-laptop', at === 'laptop'); el.classList.toggle('rcp-dock', at === 'shading' || at === 'rcp'); places.hidden = !at; if (at) places.replaceChildren(...(placeIds.includes(at) ? placeIds.map((p) => h('button', { type: 'button', 'aria-pressed': String(p === at), onclick: () => on.place(p) }, k(`p.${p}`))) : []), h('button', { type: 'button', onclick: () => on.stand() }, k('stand'))); },
     loading(s) { load.classList.toggle('off', s === null); if (s !== null) load.textContent = `${k('loading')} ${Math.round(s * 100)} %`; },
   };
 }

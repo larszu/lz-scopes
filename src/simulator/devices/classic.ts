@@ -1,8 +1,21 @@
 // Restore the independently animated, baked original RCP meshes; preserve the current panel's four live controls.
 // Source/provenance: assets/README.md. Neither the old three-panel housing nor its static labels are reused.
-import { BufferAttribute, BufferGeometry, Mesh, MeshBasicMaterial, SRGBColorSpace, TextureLoader, type Texture } from 'three';
+import { BufferAttribute, BufferGeometry, Mesh, MeshBasicMaterial, MeshStandardMaterial, SRGBColorSpace, TextureLoader, type Texture } from 'three';
 import modelUrl from './assets/historic-parts.bin?url';
 import atlasUrl from './assets/historic-parts.webp?url';
+import shellUrl from './assets/historic-shell.glb?url';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { Group, Object3D } from 'three';
+
+/** Genuine original single-panel shell; clone only the mesh, never its original inactive buttons. */
+export async function loadClassicShell(env: Texture | null): Promise<{ clone(): Group; dispose(): void } | null> {
+  try {
+    const model = (await new GLTFLoader().parseAsync(await modelBytes(shellUrl), '')).scene;
+    model.traverse(o => { if (o instanceof Mesh && o.material instanceof MeshStandardMaterial) { o.material.envMap = env; o.material.envMapIntensity = 1.0; if (o.material.name === 'RCP Anthrazit') { o.material.emissive.copy(o.material.color); o.material.emissiveIntensity = 0.13; } } });
+    const clone = () => { const g = model.clone(true); g.name = 'historic-rcp-shell'; return g; };
+    return { clone, dispose() { model.traverse((o: Object3D) => { if (o instanceof Mesh) { o.geometry.dispose(); const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(m => m.dispose()); } }); } };
+  } catch { return null; }
+}
 
 type Vec = [number, number, number];
 interface PartData { name: string; n: number; lo: Vec; span: Vec; pos: number; idx: number; ni: number; uv: number }

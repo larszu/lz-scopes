@@ -45,7 +45,7 @@ export interface AppState {
 /** `hidden` keeps the window off screen (LZS_HIDDEN): for checks that need no pixels, e.g. the native menu. */
 /** `env` adds environment variables, e.g. LZS_MEDIA_FILE (files released as inputs, e2e/clip.spec.ts). */
 /** `plain` starts without Playwright's focus emulation (plainElectron): for windows that are really hidden. */
-export async function launchApp(opts: { profile?: string; port?: number; lang?: 'de' | 'en'; hidden?: boolean; plain?: boolean; env?: Record<string, string> } = {}): Promise<App> {
+export async function launchApp(opts: { profile?: string; port?: number; lang?: 'de' | 'en'; hidden?: boolean; plain?: boolean; freeEdition?: boolean; env?: Record<string, string> } = {}): Promise<App> {
   if (!existsSync(join(ROOT, 'dist', 'index.html'))) throw new Error('dist fehlt – npm run test:e2e baut es');
   const port = opts.port ?? await freePort();
   const profile = opts.profile ?? mkdtempSync(join(tmpdir(), 'lzs-e2e-'));
@@ -95,11 +95,15 @@ export async function launchApp(opts: { profile?: string; port?: number; lang?: 
   };
   // the main window connects to /control?role=app once it has booted, then answers commands
   await until(async () => (await (await fetch(`${base}/api/control`)).json()).connected === true, 60_000, 'Hauptfenster verbindet sich nicht mit der Bridge');
-  await until(async () => (await post({ cmd: 'state' })).body.ok === true, 90_000, 'Hauptfenster beantwortet keine Steuerbefehle');
+  // Free clients may read the state but remote-control POST is deliberately Pro-only.
+  const readState = async () => (await (await fetch(`${base}/api/control`)).json()).state as AppState | null;
+  if (opts.freeEdition) await until(readState, 90_000, 'Hauptfenster meldet keinen Zustand');
+  else await until(async () => (await post({ cmd: 'state' })).body.ok === true, 90_000, 'Hauptfenster beantwortet keine Steuerbefehle');
   // the tests measure trace levels by brightness: a white mono trace instead of the picture-colour
   // standard, where a blue bar draws darker than a white one (a spec needing another colour sets it)
-  if (!opts.profile) await control({ cmd: 'setting', key: 'tint', value: 'white' });
+  if (!opts.profile && !opts.freeEdition) await control({ cmd: 'setting', key: 'tint', value: 'white' });
   const state = async () => {
+    if (opts.freeEdition) { const s = await readState(); if (!s) throw Error('App state missing'); return s; }
     const r = await control({ cmd: 'state' });
     if (!r.ok) throw new Error(r.error);
     return r.result as AppState;

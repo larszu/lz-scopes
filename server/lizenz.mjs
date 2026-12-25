@@ -13,7 +13,11 @@ import {
   pruefeLizenz, setzeLizenz, beobachteLizenz, darf, gesperrt, istPro, istProFunktion, lizenzpflicht, setzeLizenzpflicht, lizenzZustand, meldung, produkt,
 } from './vendor/lz-lizenz/index.js';
 
+import { OFFICIAL_PAID_BUILD } from './officialPaidBuild.mjs';
+
 export const PRODUKT = 'lz-scopes';
+// An official paid build is locked before any feature checks or asynchronous licence reads.
+if (OFFICIAL_PAID_BUILD) setzeLizenzpflicht(PRODUKT, true);
 export const KAUFEN = 'https://lizenz.zumpelars.de/kaufen/lz-scopes';
 
 // Release date of this version: licences with updates until at least this day unlock it.
@@ -95,7 +99,7 @@ export const pro = () => istPro(PRODUKT);
 export const pflicht = () => lizenzpflicht(PRODUKT);
 export const zustand = () => lizenzZustand(PRODUKT);
 /** Preview / tests: switch the licence duty on or off (undefined = catalogue). */
-export const setzePflicht = (an) => setzeLizenzpflicht(PRODUKT, an);
+export const setzePflicht = (an) => setzeLizenzpflicht(PRODUKT, OFFICIAL_PAID_BUILD ? true : an);
 
 /** The error a locked input or function reports (bridge message, translated in the page as bridge.lizenz.pro). */
 export function proFehler(f) {

@@ -9,7 +9,7 @@ import { CONTROL_IDS, RANGE, clampControl, type ControlId } from '../camera';
 import { CAMS, DEVICE_AT, INPUTS, OUTPUTS, type CamId, type GameState, type Hit, type InputId, type Lamp, type OutputId, type Part, type Place3, type SourceId, type StationId, type Store, type Touchable } from '../contract';
 import { controlName, knobText } from '../knobs';
 import * as mix from './mixer';
-import { loadClassicParts } from './classic';
+import { loadClassicParts, loadClassicShell } from './classic';
 import { Display, KeyBank, KnobBank, font, housing, type GlowName, type KeyDef, type KnobDef } from './parts';
 import * as rt from './router';
 
@@ -174,31 +174,35 @@ export async function createDevices(store: Store, env: Texture | null = null): P
   // ---------------------------------------------------------------- camera panels
   const C = DEVICE_AT.rcp, ck: KeyDef[] = [], kd: KnobDef[] = [], unit = (i: number) => (i - 1.5) * 14.2;
   const KNOBS: [ControlId, string, number, number][] = [
-    ['whiteR', 'WHITE R', 0xb3261b, 0], ['whiteB', 'WHITE B', 0x2350b8, 0], ['blackR', 'BLACK R', 0x5d1712, 0], ['blackB', 'BLACK B', 0x16295c, 0],
-    ['masterGamma', 'GAMMA', 0x6b7076, 1], ['knee', 'KNEE', 0x6b7076, 1], ['saturation', 'SAT', 0x6b7076, 1], ['hue', 'HUE', 0x6b7076, 1],
+    ['whiteR', 'WHITE R', 0xb3261b, 1], ['whiteB', 'WHITE B', 0x2350b8, 1], ['blackR', 'BLACK R', 0xb3261b, 2], ['blackB', 'BLACK B', 0x2350b8, 2],
+    ['masterGamma', 'GAMMA', 0x6b7076, 0], ['knee', 'KNEE', 0x6b7076, 0], ['saturation', 'SAT', 0x6b7076, 0], ['hue', 'HUE', 0x6b7076, 0],
   ];
   const share = (c: ControlId, v: number) => (v - RANGE[c].min) / (RANGE[c].max - RANGE[c].min), knobX = (i: number, n: number) => unit(i) - 4.95 + (n % 4) * 3.3;
+  const knobAt = (i: number, n: number, row: number) => ({x: row ? unit(i) + (n % 2 ? 3.3 : -3.3) : knobX(i,n), z: -3.8 + row * 3.5});
   const LEVER = { shut: 16, open: 7.4 }, FUNCS = ['pvw', 'fine', 'cap', 'call'] as const;
   CAMS.forEach((cam, i) => {
     ck.push({ id: `hand:${cam}`, x: unit(i), z: -16.8, w: 12.8, d: 2.7, text: String(i + 1), size: 2.1 });
     FUNCS.forEach((f, n) => ck.push({ id: `${f}:${cam}`, x: knobX(i, n), z: -7.5, w: 2.9, d: 2.1, text: { pvw: 'PVW', fine: 'FINE', cap: 'CAP', call: 'CALL' }[f], size: 0.8 }));
-    KNOBS.forEach(([c, , tint, row], n) => kd.push({ id: `${c}:${cam}`, x: knobX(i, n), z: -3.6 + row * 4.4, r: 0.98, tint, centre: c === 'knee' ? 0 : share(c, RANGE[c].centre) }));
+    KNOBS.forEach(([c, , tint, row], n) => kd.push({ id: `${c}:${cam}`, ...knobAt(i, n, row), r: 0.98, tint, centre: c === 'knee' ? 0 : share(c, RANGE[c].centre) }));
   });
+  const originalShell = await loadClassicShell(env); if (originalShell) trash.push(originalShell);
   const cHouse = housing(C.w, C.d, 3, C.tilt, env, (c) => {
     CAMS.forEach((_, i) => {
       const x = unit(i);
       c.fillStyle = '#d6dade'; c.strokeRect(x - 6.8, -18.6, 13.6, 37.2);
-      c.font = font(0.58, 700); KNOBS.forEach(([, name, , row], n) => c.fillText(name, knobX(i, n), -1.72 + row * 4.4));
+      c.font = font(0.65, 700); KNOBS.forEach(([id, name, , row], n) => { const p = knobAt(i,n,row); c.fillStyle = id.endsWith('R') ? '#ff7770' : id.endsWith('B') ? '#82b9ff' : '#d6dade'; c.fillText(name,p.x,p.z + 1.45); });
       c.fillStyle = '#0a0b0c'; c.beginPath(); c.roundRect(x - 0.6, LEVER.open - 1.1, 1.2, LEVER.shut - LEVER.open + 2.2, 0.6); c.fill();
       c.fillStyle = '#d6dade'; c.textAlign = 'right';
       for (const [v, text] of [[0, 'C'], [64, '16'], [96, '11'], [128, '8'], [160, '5.6'], [192, '4'], [224, '2.8'], [255, '2']] as const) { const z = LEVER.shut + (LEVER.open - LEVER.shut) * (v / 255); c.fillText(text, x - 3.6, z); c.fillRect(x - 3.3, z - 0.035, 0.7, 0.07); }
       c.textAlign = 'left'; c.fillText('IRIS', x - 6.3, 17.7); c.textAlign = 'right'; c.fillText('M.BLACK', x + 6.3, 17.7); c.textAlign = 'center';
     });
-  });
+  }, !!originalShell);
+  if (originalShell) CAMS.forEach((_,i) => { const shell = originalShell.clone(); shell.position.x = unit(i); cHouse.deck.add(shell); });
   place(cHouse.root, C);
   const classic = await loadClassicParts(); if (classic) trash.push(classic);
   const cKeys = new KeyBank(ck, env), cKnobs = new KnobBank(kd, env, classic), shows = CAMS.map((_, i) => new Display(11.9, 3.9, unit(i), -11.8, 30));
-  cHouse.deck.add(cKeys.root, cKnobs.root, ...shows.map((d) => d.root));
+  const balances = CAMS.map((_, i) => {const d = new Display(3.35, 7.0, unit(i)+4.55, 12.6, 48); d.root.name = 'rcp-balance-readout'; return d;});
+  cHouse.deck.add(cKeys.root, cKnobs.root, ...shows.map((d) => d.root), ...balances.map(d=>d.root));
   const rcp = new Device('rcp', cHouse.root, cHouse.deck, 'rcp', (key) => { cKeys.hover(key); cKnobs.hover(key); held.hover = key; });
   const held = { hover: null as string | null }, fine: Partial<Record<CamId, boolean>> = {}, rest = { v: 0 };
   /** pushed down: how deep the lever is and how far the hand has moved since */
@@ -257,7 +261,7 @@ export async function createDevices(store: Store, env: Texture | null = null): P
     }, 2.3);
     rcp.add(`masterBlack:${cam}`, unit(i), LEVER.shut, 4.6, 4.6, 2.2, { ...control(cam, i, 'masterBlack', 0.35, (dx) => dx), front: true });
   });
-  all.push(rcp); root.add(cHouse.root); trash.push(cHouse, cKeys, cKnobs, ...shows);
+  all.push(rcp); root.add(cHouse.root); trash.push(cHouse, cKeys, cKnobs, ...shows, ...balances);
 
   // ---------------------------------------------------------------- every frame
   const lampOf = (on: boolean, glow: GlowName = 'white') => (on ? glow : 'off');
@@ -301,6 +305,12 @@ export async function createDevices(store: Store, env: Texture | null = null): P
       l.g.position.z = z; l.g.rotation.x = -(share('iris', v.iris) - 0.5) * 0.32; l.collar.rotation.y = -(share('masterBlack', v.masterBlack) - 0.5) * 4.7;
       l.topMat.color.set(air[cam] === 'air' ? 0xff3a28 : air[cam] === 'preview' ? 0x2fd36b : mine && (usable?.includes('iris') || held.hover === `iris:${cam}`) ? 0xd99a3a : 0x3a3f45);
       box.min.z = z - 1.8; box.max.z = z + 1.8; low.min.z = z - 2.3; low.max.z = z + 2.3;
+      balances[i].show(`${v.whiteR} ${v.whiteB} ${v.blackR} ${v.blackB}`, (c,w) => {
+        c.textAlign = 'center'; c.font = font(0.61,700); c.fillStyle = '#d6dade'; c.fillText('WHITE',w/2,0.65); c.fillText('BLACK',w/2,3.8);
+        for (const [id,y,colour] of [['whiteR',1.55,'#ff7770'],['whiteB',2.45,'#82b9ff'],['blackR',4.7,'#ff7770'],['blackB',5.6,'#82b9ff']] as const) {
+          c.textAlign='left'; c.fillStyle=colour; c.fillText(id.endsWith('R')?'R':'B',0.28,y); c.textAlign='right'; c.fillText(knobText(id,v[id]),w-0.28,y);
+        }
+      });
       shows[i].show(`${v.iris} ${v.masterBlack} ${u.cap} ${u.dead} ${u.make} ${mine}`, (c, w, h) => {
         c.textAlign = 'left'; c.font = font(1.7, 700); c.fillStyle = u.dead ? '#ff4a3a' : '#eef1f4'; c.fillText(u.dead ? 'NO SIGNAL' : u.cap ? 'CAPPED' : fNumber(v.iris), 0.55, 1.25);
         c.font = font(0.85); c.fillStyle = '#8d949b'; c.fillText('M.BLACK', 0.55, h - 0.85); c.fillStyle = '#eef1f4'; c.fillText(knobText('masterBlack', v.masterBlack), 5, h - 0.85);

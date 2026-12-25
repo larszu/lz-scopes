@@ -226,7 +226,7 @@ test.describe.configure({ timeout: 300_000 });
 
 type Station = 'shading' | 'mixer' | 'router' | 'laptop' | 'wall';
 interface Game {
-  s: { mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number } }> };
+  s: { mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number; masterBlack: number } }> };
   cam: { position: { clone(): Point; toArray(): number[] }; quaternion: { toArray(): number[] } };
   devices: { keyPosition(key: string, to: Point): Point | null };
   player: { w: { x: number; z: number }; station: Station | null; third: boolean; travelling: boolean; me: { root: { visible: boolean }; headHidden: boolean } };
@@ -586,3 +586,17 @@ for(const group of [{name:'Weiß-/Schwarzabgleich',controls:['whiteR','whiteB','
     expect(errors).toEqual([]);await ctx.close();
   });
 }
+
+test('Spiel: horizontaler Master-Black-Zug am Original-RCP verändert nur Kamera 4 (#366)', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:rcpViewport,locale:'de-DE'}), page=await ctx.newPage(),errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'first');await sit(page,'shading');
+  const other=await otherCameras(page), read=()=>page.evaluate(()=>window.game!.s.ccu.cam4.controls.masterBlack),before=await read();
+  const [x,y]=await rcpAim(page,'rcp/masterBlack:cam4');
+  await page.mouse.down();
+  await page.mouse.move(x+20,y);await page.mouse.move(x+40,y);
+  await page.mouse.up();
+  await expect.poll(read).toBeGreaterThan(before+10);
+  expect(await otherCameras(page)).toBe(other);
+  expect(errors).toEqual([]);await ctx.close();
+});

@@ -72,11 +72,11 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   function capture() { sound.start(); if (!matchMedia('(pointer:coarse)').matches) void Promise.resolve(canvas.requestPointerLock ? canvas.requestPointerLock() : Promise.reject(new Error('no pointer lock'))).then(() => { if (document.pointerLockElement) noLock = false; }, () => { noLock = true; }); canvas.focus({ preventScroll: true }); }
   function sit(id: StationId) {
     hud.tip(null); hover(null); // the control under the pointer stays behind
-    if (held) { held.part.up(held.key); held = null; } if (station === id) return; station = id; fly(id === 'wall' ? 0.8 : 0.6); regie.seat(id); document.exitPointerLock?.(); hud.seated(id); hud.prompt('E', null); hud.mark(null); sound.play('open'); laptop.focus(id === 'laptop'); hover(null);
+    if (held) { held.part.up(held.key); held = null; } if (station === id) return; station = id; fly(id === 'wall' ? 0.8 : 0.6); regie.seat(id); document.exitPointerLock?.(); hud.seated(id); size(); hud.prompt('E', null); hud.mark(null); sound.play('open'); laptop.focus(id === 'laptop'); hover(null);
     const b = STATIONS[id].body; w = { ...walkerAt(b.p[0], b.p[2], b.yaw) };
   }
   function stand() {
-    if (!station) return; const b = STATIONS[station].body; laptop.focus(false); station = null; regie.seat(null); hud.seated(null); hud.tip(null); hover(null); fly(0.5); if (held) { held.part.up(held.key); held = null; }
+    if (!station) return; const b = STATIONS[station].body; laptop.focus(false); station = null; regie.seat(null); hud.seated(null); size(); hud.tip(null); hover(null); fly(0.5); if (held) { held.part.up(held.key); held = null; }
     // beside the chair, so that nobody stands in it
     w = walkerAt(b.p[0] + 46, b.p[2] + 34, b.yaw); yaw = b.yaw; pitch = -0.08; if (!hud.open) capture();
   }
@@ -101,7 +101,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const list = () => cards(saved.done), menu = () => { run = null; hud.menu(list(), saved.female, sound.muted, footage?.credit); document.exitPointerLock?.(); if (station) stand(); hud.objectives('', []); hud.live(null, null); };
   function begin(id: string) {
     sound.start(); steps = 0; const all = list(), i = now ? now.no : 0; if (id === 'again') id = now?.id ?? all[0].id; if (id === 'next') id = all[i]?.id ?? 'free';
-    if (station) { laptop.focus(false); station = null; regie.seat(null); hud.seated(null); } w = walkerAt(60, 262, 0.35); yaw = 0.35; pitch = -0.08; busy = null; hud.tip(null); hover(null);
+    if (station) { laptop.focus(false); station = null; regie.seat(null); hud.seated(null); size(); } w = walkerAt(60, 262, 0.35); yaw = 0.35; pitch = -0.08; busy = null; hud.tip(null); hover(null);
     if (id === 'free') { now = null; run = freePractice(store, 1 + (Date.now() % 9973)); hud.close(); sit('rcp'); return; }
     now = all.find((c) => c.id === id)!; run = startMission(id, store); hud.live(null, null); hud.brief(now);
   }
@@ -151,6 +151,8 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const onKey = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey || !hud.el.isConnected) return; const c = e.code;
     if (hud.open) { if (c === 'Escape' && hud.open === 'pause') { hud.close(); if (!station) capture(); e.preventDefault(); } return; }
+    // In a seat the visible navigation buttons must keep native keyboard navigation and activation.
+    if (station && (c === 'Tab' || ((c === 'Space' || c === 'Enter') && e.target instanceof HTMLButtonElement && e.target.closest('.places')))) return;
     if (/^(Key[WASD]|Arrow|Shift|Space|Key[CEVH]|Tab)/.test(c)) e.preventDefault();
     if (c === 'Escape') { if (station) stand(); else hud.pause(now?.title ?? k('pause')); return; }
     if (e.repeat) return; keys.add(c);
@@ -232,7 +234,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     feeds.watch(run ? CAMS : []); scene.updateMatrixWorld(); feeds.update(clock, s, seen as never); if (!stopped) mission(dt);
     eye(dt); signs(); laptop.place(cam, canvas.clientWidth, canvas.clientHeight); renderer.render(scene, cam);
   }
-  function size() { const W = hud.el.clientWidth || innerWidth, H = hud.el.clientHeight || innerHeight; renderer.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); }
+  function size() { const W = canvas.clientWidth || innerWidth, H = canvas.clientHeight || innerHeight; renderer.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); }
   addEventListener('resize', size); size(); eye(0); cam.position.copy(goal.p); cam.quaternion.copy(goal.q); from.at = 1; await renderer.compileAsync(scene, cam).catch(() => undefined);
   menu(); hud.loading(null); renderer.setAnimationLoop(frame);
   return { s, store, hud, cam, feeds, studio, regie, devices, laptop, begin, sit, stand, use, camKey, get run() { return run; }, get player() { return { w, yaw, pitch, third, station, me, arm, travelling: from.at < 1 }; }, put(x: number, z: number, y = 0, p = -0.08) { w = walkerAt(x, z, y); yaw = y; pitch = p; }, setThird(on: boolean) { third = on; }, blocks, info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };

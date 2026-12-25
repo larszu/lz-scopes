@@ -226,7 +226,7 @@ test.describe.configure({ timeout: 300_000 });
 
 type Station = 'shading' | 'mixer' | 'router' | 'laptop' | 'wall';
 interface Game {
-  s: { mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number } }> };
+  s: { mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number; masterBlack: number } }> };
   cam: { position: { clone(): Point; toArray(): number[] }; quaternion: { toArray(): number[] } };
   devices: { keyPosition(key: string, to: Point): Point | null };
   player: { w: { x: number; z: number }; station: Station | null; third: boolean; travelling: boolean; me: { root: { visible: boolean }; headHidden: boolean } };
@@ -586,3 +586,33 @@ for(const group of [{name:'Weiß-/Schwarzabgleich',controls:['whiteR','whiteB','
     expect(errors).toEqual([]);await ctx.close();
   });
 }
+
+for (const width of [1000,1280]) test(`Spiel: horizontaler Master-Black-Zug am Original-RCP verändert nur Kamera 4 (#366, ${width}px)`, async ({ browser }) => {
+  const viewport={...rcpViewport,width};
+  const ctx=await browser.newContext({viewport,locale:'de-DE'}), page=await ctx.newPage(),errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'first');await sit(page,'shading');
+  const other=await otherCameras(page), read=()=>page.evaluate(()=>window.game!.s.ccu.cam4.controls.masterBlack),before=await read();
+  const [x,y]=await rcpAim(page,'rcp/masterBlack:cam4');
+  await page.mouse.down();
+  await page.mouse.move(x+20,y);await page.mouse.move(x+40,y);
+  await page.mouse.up();
+  await expect.poll(read).toBeGreaterThan(before+10);
+  expect(await otherCameras(page)).toBe(other);
+  // The station buttons remain real, keyboard-accessible buttons outside the active 3D viewport.
+  const canvas=page.locator('canvas.view'), navigation=page.locator('.places button');
+  await expect(navigation).toHaveCount(5);
+  expect(await navigation.evaluateAll(buttons=>buttons.every(b=>b.getBoundingClientRect().top>=document.querySelector('canvas.view')!.getBoundingClientRect().bottom))).toBe(true);
+  await canvas.focus();
+  for(const button of await navigation.all()){await page.keyboard.press('Tab');await expect(button).toBeFocused();}
+  await page.keyboard.press('Shift+Tab');await page.keyboard.press('Shift+Tab');
+  await expect(navigation.filter({hasText:'Kreuzschiene'})).toBeFocused();
+  await page.keyboard.press('Enter');await state(page,g=>g.player.station).toBe('router');
+  expect(await canvas.evaluate(c=>c.clientHeight)).toBe(viewport.height);
+  await navigation.filter({hasText:'Übersicht'}).click();await state(page,g=>g.player.station).toBe('shading');
+  expect(await canvas.evaluate(c=>c.clientHeight)).toBeLessThan(viewport.height);
+  await page.keyboard.press('Escape');await state(page,g=>g.player.station).toBeNull();
+  await expect(page.locator('.places')).toBeHidden();
+  expect(await canvas.evaluate(c=>c.clientHeight)).toBe(viewport.height);
+  expect(errors).toEqual([]);await ctx.close();
+});

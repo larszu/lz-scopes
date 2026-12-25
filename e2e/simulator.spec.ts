@@ -39,7 +39,10 @@ test('Simulator directly accessible from the main Scopes window', async ({ brows
   await simulator.close();
   await page.setViewportSize({ width: 900, height: 700 });
   await expect(button).toBeHidden();
-  if (!await page.locator('#simulator-side').isVisible()) await page.locator('#toggle-side').click();
+  // The responsive media-query event resets the drawer asynchronously after resize.
+  // Wait for that real closed state, then exercise the normal open action.
+  await expect(page.locator('#side')).toHaveClass(/\bhidden\b/);
+  await page.locator('#toggle-side').click();
   await expect(page.locator('#simulator-side')).toBeVisible();
   await ctx.close();
 });
@@ -310,6 +313,45 @@ test('Spiel: Bildmischer schneidet und blendet', async ({ browser }) => {
   await page.screenshot({ path: join(SHOTS, 'game-mixer.png') });
   expect(errors).toEqual([]);
   await ctx.close();
+});
+
+test('Spiel: rechter Multiviewer zeigt echte PVW/PGM-Bilder, Kamera- und Lyrics-Tally', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' }), page = await ctx.newPage(), errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await play(page, 'mixer'); await sit(page, 'mixer');
+  // Read actual composed WebGL wall texture (960×540, top-down), not just the mixer state.
+  const colors = () => page.evaluate(async () => {
+    const feeds = (window.game! as unknown as { feeds: { read(id: string): Promise<Uint8Array> } }).feeds, d = await feeds.read('multi2');
+    const at = (x: number, y: number) => Array.from(d.slice((y * 960 + x) * 4, (y * 960 + x) * 4 + 3));
+    // Centre of top borders, then left border of camera 1/2 and lyrics tiles.
+    return [at(240, 1), at(720, 1), at(1, 330), at(241, 330), at(1, 465)].map(([r,g,b]) => r > 170 && g < 95 && b < 95 ? 'air' : g > 145 && r < 100 && b < 125 ? 'preview' : 'off');
+  });
+  await press(page, 'mixer/pgm:cam1'); await press(page, 'mixer/pvw:cam2');
+  await expect.poll(colors).toEqual(['preview', 'air', 'air', 'preview', 'off']);
+  await press(page, 'mixer/pvw:lyrics');
+  await state(page, g => g.s.mixer.pvw).toBe('lyrics');
+  await expect.poll(colors).toEqual(['preview', 'air', 'air', 'off', 'preview']);
+  await press(page, 'mixer/fn:cut');
+  await state(page, g => [g.s.mixer.pgm, g.s.mixer.pvw]).toEqual(['lyrics', 'cam1']);
+  await expect.poll(colors).toEqual(['preview', 'air', 'preview', 'off', 'air']);
+  // Compare the contained 16:9 Programme picture with the real rendered Lyrics source.
+  const same = () => page.evaluate(async () => {
+    const f = (window.game! as unknown as { feeds: { read(id: string): Promise<Uint8Array> } }).feeds, wall = await f.read('multi2'), lyric = await f.read('lyrics');
+    // top-right tile's source aspect rect = centred 583.11×328 in 640×360 before scaling to 960×540.
+    let diff = 0, n = 0, high = 0;
+    for (let j = 0; j < 20; j++) for (let i = 0; i < 32; i++) {
+      const u = (i + 0.5) / 32, v = (j + 0.5) / 20;
+      const x = Math.floor((640 + (640 - 328 * 16 / 9) / 2 + u * 328 * 16 / 9) * 0.75), y = Math.floor(v * 328 * 0.75);
+      const a = (y * 960 + x) * 4, b = (Math.floor(v * 540) * 960 + Math.floor(u * 960)) * 4;
+      for (let k = 0; k < 3; k++) { diff += Math.abs(wall[a+k] - lyric[b+k]); n++; }
+      if (wall[a] > 170 && wall[a+1] > 170 && wall[a+2] > 170) high++;
+    }
+    return { mae: diff / n, high };
+  });
+  await expect.poll(async () => (await same()).mae).toBeLessThan(12);
+  expect((await same()).high).toBeGreaterThan(5);
+  await sit(page, 'wall'); await page.screenshot({ path: join(SHOTS, 'game-multiview-right.png') });
+  expect(errors).toEqual([]); await ctx.close();
 });
 
 test('Spiel: die Kreuzschiene schaltet erst mit TAKE', async ({ browser }) => {

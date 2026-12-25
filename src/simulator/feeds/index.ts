@@ -9,10 +9,11 @@ import {
 import { channelPaint } from '../../shading/model';
 import { MATRIX, NEUTRAL, REF_BLACK, effectivePaint, exposure } from '../camera';
 import { CAMS, CHIP_W, FEED_H, FEED_W, LAYER, type BusId, type CamId, type Ccu, type Feeds, type Footage, type GameState, type InputId, type SourceId, type StudioCam } from '../contract';
-import { SHORT, stopOf } from '../devices';
-import { picture, tallies } from '../devices/mixer';
-import { drawBars, drawCaption, drawLogo } from './graphics';
+import { stopOf } from '../devices';
+import { picture } from '../devices/mixer';
+import { drawBars, drawCaption, drawLogo, drawLyrics } from './graphics';
 import { CCU, COPY, LENS, MIX, SPLIT, TILE, VERT } from './shaders';
+import { WALL, WALL_WIDTH, WALL_HEIGHT, wallLamp, wallPicture, type WallId, type WallTile } from './multiview';
 
 /** A picture that is worked out on the processor: linear light, w × h, three values per pixel from the top. */
 export interface Concert { readonly w: number; readonly h: number; frame(t: number): Float32Array | null }
@@ -38,19 +39,20 @@ export function ccuUniforms(u: Pick<Ccu, 'controls' | 'bias' | 'make' | 'cap'>, 
 }
 const CLEAN: Ccu = { controls: { ...NEUTRAL }, bias: { masterBlack: REF_BLACK }, make: 'A', cap: false, dead: false };
 
-export function createFeeds({ renderer, scene, cams, footage = null, concert = null, noise = 1.6, light = false }: FeedsOptions): Feeds & { /** for tests: the picture of a source, rows from the top */ read(id: SourceId | BusId | InputId): Promise<Uint8Array>; hdr(cam: CamId): WebGLRenderTarget } {
+export function createFeeds({ renderer, scene, cams, footage = null, concert = null, noise = 1.6, light = false }: FeedsOptions): Feeds & { /** for tests: the picture of a source, rows from the top */ read(id: SourceId | BusId | InputId | WallId): Promise<Uint8Array>; hdr(cam: CamId): WebGLRenderTarget } {
   const flat = new OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new Mesh(new PlaneGeometry(2, 2)), stage = new Scene(); quad.frustumCulled = false; stage.add(quad);
   const make = (fragmentShader: string, uniforms: Uniforms) => new ShaderMaterial({ vertexShader: VERT, fragmentShader, uniforms, depthTest: false, depthWrite: false, blending: NoBlending, toneMapped: false });
   const coded = (w = FEED_W, h = FEED_H, mips = true) => { const t = new WebGLRenderTarget(w, h, { type: UnsignedByteType, format: RGBAFormat, depthBuffer: false, generateMipmaps: mips, minFilter: mips ? LinearMipmapLinearFilter : LinearFilter, magFilter: LinearFilter }); t.texture.anisotropy = mips ? 4 : 1; return t; };
   const val = (value: unknown): IUniform => ({ value });
   const ccuMat = make(CCU, { uScene: val(null), uCode: val(new Vector2()), uFilter: val(new Matrix3()), uLight: val(new Vector3(1, 1, 1)), uLift: val(new Vector3()), uGain: val(new Vector3()), uExp: val(1), uIris: val(1), uKnee: val(0), uNoise: val(noise), uSeed: val(0), uCap: val(1), uChroma: val(new Vector2(1, 0)), uSize: val(new Vector2(FEED_W, FEED_H)) });
   const mixMat = make(MIX, { uA: val(null), uB: val(null), uKey: val(null), uLogo: val(null), uPos: val(0), uStyle: val(0), uKeyOn: val(0), uLogoOn: val(0), uBlack: val(0) });
-  const splitMat = make(SPLIT, { uA: val(null), uB: val(null), uAt: val(0.5) }), copyMat = make(COPY, { uA: val(null), uFlip: val(0) }), lensMat = make(LENS, { uA: val(null), uDepth: val(null), uLens: val(new Vector4()), uClip: val(new Vector2()), uSize: val(new Vector2(FEED_W, FEED_H)) }), tileMat = make(TILE, { uA: val(null), uText: val(null), uFrame: val(new Vector3()), uPx: val(new Vector2()) });
+  const splitMat = make(SPLIT, { uA: val(null), uB: val(null), uAt: val(0.5) }), copyMat = make(COPY, { uA: val(null), uFlip: val(0) }), lensMat = make(LENS, { uA: val(null), uDepth: val(null), uLens: val(new Vector4()), uClip: val(new Vector2()), uSize: val(new Vector2(FEED_W, FEED_H)) }), tileMat = make(TILE, { uA: val(null), uText: val(null), uFrame: val(new Vector3()), uPx: val(new Vector2()), uPicture: val(new Vector4()) });
   const film = light ? new WebGLRenderTarget(FEED_W / 2, FEED_H / 2, { type: HalfFloatType }) : new WebGLRenderTarget(FEED_W, FEED_H, { type: HalfFloatType, samples: 4, depthTexture: new DepthTexture(FEED_W, FEED_H, FloatType) }), soft = new WebGLRenderTarget(FEED_W, FEED_H, { type: HalfFloatType, depthBuffer: false }), hdr = {} as Record<CamId, WebGLRenderTarget>, out = new Map<string, WebGLRenderTarget>();
   for (const c of CAMS) { hdr[c] = film; out.set(c, coded()); }
   for (const b of ['line1', 'line2', 'pgm', 'pvw', 'clean', 'split', 'gfxOnly'] as const) out.set(b, coded());
   const canvas = (draw: (c: CanvasRenderingContext2D) => void, w = FEED_W * 2, h = FEED_H * 2) => { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d')!; draw(x); const t = new CanvasTexture(cv); t.premultiplyAlpha = false; t.anisotropy = 4; return t; };
   const black = canvas((c) => { c.fillStyle = '#000'; c.fillRect(0, 0, 8, 8); }, 8, 8), bars = canvas(drawBars), key = canvas(drawCaption), logo = canvas(drawLogo), none = canvas(() => undefined, 8, 8);
+  const lyrics = canvas((c) => drawLyrics(c, 0)), lyricsContext = (lyrics.image as HTMLCanvasElement).getContext('2d')!; let lyricPage = 0;
   const hall = concert ? new DataTexture(new Float32Array(concert.w * concert.h * 4).fill(1), concert.w, concert.h, RGBAFormat, FloatType) : null;
   if (hall) { hall.flipY = false; hall.minFilter = hall.magFilter = renderer.extensions.has('OES_texture_float_linear') ? LinearFilter : NearestFilter; }
   let hallAt = -1;
@@ -93,29 +95,31 @@ export function createFeeds({ renderer, scene, cams, footage = null, concert = n
     n.uA.value = source(p.a); n.uB.value = source(p.b); n.uPos.value = p.pos; n.uStyle.value = p.style === 'mix' ? 0 : p.style === 'wipe' ? 1 : 2;
     n.uKey.value = key; n.uLogo.value = logo; n.uKeyOn.value = p.key; n.uLogoOn.value = p.logo; n.uBlack.value = p.black; pass(mixMat, out.get(bus)!);
   }
-  const source = (id: SourceId): Texture => (id === 'bars' ? bars : id === 'black' ? black : id === 'gfx' ? out.get('gfxOnly')!.texture : out.get(id)!.texture);
+  const source = (id: SourceId): Texture => (id === 'bars' ? bars : id === 'lyrics' ? lyrics : id === 'black' ? black : id === 'gfx' ? out.get('gfxOnly')!.texture : out.get(id)!.texture);
   let aux: SourceId = 'cam3';
   const signal = (id: SourceId | BusId | InputId): Texture => (id === 'aux' ? source(aux) : id === 'pgm' || id === 'pvw' || id === 'clean' || id === 'split' ? out.get(id)!.texture : source(id as SourceId));
 
   // ---------------------------------------------------------------- multiviewers
-  const TW = 640, TH = 360, UMD = 40, walls = { multi1: coded(TW * 2, (TH + UMD) * 2), multi2: coded(TW * 2, (TH + UMD) * 2) }, tiles = new Map<string, CanvasTexture>();
-  const WALL: Record<'multi1' | 'multi2', (SourceId | BusId)[]> = { multi1: ['cam1', 'cam2', 'cam3', 'cam4'], multi2: ['line1', 'line2', 'gfx', 'aux'] };
-  const lettering = (id: string, dead: boolean) => {
-    const name = `${id} ${dead}`; let x = tiles.get(name); if (x) return x;
-    x = canvas((c) => { c.fillStyle = '#08090b'; c.fillRect(0, TH, TW, UMD); c.fillStyle = '#e7eaed'; c.font = "700 25px 'Public Sans', system-ui, sans-serif"; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(SHORT[id as SourceId], TW / 2, TH + UMD / 2 + 1); if (dead) { c.fillStyle = '#1b2430'; c.fillRect(0, 0, TW, TH); c.fillStyle = '#e7eaed'; c.fillText('NO SIGNAL', TW / 2, TH / 2); } }, TW, TH + UMD);
+  const walls = { multi1: coded(WALL_WIDTH, WALL_HEIGHT), multi2: coded(WALL_WIDTH, WALL_HEIGHT) }, tiles = new Map<string, CanvasTexture>();
+  const lettering = (t: WallTile, dead: boolean) => {
+    const name = `${t.id} ${dead} ${t.w} ${t.h}`; let x = tiles.get(name); if (x) return x;
+    x = canvas((c) => {
+      c.fillStyle = '#08090b'; c.fillRect(0, t.h - t.umd, t.w, t.umd); c.fillStyle = '#e7eaed';
+      c.font = `700 ${t.w === 640 ? 24 : 16}px 'Public Sans', system-ui, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t.label, t.w / 2, t.h - t.umd / 2);
+      if (dead) { c.fillStyle = '#1b2430'; c.fillRect(0, 0, t.w, t.h - t.umd); c.fillStyle = '#e7eaed'; c.fillText('NO SIGNAL', t.w / 2, (t.h - t.umd) / 2); }
+    }, t.w, t.h);
     tiles.set(name, x); return x;
   };
-  const pic = new WebGLRenderTarget(TW, TH + UMD, { depthBuffer: false });
-  function wall(which: 'multi1' | 'multi2', s: Readonly<GameState>) {
-    const lamps = tallies(s.mixer, s.router), to = walls[which];
-    WALL[which].forEach((id, i) => {
-      // picture into the upper part of the tile, then the lettering over it
-      copyMat.uniforms.uA.value = signal(id); copyMat.uniforms.uFlip.value = 0; pic.viewport.set(0, UMD, TW, TH); pic.scissorTest = false; pass(copyMat, pic); pic.viewport.set(0, 0, TW, TH + UMD);
-      const src = id === 'aux' ? s.mixer.aux : (id as SourceId), lamp = lamps[src], n = tileMat.uniforms;
-      n.uA.value = pic.texture; n.uText.value = lettering(id, (CAMS as readonly string[]).includes(id) && s.ccu[id as CamId].dead); (n.uFrame.value as Vector3).set(...(lamp === 'air' ? [1, 0.12, 0.08] : lamp === 'preview' ? [0.1, 0.85, 0.3] : [0.12, 0.13, 0.15]) as [number, number, number]); (n.uPx.value as Vector2).set(TW, TH + UMD);
-      to.viewport.set((i % 2) * TW, (i < 2 ? 1 : 0) * (TH + UMD), TW, TH + UMD); renderer.autoClear = false; pass(tileMat, to);
-    });
-    to.viewport.set(0, 0, TW * 2, (TH + UMD) * 2);
+  function wall(which: WallId, s: Readonly<GameState>) {
+    const to = walls[which]; renderer.autoClear = false;
+    for (const t of WALL[which]) {
+      const lamp = wallLamp(t.id, s.mixer, s.router), n = tileMat.uniforms;
+      n.uA.value = signal(t.id); n.uText.value = lettering(t, (CAMS as readonly string[]).includes(t.id) && s.ccu[t.id as CamId].dead);
+      (n.uFrame.value as Vector3).set(...(lamp === 'air' ? [1, 0.12, 0.08] : lamp === 'preview' ? [0.1, 0.85, 0.3] : [0.12, 0.13, 0.15]) as [number, number, number]);
+      (n.uPx.value as Vector2).set(t.w, t.h); (n.uPicture.value as Vector4).set(...wallPicture(t));
+      to.viewport.set(t.x, t.y, t.w, t.h); pass(tileMat, to);
+    }
+    to.viewport.set(0, 0, WALL_WIDTH, WALL_HEIGHT);
   }
 
   // ---------------------------------------------------------------- reading back
@@ -137,7 +141,7 @@ export function createFeeds({ renderer, scene, cams, footage = null, concert = n
       const keep = { target: renderer.getRenderTarget(), clear: renderer.autoClear, tone: renderer.toneMapping, shadows: renderer.shadowMap.autoUpdate };
       renderer.toneMapping = 0; aux = s.mixer.aux;
       // which sources are needed: on air, in the router, looked at directly
-      const need = new Set<string>(seen), pull = (id: string) => need.add(id);
+      const need = new Set<string>([...seen, 'clean', 'split', 'aux']), pull = (id: string) => need.add(id);
       for (const o of Object.values(s.router.out)) pull(o);
       for (const w of watched) pull(w);
       for (const bus of ['pgm', 'pvw', 'clean'] as const) if (need.has(bus)) { const p = picture(s.mixer, bus); pull(p.a); if (p.pos > 0) pull(p.b); }
@@ -147,6 +151,7 @@ export function createFeeds({ renderer, scene, cams, footage = null, concert = n
       const waiting = CAMS.map((c) => ({ c, late: now - (drawn.get(c) ?? -1) - (need.has(c) ? RATE : SLOW * 1.5) * (light ? 6 : 1) })).filter((x) => x.late > -0.004).sort((a, b) => b.late - a.late);
       waiting.slice(0, light ? 1 : 2).forEach(({ c }, i) => { drawn.set(c, now); renderer.shadowMap.autoUpdate = i === 0 && keep.shadows; shoot(c, s, now); });
       renderer.shadowMap.autoUpdate = keep.shadows;
+      const verse = Math.floor(now / 8) % 2; if (verse !== lyricPage) { lyricPage = verse; drawLyrics(lyricsContext, verse); lyrics.needsUpdate = true; }
       // the wall shows both lines all the time, only slower while they are not switched anywhere
       if (footage && due('line1', now, need.has('line1') ? RATE : 0.2)) { footage.update(now); ccu(CLEAN, footage.texture, out.get('line1')!, filmCode()); }
       if (due('line2', now, need.has('line2') ? SLOW : 0.24)) { const h = hallNow(now); if (h) ccu(CLEAN, h, out.get('line2')!); }
@@ -163,10 +168,10 @@ export function createFeeds({ renderer, scene, cams, footage = null, concert = n
     pixels: (c) => judged.get(c) ?? null,
     watch(list) { watched = [...list]; for (const c of [...judged.keys()]) if (!list.includes(c)) judged.delete(c); },
     hdr: () => film,
-    async read(id) { const t = renderer.getRenderTarget(); copyMat.uniforms.uA.value = signal(id); copyMat.uniforms.uFlip.value = 1; pass(copyMat, reader); const d = new Uint8Array(FEED_W * FEED_H * 4); renderer.readRenderTargetPixels(reader, 0, 0, FEED_W, FEED_H, d); renderer.setRenderTarget(t); return d; },
+    async read(id) { const t = renderer.getRenderTarget(); copyMat.uniforms.uA.value = id === 'multi1' || id === 'multi2' ? walls[id].texture : signal(id); copyMat.uniforms.uFlip.value = 1; pass(copyMat, reader); const d = new Uint8Array(FEED_W * FEED_H * 4); renderer.readRenderTargetPixels(reader, 0, 0, FEED_W, FEED_H, d); renderer.setRenderTarget(t); return d; },
     dispose() {
-      closed = true; for (const t of [film, soft, reader, pic, ...out.values(), ...Object.values(walls), ...Object.values(small)]) t.dispose();
-      for (const t of [black, bars, key, logo, none, hall, ...tiles.values()]) t?.dispose(); for (const m of [ccuMat, mixMat, splitMat, copyMat, tileMat, lensMat]) m.dispose(); quad.geometry.dispose();
+      closed = true; for (const t of [film, soft, reader, ...out.values(), ...Object.values(walls), ...Object.values(small)]) t.dispose();
+      for (const t of [black, bars, key, logo, none, lyrics, hall, ...tiles.values()]) t?.dispose(); for (const m of [ccuMat, mixMat, splitMat, copyMat, tileMat, lensMat]) m.dispose(); quad.geometry.dispose();
     },
   };
   return feeds;

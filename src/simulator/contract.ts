@@ -118,13 +118,13 @@ export const CHIP_W = 9.59;
 /** Vertical angle of view in degrees of a 16 : 9 picture. */
 export const viewAngle = (mm: number) => (2 * Math.atan((CHIP_W * 9) / 16 / 2 / mm) * 180) / Math.PI;
 /** Everything that is a picture of its own. line1 = filmed scene from outside, line2 = concert hall. */
-export const SOURCES = [...CAMS, 'line1', 'line2', 'gfx', 'bars', 'black'] as const;
+export const SOURCES = [...CAMS, 'line1', 'line2', 'gfx', 'bars', 'black', 'lyrics'] as const;
 export type SourceId = (typeof SOURCES)[number];
 /** What the vision mixer puts out. `clean` = programme without the captions. */
 export const BUSES = ['pgm', 'pvw', 'clean', 'aux'] as const;
 export type BusId = (typeof BUSES)[number];
 /** Inputs of the router, in the order of its keys. */
-export const INPUTS = ['cam1', 'cam2', 'cam3', 'cam4', 'line1', 'line2', 'gfx', 'bars', 'pgm', 'pvw', 'clean', 'aux', 'split'] as const;
+export const INPUTS = ['cam1', 'cam2', 'cam3', 'cam4', 'line1', 'line2', 'gfx', 'bars', 'pgm', 'pvw', 'clean', 'aux', 'split', 'lyrics'] as const;
 /** `split` = wipe between the two cameras that are being matched (Signals.split). */
 export type InputId = (typeof INPUTS)[number];
 /** Outputs of the router. `scope` feeds LZ Scopes on the laptop, `tx` is the line to the transmitter. */

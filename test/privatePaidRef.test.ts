@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const workflows = join(__dirname, '..', '.github', 'workflows');
-const PREFIX = "!startsWith(github.ref, 'refs/tags/v-private-paid-')";
+const PREFIX = "!startsWith(github.ref, 'refs/tags/v-private-paid-') && !startsWith(github.ref, 'refs/heads/dot/private-paid-') && !startsWith(github.head_ref, 'dot/private-paid-')";
 const files = readdirSync(workflows).filter(f => /\.ya?ml$/.test(f));
 function jobs(text: string): { name: string; block: string }[] {
   const body = text.split(/^jobs:\s*$/m)[1];

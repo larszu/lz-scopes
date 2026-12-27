@@ -2,8 +2,8 @@
 //
 //   node scripts/rist-test-sender.mjs [rist://127.0.0.1:8194] [--secret passphrase] [--profile main|simple]
 //
-// Needs an ffmpeg built with --enable-librist (the shipped build does not have it yet, so point
-// FFMPEG to one, e.g. a system build). In LZ Scopes add "RTSP / Netz" with rist://@127.0.0.1:8194?rist_profile=main (the
+// Uses ffmpeg from PATH. Set FFMPEG to the bundled executable or another build with
+// --enable-librist. In LZ Scopes add "RTSP / Netz" with rist://@127.0.0.1:8194?rist_profile=main (the
 // receiver listens); a real counterpart is still open. The password is only used here and on the
 // command line of that receiver address, never written anywhere by this script.
 

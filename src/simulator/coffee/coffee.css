@@ -1,0 +1,5 @@
+.g3 .coffee-notice { position: absolute; z-index: 4; left: 50%; top: 12%; transform: translateX(-50%); max-width: min(390px,78vw); padding: 14px 18px; border: 1px solid #ffc46b; border-radius: 12px; background: rgba(15,13,10,.94); color: #ffda92; text-align: center; font-size: 15px; box-shadow: 0 4px 18px #0009; pointer-events: auto; }
+.g3 .coffee-notice[hidden] { display: none; }
+.g3 .coffee-notice p { margin: 0 0 10px; }
+.g3 .coffee-notice button { cursor: pointer; min-height: 44px; padding: 9px 14px; border-radius: 7px; border: 1px solid #ffda92; background: #ffda92; color: #201408; font: inherit; font-weight: 700; }
+.g3 .coffee-notice button:focus-visible { outline: 2px solid white; outline-offset: 3px; }

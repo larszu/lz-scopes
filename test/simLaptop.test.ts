@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
 import { inSimulator, laptopMeasurementPanel, laptopStorage, stayHome } from '../src/simFeed';
+import { DEVICE_AT, DESKS, STATIONS } from '../src/simulator/contract';
+import { laptopView, laptopX, LAPTOP_MIN_X, LAPTOP_MAX_X, canMoveLaptop, seatedLook, HEAD_TURN_MAX, HEAD_PITCH_MAX } from '../src/simulator/laptop/layout';
 import { cssMatrix, screenMatrix } from '../src/simulator/laptop';
 
 describe('memory of the laptop', () => {
@@ -72,4 +74,34 @@ it('keeps the web simulator laptop off bridge routes without blocking static ass
   }
   expect(await (await w.fetch('/lz-scopes/assets/sample.webp')).text()).toBe('asset');
   expect(asked).toEqual(['/lz-scopes/assets/sample.webp']);
+});
+
+describe('laptop desk movement', () => {
+  it('limits the laptop footprint to a clear strip of the shading desk', () => {
+    // The full rotated footprint stays outside the camera panel and paper stack,
+    // within the tabletop, and away from lamp at [54,64] and cup at [128,76].
+    const {w,d,yaw,p}=DEVICE_AT.laptop;
+    const halfX=(Math.abs(Math.cos(yaw))*w+Math.abs(Math.sin(yaw))*d)/2;
+    const halfZ=(Math.abs(Math.sin(yaw))*w+Math.abs(Math.cos(yaw))*d)/2;
+    expect(LAPTOP_MIN_X-halfX).toBeGreaterThan(43); // paper and RCP far edge
+    expect(LAPTOP_MAX_X+halfX).toBeLessThan(123.8); // cup left edge
+    expect(p[2]-halfZ).toBeGreaterThan(68.2); // lamp base back edge
+    expect(p[2]+halfZ).toBeLessThan(DESKS.shading.z[1]);
+    expect(laptopX(-1000)).toBe(LAPTOP_MIN_X);expect(laptopX(1000)).toBe(LAPTOP_MAX_X);
+    expect(laptopView(p[0],false).eye).toEqual(STATIONS.laptop.eye);
+    expect(laptopView(LAPTOP_MAX_X,false).eye[0]-STATIONS.laptop.eye[0]).toBe(16);
+    expect(laptopView(LAPTOP_MAX_X,true).eye[2]).toBeGreaterThan(STATIONS.laptop.eye[2]);
+  });
+});
+
+describe('seated head motion and laptop access', () => {
+  it('lets every shading desk seat move the laptop, but not remote or standing stations', () => {
+    expect(['shading','rcp','router','laptop'].map(s=>canMoveLaptop(s as keyof typeof STATIONS))).toEqual([true,true,true,true]);
+    expect([canMoveLaptop('mixer'),canMoveLaptop('wall'),canMoveLaptop(null)]).toEqual([false,false,false]);
+  });
+  it('allows substantial sideways movement in both directions and clamps realistic limits', () => {
+    expect(seatedLook(0,0,10000,10000)).toEqual({yaw:-HEAD_TURN_MAX,pitch:-HEAD_PITCH_MAX});
+    expect(seatedLook(0,0,-10000,-10000)).toEqual({yaw:HEAD_TURN_MAX,pitch:HEAD_PITCH_MAX});
+    expect(seatedLook(0,0,150,0).yaw).toBeCloseTo(-0.6);
+  });
 });

@@ -9,11 +9,13 @@ import type { LaptopMeasureScope } from '../simFeed';
 import { dimDecor, plainLight } from './plain';
 import { CAMS, CREW_AT, FLOOR, LAYER, STATIONS, plugOf, type AreaId, type Block, type CamId, type Footage, type Hit, type MissionCard, type MissionRun, type Speaker, type StationId, type Store, type Touchable, type V3 } from './contract';
 import { createDevices } from './devices';
+import { createCoffee } from './coffee';
 import * as mx from './devices/mixer';
 import { connect } from './devices/router';
 import { createFeeds, screenMaterial, type Concert } from './feeds';
 import { clipped, level } from './judge';
 import { createLaptop, type LaptopOptions } from './laptop';
+import { laptopView, laptopX, LAPTOP_STEP, canMoveLaptop, seatedLook } from './laptop/layout';
 import { cards, freePractice, newGame, startMission, type Results, type Stars } from './missions';
 import { createPeople } from './people';
 import { createHud } from './player/hud';
@@ -41,7 +43,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const scene = new Scene(), cam = new PerspectiveCamera(58, 1, 3, 3200), env = opt.light ? null : new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.background = new Color(0x020203); cam.layers.enable(LAYER.studio);
   const sound = createSound(); sound.muted = saved.muted; const s = newGame(), store: Store = { s, changed: (what, detail) => changed(what, detail) };
   const laptop = createLaptop({ app: opt.app, env }), hud = createHud(canvas, laptop.layer, {
-    start: (id) => begin(id), go: () => { hud.close(); capture(); }, resume: () => { hud.close(); if (!station) capture(); }, menu: () => menu(), hint: () => hint(), place: (id) => sit(id), stand: () => stand(), use: () => use(),
+    start: (id) => begin(id), go: () => { hud.close(); capture(); }, resume: () => { hud.close(); if (!station) capture(); }, menu: () => menu(), hint: () => hint(), place: (id) => sit(id), stand: () => stand(), use: () => use(), laptopMove: (dir) => moveLaptop(dir), laptopTogether: () => toggleTogether(), resetLook: () => resetLook(),
     who: (f) => { saved.female = f; save(); body(); menu(); }, mute: (on) => { saved.muted = sound.muted = on; save(); menu(); }, flat: () => opt.flat(),
   }, opt.appUrl);
   host.replaceChildren(hud.el); hud.loading(0.05);
@@ -58,6 +60,10 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const show = (o: Object3D | undefined, level2: number) => { const m = screenMaterial(null, level2); if (o) (o as Mesh).material = m; return m; };
   for (const [n, id] of [['wallL', 'multi1'], ['wallR', 'multi2'], ['pvw', 'pvw'], ['pgm', 'pgm']] as const) show(regie.screens[n], 0.92).map = feeds.texture(id);
   const routed = { monitor: show(regie.screens.shading, 0.95), floor: show(studio.screens.floor, 0.95), led: show(studio.screens.led, 0.6) };
+  // Only the simulated shading desk is affected; never change feed routing or hardware.
+  const normalMonitorColor = routed.monitor.color.clone();
+  const coffee = createCoffee(on => { if (on) routed.monitor.color.setScalar(0); else routed.monitor.color.copy(normalMonitorColor); }, text => hud.toast(text));
+  scene.add(coffee.root); hud.el.append(coffee.panel);
   feeds.onScope = (rgba, w, hh) => laptop.feed(rgba, w, hh, s.router.names[s.router.out.scope] ?? s.router.out.scope.toUpperCase()); laptop.onLeave = () => stand();
   devices.onSound = (what, down) => sound.play(what === 'key' ? (down ? 'key' : 'keyUp') : what === 'knob' ? 'tick' : 'bar');
 
@@ -70,13 +76,30 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const va = new Vector3(), aimCam = new PerspectiveCamera(), mouse = new Vector2(), ray = new Raycaster(); ray.layers.enable(LAYER.studio);
   const keys = new Set<string>(), pad = { x: 0, y: 0, buttons: [] as boolean[] }; let held: Hit | null = null, over: Hit | null = null, captured = false, noLock = false;
   function capture() { sound.start(); if (!matchMedia('(pointer:coarse)').matches) void Promise.resolve(canvas.requestPointerLock ? canvas.requestPointerLock() : Promise.reject(new Error('no pointer lock'))).then(() => { if (document.pointerLockElement) noLock = false; }, () => { noLock = true; }); canvas.focus({ preventScroll: true }); }
+  let together = false, head = { yaw: 0, pitch: 0 };
+  let gripDrag: { id: number; x: number; y: number; start: number; dx: number; dy: number } | null = null;
+  let headDrag: { id: number; el: HTMLElement; x: number; y: number } | null = null;
+  function resetLook() { head = { yaw: 0, pitch: 0 }; hud.looked(false); }
+  function shiftLook(dx: number, dy: number) { head = seatedLook(head.yaw, head.pitch, dx, dy); hud.looked(Math.abs(head.yaw) + Math.abs(head.pitch) > 0.01); }
+  function updateLaptopLayout() { hud.laptopLayout(laptop.root.position.x, together); }
+  function moveLaptop(dir: number) {
+    if (!canMoveLaptop(station) || hud.open) return;
+    const x = laptopX(laptop.root.position.x + Math.sign(dir) * LAPTOP_STEP);
+    if (x === laptop.root.position.x) return;
+    laptop.root.position.x = x; if (station === 'laptop') fly(0.35); updateLaptopLayout();
+  }
+  function toggleTogether() {
+    if (!canMoveLaptop(station) || hud.open) return;
+    if (station !== 'laptop') { together = true; sit('laptop'); updateLaptopLayout(); return; }
+    together = !together; resetLook(); fly(0.45); updateLaptopLayout();
+  }
   function sit(id: StationId) {
     hud.tip(null); hover(null); // the control under the pointer stays behind
-    if (held) { held.part.up(held.key); held = null; } if (station === id) return; station = id; fly(id === 'wall' ? 0.8 : 0.6); regie.seat(id); document.exitPointerLock?.(); hud.seated(id); size(); hud.prompt('E', null); hud.mark(null); sound.play('open'); laptop.focus(id === 'laptop'); hover(null);
+    if (held) { held.part.up(held.key); held = null; } if (station === id) return; station = id; resetLook(); fly(id === 'wall' ? 0.8 : 0.6); regie.seat(id); document.exitPointerLock?.(); hud.seated(id); size(); updateLaptopLayout(); hud.prompt('E', null); hud.mark(null); sound.play('open'); laptop.focus(id === 'laptop'); hover(null);
     const b = STATIONS[id].body; w = { ...walkerAt(b.p[0], b.p[2], b.yaw) };
   }
   function stand() {
-    if (!station) return; const b = STATIONS[station].body; laptop.focus(false); station = null; regie.seat(null); hud.seated(null); size(); hud.tip(null); hover(null); fly(0.5); if (held) { held.part.up(held.key); held = null; }
+    if (!station) return; const b = STATIONS[station].body; laptop.focus(false); station = null; resetLook(); regie.seat(null); hud.seated(null); size(); hud.tip(null); hover(null); fly(0.5); if (held) { held.part.up(held.key); held = null; }
     // beside the chair, so that nobody stands in it
     w = walkerAt(b.p[0] + 46, b.p[2] + 34, b.yaw); yaw = b.yaw; pitch = -0.08; if (!hud.open) capture();
   }
@@ -86,21 +109,23 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const seat = (id: StationId, what: string): Touchable => ({ id: `seat-${id}`, root: regie.root, station: id, pick: () => null, label: () => k('sit', { what: k(what) }), kind: () => 'use', down: () => sit(id), drag() {}, up() {}, step() {}, hover() {} });
   const cable: Touchable = { id: 'cable', root: studio.root, pick: () => null, label: (c) => k('cable', { cam: `CAM ${c.slice(3)}` }), kind: () => 'use', down(c) { if (busy) return; busy = { until: clock + 1.6, total: 1.6, text: cable.label(c), done: () => { s.ccu[c as CamId].dead = false; store.changed('ccu', c); sound.play('done'); } }; sound.play('open'); }, drag() {}, up() {}, step() {}, hover() {} };
   const drop: Touchable = { id: 'drop', root: studio.root, pick: () => null, label: (x) => k(`chart.${x}`), kind: () => 'use', down(x) { s.studio.chart = x as 'mark' | 'home'; store.changed('studio', 'chart'); sound.play('key'); }, drag() {}, up() {}, step() {}, hover() {} };
-  const seats = { shading: seat('shading', 'seat'), mixer: seat('mixer', 'p.mixer') }, parts: Touchable[] = [...devices.touch, ...laptop.touch, ...studio.touch];
+  const seats = { shading: seat('shading', 'seat'), mixer: seat('mixer', 'p.mixer') }, parts: Touchable[] = [...devices.touch, ...laptop.touch, ...studio.touch, coffee.touch];
   /** The nearest thing within reach of a standing player; no need to aim at it exactly. */
   function nearby(): Hit | null {
     const best: { hit: Hit; d: number }[] = [], add = (part: Touchable, key: string, x: number, z: number, max: number) => { const d = Math.hypot(w.x - x, w.z - z); if (d < max && Math.cos(turnTo(yaw, Math.atan2(-(x - w.x), -(z - w.z)))) > (d < 60 ? -1 : 0.1)) best.push({ hit: { part, key, dist: d }, d }); };
     if (s.studio.chart === 'carried') { add(drop, 'mark', CREW_AT.chart.p[0], CREW_AT.chart.p[2], 190); add(drop, 'home', CREW_AT.chartHome.p[0], CREW_AT.chartHome.p[2], 190); }
-    else { const c = s.studio.chart === 'mark' ? CREW_AT.chart.p : CREW_AT.chartHome.p; add(studio.touch[0], 'chart', c[0], c[2], 120); for (const c2 of CAMS) if (s.ccu[c2].dead) add(cable, c2, plugOf(c2)[0], plugOf(c2)[2], 170); for (const id of ['shading', 'mixer'] as const) add(seats[id], id, STATIONS[id].body.p[0], STATIONS[id].body.p[2], 125); }
+    else if (coffee.phase === 'carried') { const cup = coffee.nearby(); if (cup) add(coffee.touch, cup.key, cup.p[0], cup.p[2], 110); } // a held mug must be put down, not compete with the nearby chair
+    else { const cup = coffee.nearby(); if (cup) add(coffee.touch, cup.key, cup.p[0], cup.p[2], 110); const c = s.studio.chart === 'mark' ? CREW_AT.chart.p : CREW_AT.chartHome.p; add(studio.touch[0], 'chart', c[0], c[2], 120); for (const c2 of CAMS) if (s.ccu[c2].dead) add(cable, c2, plugOf(c2)[0], plugOf(c2)[2], 170); for (const id of ['shading', 'mixer'] as const) add(seats[id], id, STATIONS[id].body.p[0], STATIONS[id].body.p[2], 125); }
     return best.sort((a, b) => a.d - b.d)[0]?.hit ?? null;
   }
   function use() { if (hud.open) return; sound.start(); if (station) return; const x = nearby(); if (x) { x.part.down(x.key); hud.prompt('E', null); } }
 
   // ---------------------------------------------------------------- missions
   let run: MissionRun | null = null, now: MissionCard | null = null, clock = 0;
-  const list = () => cards(saved.done), menu = () => { run = null; hud.menu(list(), saved.female, sound.muted, footage?.credit); document.exitPointerLock?.(); if (station) stand(); hud.objectives('', []); hud.live(null, null); };
+  const list = () => cards(saved.done), menu = () => { run = null; coffee.setEnabled(false); hud.menu(list(), saved.female, sound.muted, footage?.credit); document.exitPointerLock?.(); if (station) stand(); hud.objectives('', []); hud.live(null, null); };
   function begin(id: string) {
     sound.start(); steps = 0; const all = list(), i = now ? now.no : 0; if (id === 'again') id = now?.id ?? all[0].id; if (id === 'next') id = all[i]?.id ?? 'free';
+    coffee.setEnabled(id === 'free');
     if (station) { laptop.focus(false); station = null; regie.seat(null); hud.seated(null); size(); } w = walkerAt(60, 262, 0.35); yaw = 0.35; pitch = -0.08; busy = null; hud.tip(null); hover(null);
     if (id === 'free') { now = null; run = freePractice(store, 1 + (Date.now() % 9973)); hud.close(); sit('rcp'); return; }
     now = all.find((c) => c.id === id)!; run = startMission(id, store); hud.live(null, null); hud.brief(now);
@@ -123,12 +148,53 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
 
   // ---------------------------------------------------------------- input
   const point = (e: PointerEvent) => { const b = canvas.getBoundingClientRect(); mouse.set(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2); return [e.clientX - b.left, e.clientY - b.top] as const; };
-  const pick = (): Hit | null => { ray.setFromCamera(mouse, cam); return parts.map((p) => p.pick(ray)).filter((x): x is Hit => !!x).sort((a, b) => a.dist - b.dist)[0] ?? null; };
+  const pick = (): Hit | null => { ray.setFromCamera(mouse, cam); return parts.filter(p => !coffee.blocks(p.id)).map((p) => p.pick(ray)).filter((x): x is Hit => !!x).sort((a, b) => a.dist - b.dist)[0] ?? null; };
   const handPos = new Vector3(); let reaching = 0;
   const grab = (x: Hit) => { const p = devices.keyPosition(`${x.part.id}/${x.key}`, handPos); if (p) { me.reach('r', [p.x, p.y + 1.5, p.z + 1]); reaching = clock + 0.45; } };
+  // Project a dedicated grab handle onto the front edge of the physical laptop base.
+  // The actual iframe remains clickable; a captured handle owns only its own drag.
+  const projectedGrip = new Vector3(), projectedStep = new Vector3();
+  function gripProjection() {
+    projectedGrip.set(0, 1.65, 12).applyMatrix4(laptop.root.matrixWorld);
+    projectedStep.copy(projectedGrip); projectedStep.x += 1;
+    projectedGrip.project(cam); projectedStep.project(cam);
+    const W = canvas.clientWidth, H = canvas.clientHeight;
+    return { x: (projectedGrip.x + 1) * W / 2, y: (1 - projectedGrip.y) * H / 2,
+      dx: (projectedStep.x - projectedGrip.x) * W / 2, dy: (projectedGrip.y - projectedStep.y) * H / 2,
+      on: projectedGrip.z > -1 && projectedGrip.z < 1 && Math.abs(projectedGrip.x) < 0.93 && Math.abs(projectedGrip.y) < 0.93 };
+  }
+  hud.laptopGrip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !canMoveLaptop(station) || hud.open) return;
+    const g = gripProjection(); if (!g.on || g.dx * g.dx + g.dy * g.dy < 0.04) return;
+    e.preventDefault(); e.stopPropagation(); hud.laptopGrip.setPointerCapture(e.pointerId);
+    gripDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, start: laptop.root.position.x, dx: g.dx, dy: g.dy };
+  });
+  hud.laptopGrip.addEventListener('pointermove', (e) => {
+    const d = gripDrag; if (!d || d.id !== e.pointerId) return;
+    laptop.root.position.x = laptopX(d.start + ((e.clientX - d.x) * d.dx + (e.clientY - d.y) * d.dy) / (d.dx * d.dx + d.dy * d.dy));
+    updateLaptopLayout();
+  });
+  hud.laptopGrip.addEventListener('lostpointercapture', () => { if (!gripDrag) return; gripDrag = null; if (station === 'laptop') fly(0.3); });
+  hud.laptopGrip.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); moveLaptop(e.key === 'ArrowLeft' ? -1 : 1); } });
+  // Empty-area drag (or explicit secondary/Alt drag) looks around. RCP knobs
+  // retain primary dragging and the real Scopes iframe retains its own events.
+  hud.el.addEventListener('pointerdown', (e) => {
+    if (!station || hud.open || (e.button !== 2 && e.button !== 0)) return;
+    if (e.target !== canvas && e.target !== hud.el) return;
+    if (e.button === 0 && !e.altKey && e.target === canvas) { point(e); if (pick()) return; }
+    e.preventDefault(); e.stopPropagation();
+    const el = e.target as HTMLElement; el.setPointerCapture(e.pointerId);
+    headDrag = { id: e.pointerId, el, x: e.clientX, y: e.clientY };
+  }, true);
+  hud.el.addEventListener('pointermove', (e) => {
+    const d = headDrag; if (!d || d.id !== e.pointerId) return;
+    e.stopPropagation(); shiftLook(e.clientX - d.x, e.clientY - d.y); d.x = e.clientX; d.y = e.clientY;
+  }, true);
+  hud.el.addEventListener('lostpointercapture', (e) => { if (headDrag?.id === (e as PointerEvent).pointerId) headDrag = null; }, true);
+  hud.el.addEventListener('contextmenu', (e) => { if (e.target === canvas || e.target === hud.el) e.preventDefault(); });
   let look: { id: number; x: number; y: number } | null = null, stick: { id: number; x: number; y: number; dx: number; dy: number } | null = null;
   canvas.addEventListener('pointerdown', (e) => {
-    sound.start(); if (hud.open) return; const [x, y] = point(e); canvas.setPointerCapture(e.pointerId);
+    sound.start(); if (hud.open || e.button !== 0) return; const [x, y] = point(e); canvas.setPointerCapture(e.pointerId);
     if (station) { const p = pick(); if (!p) return; if (p.part.station === 'laptop' || p.part === laptop.touch[0]) { sit('laptop'); return; } held = p; p.part.down(p.key); grab(p); return; }
     if (e.pointerType === 'touch') { if (x < canvas.clientWidth * 0.4) stick = { id: e.pointerId, x, y, dx: 0, dy: 0 }; else look = { id: e.pointerId, x, y }; return; }
     if (document.pointerLockElement === canvas || (noLock && nearby())) use(); else { capture(); look = { id: e.pointerId, x, y }; }
@@ -144,18 +210,19 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   });
   const release = (e: PointerEvent) => { if (stick?.id === e.pointerId) stick = null; if (look?.id === e.pointerId) look = null; if (held) { held.part.up(held.key); held = null; } };
   canvas.addEventListener('pointerup', release); canvas.addEventListener('pointercancel', release);
-  canvas.addEventListener('wheel', (e) => { if (hud.open) return; e.preventDefault(); const n = e.deltaY < 0 ? 1 : -1, x = held ?? over; if (station && x) { x.part.step(x.key, n * (e.shiftKey ? 4 : 1)); hud.tip(x.part.label(x.key), ((mouse.x + 1) / 2) * canvas.clientWidth, ((1 - mouse.y) / 2) * canvas.clientHeight, station === 'mixer' || station === 'router'); } else if (!station && third) reach = Math.max(90, Math.min(330, reach - n * 18)); }, { passive: false });
+  canvas.addEventListener('wheel', (e) => { if (hud.open) return; e.preventDefault(); const n = e.deltaY < 0 ? 1 : -1, x = held ?? over; if (station && x && !coffee.blocks(x.part.id)) { x.part.step(x.key, n * (e.shiftKey ? 4 : 1)); hud.tip(x.part.label(x.key), ((mouse.x + 1) / 2) * canvas.clientWidth, ((1 - mouse.y) / 2) * canvas.clientHeight, station === 'mixer' || station === 'router'); } else if (!station && third) reach = Math.max(90, Math.min(330, reach - n * 18)); }, { passive: false });
   function turn(dx: number, dy: number) { yaw -= dx * 0.0024; pitch = Math.max(-1.15, Math.min(1.05, pitch - dy * 0.0021)); }
   document.addEventListener('pointerlockchange', () => { const on = document.pointerLockElement === canvas; if (captured && !on && !station && !hud.open && run) hud.pause(now?.title ?? k('pause')); captured = on; });
-  function camKey(n: number) { const c = CAMS[n - 1]; if (station === 'mixer') { s.mixer = mx.prepare(s.mixer, c); store.changed('mixer', `pvw:${c}`); } else { s.hand = c; s.router = connect(connect(s.router, 'monitor', c), 'scope', c); store.changed('router', `push:${c}`); } sound.play('key'); }
+  function camKey(n: number) { if (coffee.outage && station !== 'mixer') return; const c = CAMS[n - 1]; if (station === 'mixer') { s.mixer = mx.prepare(s.mixer, c); store.changed('mixer', `pvw:${c}`); } else { s.hand = c; s.router = connect(connect(s.router, 'monitor', c), 'scope', c); store.changed('router', `push:${c}`); } sound.play('key'); }
   const onKey = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey || !hud.el.isConnected) return; const c = e.code;
     if (hud.open) { if (c === 'Escape' && hud.open === 'pause') { hud.close(); if (!station) capture(); e.preventDefault(); } return; }
     // In a seat the visible navigation buttons must keep native keyboard navigation and activation.
-    if (station && (c === 'Tab' || ((c === 'Space' || c === 'Enter') && e.target instanceof HTMLButtonElement && e.target.closest('.places')))) return;
+    if (station && (c === 'Tab' || ((c === 'Space' || c === 'Enter') && e.target instanceof HTMLButtonElement && hud.el.contains(e.target)))) return;
     if (/^(Key[WASD]|Arrow|Shift|Space|Key[CEVH]|Tab)/.test(c)) e.preventDefault();
     if (c === 'Escape') { if (station) stand(); else hud.pause(now?.title ?? k('pause')); return; }
     if (e.repeat) return; keys.add(c);
+    if (station && canMoveLaptop(station) && (c === 'ArrowLeft' || c === 'ArrowRight')) { moveLaptop(c === 'ArrowLeft' ? -1 : 1); return; }
     if (station && /^Key[WASD]$/.test(c)) { stand(); return; }
     if (c === 'KeyE') { if (station) stand(); else use(); } else if (c === 'KeyV' && !station) { third = !third; saved.third = third; save(); fly(0.3); } else if (c === 'KeyH') hint(); else if (/^Digit[1-4]$/.test(c)) camKey(Number(c.slice(5)));
     else if (station === 'mixer' && c === 'Space') { s.mixer = mx.cut(s.mixer); store.changed('mixer', 'cut'); sound.play('key'); } else if (station === 'mixer' && c === 'Enter') { s.mixer = mx.auto(s.mixer); store.changed('mixer', 'auto'); sound.play('key'); }
@@ -167,17 +234,19 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     const was = pad.buttons, hit = (i: number) => g.buttons[i]?.pressed && !was[i]; pad.buttons = g.buttons.map((b) => b.pressed);
     if (hud.open) { if (hit(0)) hud.confirm(); return wish; }
     if (station === 'laptop') {
+      shiftLook(z(g.axes[2]) * dt * 500, z(g.axes[3]) * dt * 500);
       if (hit(1)) { stand(); return wish; }
       const shortcuts: [number, LaptopMeasureScope][] = [[12, 'wf-luma'], [15, 'parade'], [13, 'vector'], [14, 'hist']];
       const selected = shortcuts.find(([b]) => hit(b)); if (selected) laptop.measure(selected[1]);
       return wish;
     }
     if (hit(0)) use(); if (hit(1)) stand(); if (hit(2)) hint(); if (hit(3)) { third = !third; fly(0.3); } if (hit(9)) hud.pause(now?.title ?? k('pause')); for (const [b, n] of [[12, 1], [15, 2], [13, 3], [14, 4]]) if (station && hit(b)) camKey(n);
-    if (station) { const v = z(g.axes[1]); if (station !== 'mixer' && v) { pad.y += -v * dt * 50; const n = Math.trunc(pad.y); if (n) { pad.y -= n; const p = devices.touch.find((x) => x.id === 'rcp'); p?.step(`iris:${s.hand}`, n); } } return wish; }
+    if (station) { shiftLook(z(g.axes[2]) * dt * 500, z(g.axes[3]) * dt * 500); const v = z(g.axes[1]); if (station !== 'mixer' && !coffee.outage && v) { pad.y += -v * dt * 50; const n = Math.trunc(pad.y); if (n) { pad.y -= n; const p = devices.touch.find((x) => x.id === 'rcp'); p?.step(`iris:${s.hand}`, n); } } return wish; }
     turn(z(g.axes[2]) * dt * 1100, z(g.axes[3]) * dt * 900); wish.side = z(g.axes[0]); wish.ahead = -z(g.axes[1]); wish.run = !!g.buttons[10]?.pressed || (g.buttons[7]?.value ?? 0) > 0.4; wish.crouch = !!g.buttons[4]?.pressed; return wish;
   }
 
   // ---------------------------------------------------------------- every frame
+  let holdingCoffee = false;
   function move(dt: number) {
     const p = gamepad(dt), down = (a: string, b: string) => (keys.has(a) || keys.has(b) ? 1 : 0), free = !station && !hud.open && !busy;
     const wish: Wish = free ? { side: p.side + down('KeyD', 'KeyD') - down('KeyA', 'KeyA') + (stick?.dx ?? 0), ahead: p.ahead + down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown') - (stick?.dy ?? 0), run: p.run || keys.has('ShiftLeft') || keys.has('ShiftRight'), crouch: p.crouch || keys.has('KeyC') } : { side: 0, ahead: 0, run: false, crouch: false };
@@ -191,13 +260,17 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
       if (carry) { const f = 44, cx = w.x - Math.sin(w.yaw) * f, cz = w.z - Math.cos(w.yaw) * f; studio.hold([cx, FLOOR, cz], w.yaw + Math.PI); const rx = Math.cos(w.yaw) * 33, rz = -Math.sin(w.yaw) * 33; me.reach('r', [cx + rx, FLOOR + 100, cz + rz]); me.reach('l', [cx - rx, FLOOR + 100, cz - rz]); } else if (!busy) { me.reach('l', null); me.reach('r', null); }
       const d = lookDir(yaw, pitch); me.lookAt([w.x + d[0] * 300, FLOOR + EYES + d[1] * 300, w.z + d[2] * 300]); stepped += v * dt; if (stepped > (v > 260 ? 118 : 74)) { stepped = 0; sound.play('step', roomAt(w.x) === 'studio' ? 0.7 : 0.4); }
     }
-    me.update(dt); sound.room(roomAt(w.x) === 'studio' ? 1 : 0);
+    coffee.update(dt, w.x, w.z, w.yaw, !!station);
+    const carryingCoffee = coffee.phase === 'carried';
+    if (carryingCoffee) { const p = coffee.mug.position; me.reach('r', [p.x + 4, p.y + 4, p.z]); }
+    else if (holdingCoffee) me.reach('r', null);
+    holdingCoffee = carryingCoffee; me.update(dt); sound.room(roomAt(w.x) === 'studio' ? 1 : 0);
   }
   /** Behind the shoulder; walls and ceilings push the camera in at once, afterwards it drifts out again. */
   let arm = reach;
   function eye(dt: number) {
     if (hud.open === 'menu') { const a = clock * 0.06; goal.p.set(120 + 60 * Math.sin(a), 70, 262 - 20 * Math.cos(a)); aimCam.position.copy(goal.p); aimCam.lookAt(-30, 20, -200); goal.q.copy(aimCam.quaternion); goal.fov = 56; }
-    else if (station) { const st = STATIONS[station], [ex, ey, ez] = st.eye; goal.p.set(ex, ey, ez); aimCam.position.copy(goal.p); aimCam.lookAt(st.at[0] + (station === 'laptop' ? 0 : mouse.x * 9), st.at[1] + (station === 'laptop' ? 0 : mouse.y * 6), st.at[2]); goal.q.copy(aimCam.quaternion); goal.fov = st.fov * (cam.aspect < 1.5 ? 1.5 / Math.max(0.7, cam.aspect) : 1); }
+    else if (station) { const st = station === 'laptop' ? laptopView(gripDrag?.start ?? laptop.root.position.x, together) : STATIONS[station], [ex, ey, ez] = st.eye; goal.p.set(ex, ey, ez); aimCam.position.copy(goal.p); aimCam.lookAt(st.at[0] + (station === 'laptop' ? 0 : mouse.x * 9), st.at[1] + (station === 'laptop' ? 0 : mouse.y * 6), st.at[2]); aimCam.rotateY(head.yaw); aimCam.rotateX(head.pitch); goal.q.copy(aimCam.quaternion); goal.fov = st.fov * (cam.aspect < 1.5 ? 1.5 / Math.max(0.7, cam.aspect) : 1); }
     else {
       const d = lookDir(yaw, pitch), high = FLOOR + EYES - 62 * w.crouch; aimCam.rotation.set(pitch, yaw, 0, 'YXZ'); goal.q.copy(aimCam.quaternion); goal.fov = third ? 58 : 66;
       if (!third) goal.p.set(w.x - Math.sin(w.yaw) * 9, high, w.z - Math.cos(w.yaw) * 9);
@@ -232,7 +305,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     move(pdt); regie.update(dt, s); studio.update(pdt, s); devices.update(dt, s); laptop.update(dt, s);
     seen.clear(); for (const x of ['pgm', 'pvw', s.router.out.monitor, s.router.out.floor, s.router.out.led] as const) seen.add(x); routed.monitor.map = feeds.texture(s.router.out.monitor); routed.floor.map = feeds.texture(s.router.out.floor); routed.led.map = feeds.texture(s.router.out.led);
     feeds.watch(run ? CAMS : []); scene.updateMatrixWorld(); feeds.update(clock, s, seen as never); if (!stopped) mission(dt);
-    eye(dt); signs(); laptop.place(cam, canvas.clientWidth, canvas.clientHeight); renderer.render(scene, cam);
+    eye(dt); signs(); const g = gripProjection(); hud.gripAt(g.x, g.y, !!gripDrag || (canMoveLaptop(station) && !hud.open && g.on)); laptop.place(cam, canvas.clientWidth, canvas.clientHeight); renderer.render(scene, cam);
   }
   function size() { const W = canvas.clientWidth || innerWidth, H = canvas.clientHeight || innerHeight; renderer.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); }
   addEventListener('resize', size); size(); eye(0); cam.position.copy(goal.p); cam.quaternion.copy(goal.q); from.at = 1; await renderer.compileAsync(scene, cam).catch(() => undefined);
@@ -244,5 +317,5 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
       opt.onFailure(error);
     }
   });
-  return { s, store, hud, cam, feeds, studio, regie, devices, laptop, begin, sit, stand, use, camKey, get run() { return run; }, get player() { return { w, yaw, pitch, third, station, me, arm, travelling: from.at < 1 }; }, put(x: number, z: number, y = 0, p = -0.08) { w = walkerAt(x, z, y); yaw = y; pitch = p; }, setThird(on: boolean) { third = on; }, blocks, info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+  return { s, store, hud, cam, feeds, studio, regie, devices, laptop, coffee, begin, sit, stand, use, camKey, get run() { return run; }, get player() { return { w, yaw, pitch, third, station, me, arm, travelling: from.at < 1 }; }, put(x: number, z: number, y = 0, p = -0.08) { w = walkerAt(x, z, y); yaw = y; pitch = p; }, setThird(on: boolean) { third = on; }, blocks, info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 }

@@ -84,7 +84,9 @@ export function createStudio({ people, store, env = null }: StudioOptions): Stud
     kit.shade(84, 78, p[0], F + 1.6, p[2], yaw); block(p[0] - 48, p[0] + 48, p[2] - 48, p[2] + 48, 88);
   }
   kit.rod('oak', 29, 29, 3, 1020, F + 43, -392, 48).rod('frame', 2.4, 2.4, 42, 1020, F + 2, -392).rod('frame', 17, 17, 1.6, 1020, F + 1.6, -392, 32).shade(58, 58, 1020, F + 1.6, -392); block(990, 1050, -422, -362, 46);
-  for (const [x, z] of [[1006, -386], [1035, -399]]) kit.rod('mug', 3.6, 4.2, 9.5, x, F + 46, z, 24).add('water', new CylinderGeometry(3.4, 3.1, 12, 20), m4.makeTranslation(x + 11, F + 52, z + 9));
+  // The coffee module owns the moving cup on the front-right edge. Keep only the second decorative cup here.
+  kit.rod('mug', 3.6, 4.2, 9.5, 1035, F + 46, -399, 24);
+  kit.add('water', new CylinderGeometry(3.4, 3.1, 12, 20), m4.makeTranslation(1046, F + 52, -390));
   kit.rod('frame', 13, 13, 2, 792, F, -512, 32).rod('frame', 1, 1, 150, 792, F, -512).rod('white', 21, 14, 24, 792, F + 146, -512, 32).rod('bulb', 9, 6, 20, 792, F + 148, -512, 20).shade(30, 30, 792, F, -512);
   for (const [px, pz, s] of [[1252, -540, 1.25], [838, -565, 0.9], [560, -420, 1.1]]) {
     kit.rod('pot', 13 * s, 17 * s, 28 * s, px, F, pz, 28).shade(38 * s, 38 * s, px, F, pz); const leaf = new IcosahedronGeometry(1, 1);

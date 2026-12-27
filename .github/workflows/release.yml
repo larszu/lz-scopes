@@ -37,7 +37,7 @@ env:
 
 jobs:
   draft:
-    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && (startsWith(github.ref, 'refs/tags/v')) }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && !startsWith(github.ref, 'refs/heads/dot/private-paid-') && !startsWith(github.head_ref, 'dot/private-paid-') && (startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -71,7 +71,7 @@ jobs:
   build:
     needs: draft
     # also for workflow_dispatch (dry run), where `draft` is skipped
-    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && (!cancelled() && (needs.draft.result == 'success' || needs.draft.result == 'skipped')) }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && !startsWith(github.ref, 'refs/heads/dot/private-paid-') && !startsWith(github.head_ref, 'dot/private-paid-') && (!cancelled() && (needs.draft.result == 'success' || needs.draft.result == 'skipped')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -337,7 +337,7 @@ jobs:
           exit 1
 
   sources:
-    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && !startsWith(github.ref, 'refs/heads/dot/private-paid-') && !startsWith(github.head_ref, 'dot/private-paid-') }}
     # corresponding source of the shipped ffmpeg builds as release assets (GPLv3 section 6d)
     needs: draft
     runs-on: ubuntu-latest
@@ -358,7 +358,7 @@ jobs:
           exit 1
 
   simulator:
-    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && !startsWith(github.ref, 'refs/heads/dot/private-paid-') && !startsWith(github.head_ref, 'dot/private-paid-') }}
     # the shading simulator as one file to pass on: the 3D control room runs from the hard disk
     needs: draft
     runs-on: ubuntu-latest
@@ -382,7 +382,7 @@ jobs:
 
   publish:
     needs: [build, sources, simulator]
-    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && (startsWith(github.ref, 'refs/tags/v')) }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && !startsWith(github.ref, 'refs/heads/dot/private-paid-') && !startsWith(github.head_ref, 'dot/private-paid-') && (startsWith(github.ref, 'refs/tags/v')) }}
     environment: update-signing
     runs-on: ubuntu-latest
     steps:

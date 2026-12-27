@@ -23,6 +23,7 @@ const { registerScheme, setupTestVideos } = require('./testVideos.cjs');
 const { setupUpdater } = require('./updater.cjs');
 const { setupFloatOverlay } = require('./floatOverlay.cjs');
 const { watchRenderer } = require('./crash.cjs');
+const { loadLocalUI } = require('./startup.cjs');
 const { setupCameraBridge } = require('./cameraBridge.cjs');
 const { setupVisca } = require('./viscaIp.cjs');
 const { keepRunning } = require('./keepRunning.cjs');
@@ -284,7 +285,15 @@ async function createWindow() {
     });
   });
   mainWindow.webContents.on('will-navigate', (e, url) => { if (!localPage(url)) { e.preventDefault(); shell.openExternal(url); } });
-  await mainWindow.loadURL(origin);
+  try {
+    await loadLocalUI(mainWindow, origin, {
+      resolveProxy: (url) => ses.resolveProxy(url),
+      onRetry: (code, attempt) => console.warn(`local UI startup retry ${attempt}: ${code}`),
+    });
+  } catch (error) {
+    if (mainWindow.isDestroyed() || error.code === 'LZS_WINDOW_CLOSED') return;
+    throw new Error(text('startLocalFailed', error.code ?? 'UNKNOWN', error.bridge ?? 'unverified', error.proxy ?? 'unknown'));
+  }
   // Linux AppImage only: update in the background from the GitHub release (latest-linux.yml)
   setupUpdater(mainWindow, origin);
 }

@@ -56,6 +56,8 @@ Scopes that measure instead of guessing: waveform, parade, vectorscope, histogra
 
 Linux packages, iPhone/iPad, Android and the fine print: [details → install](docs/details.md#download-and-install).
 
+The desktop app retries a transient local-interface startup failure automatically. If it still cannot open, the error shows the local HTTP check and browser route without changing proxy or firewall settings. Include those details when reporting a startup problem.
+
 ## System requirements
 
 | | Requirement |

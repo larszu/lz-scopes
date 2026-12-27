@@ -55,6 +55,8 @@ Scopes, die messen statt schätzen: Waveform, Parade, Vectorscope, Histogramm, C
 
 Linux-Pakete, iPhone/iPad, Android und die Feinheiten: [Einzelheiten → Installation](docs/details.de.md#download-und-installation).
 
+Die Desktop-App wiederholt einen vorübergehend fehlgeschlagenen Start der lokalen Oberfläche automatisch. Bleibt der Fehler bestehen, nennt die Meldung die lokale HTTP-Prüfung und Browserroute, ohne Proxy- oder Firewall-Einstellungen zu ändern. Gib diese Angaben bei einer Fehlermeldung mit an.
+
 ## Systemanforderungen
 
 | | Anforderung |

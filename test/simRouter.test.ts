@@ -5,6 +5,11 @@ import { connect, light, newRouter, press, ready, refused } from '../src/simulat
 const keys = (...k: string[]) => k.reduce(press, newRouter());
 
 describe('router panel', () => {
+  it('uses the original animated studio background by default and lets the operator route VT separately', () => {
+    expect(newRouter().out.led).toBe('studioBg');
+    const vt=keys('out:led','in:line1','take'); expect(vt.out.led).toBe('line1');
+    expect(press(press(vt,'in:studioBg'),'take').out.led).toBe('studioBg');
+  });
   it('switches with output, input, TAKE and not before', () => {
     const asked = keys('out:monitor', 'in:cam3');
     expect(asked.out.monitor).toBe('cam1');

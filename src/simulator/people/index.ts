@@ -8,6 +8,7 @@ import {
 import type { People, Person, Pose, RoleId, V3 } from '../contract';
 import info from './assets/people.json';
 import binUrl from './assets/people.bin?url';
+import { DeskGrip, tipLengths, type Contact, type Side } from './grip';
 import { Clip, POSES, RUN_FROM, blink, mouth, stepRate, type PeopleInfo } from './motion';
 
 const DATA = info as unknown as PeopleInfo, FILES = import.meta.glob<string>('./assets/*.webp', { query: '?url', import: 'default', eager: true });
@@ -19,6 +20,8 @@ const B = {
 };
 /** Bones that follow the lower half of a pose. The thighs hang on the first bone of the spine, so that one belongs to it. */
 const LOWER = DATA.bones.map((n, i) => i === B.pelvis || i === B.spine || /Thigh|Calf|Foot|Toe/.test(n));
+// Limit the brief transition between grips to the joints the solver controls.
+const GRIP_JOINTS = DATA.bones.flatMap((name, i) => /Pelvis|Thigh|UpperArm|Forearm|Hand|Finger/.test(name) ? [i] : []);
 /** First bone of the upper half: it keeps the direction in the room which its own clip gives it, whatever the hips do. */
 const TRUNK = DATA.bones.findIndex((_, i) => DATA.parents[i] === B.spine && !LOWER[i]);
 const X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0), va = new Vector3(), vb = new Vector3(), vc = new Vector3(), vd = new Vector3(), ve = new Vector3(), qa = new Quaternion(), qb = new Quaternion(), qc = new Quaternion(), qd = new Quaternion(), qe = new Quaternion();
@@ -39,6 +42,8 @@ class Figure implements Person {
   private speed = 0; private lower: Layer[] = []; private upper: Layer[] = [];
   private look: Vector3 | null = null; private turn = new Vector2(); private talking = 0; private wantTalk = false; private t: number; private leg: number;
   private hands: Record<'l' | 'r', { want: Vector3 | null; at: Vector3; w: number }> = { l: { want: null, at: new Vector3(), w: 0 }, r: { want: null, at: new Vector3(), w: 0 } };
+  private desk?: DeskGrip;
+  private switching?: { hip: Vector3; rotations: Quaternion[]; age: number };
   private restQ: Quaternion[] = []; private restP: Vector3[] = [];
 
   constructor(readonly role: string, private clips: Map<string, Clip>, geo: BufferGeometry, mats: MeshStandardMaterial[], blob: Texture, bin: ArrayBuffer, private seed: number) {
@@ -49,6 +54,7 @@ class Figure implements Person {
       this.restP.push(b.position.clone()); this.restQ.push(b.quaternion.clone()); this.bones.push(b);
       if (DATA.parents[i] >= 0) this.bones[DATA.parents[i]].add(b);
     });
+    if (role === 'playerM' || role === 'playerF') this.desk = new DeskGrip(tipLengths[role], this.bones[B.l.hand], this.bones[B.r.hand]);
     this.mesh = new SkinnedMesh(geo, mats); this.mesh.add(this.bones[0]); this.root.add(this.mesh); this.root.updateMatrixWorld(true);
     this.skeleton = new Skeleton(this.bones); this.mesh.bind(this.skeleton, new Matrix4());
     this.mesh.boundingSphere = new Sphere(new Vector3(0, 90, 0), 135); this.mesh.castShadow = this.mesh.receiveShadow = true;
@@ -72,6 +78,13 @@ class Figure implements Person {
   lookAt(p: V3 | null) { this.look = p ? (this.look ?? new Vector3()).set(p[0], p[1], p[2]) : null; }
   speaking(on: boolean) { this.wantTalk = on; }
   reach(side: 'l' | 'r', p: V3 | null) { const h = this.hands[side]; h.want = p ? (h.want ?? new Vector3()).set(p[0], p[1], p[2]) : null; }
+  grip(c: Contact | null, side: Side = 'r', key = '') {
+    if (!this.desk?.set(c, side, key)) return;
+    // A second control can be selected before the previous hand has let go.
+    // Blend out that exact pose instead of snapping the arm to the seated clip.
+    this.switching = { hip: this.bones[B.pelvis].position.clone(), rotations: GRIP_JOINTS.map(i => this.bones[i].quaternion.clone()), age: 0 };
+  }
+  resetGrip() { this.desk?.reset(); this.switching = undefined; }
   /** Without head, for the view out of the own eyes. */
   headless(on: boolean) { if (on === this.noHead) return; this.noHead = on; this.full ??= this.mesh.material as MeshStandardMaterial[]; if (on) this.withoutHead ??= this.full.map((m, i) => { if (!/head|hair|opacity|glasses/.test(DATA.people[this.role].groups[i][0])) return m; const c = m.clone(); c.visible = false; return c; }); this.mesh.material = on ? this.withoutHead! : this.full; this.mesh.castShadow = !on; }
   get headHidden() { return this.noHead; }
@@ -101,7 +114,31 @@ class Figure implements Person {
       else if (i === TRUNK) q.premultiply(qe.copy(this.bones[B.pelvis].quaternion).multiply(this.bones[B.spine].quaternion).invert());
     }
     this.root.updateMatrixWorld(true);
-    for (const side of ['l', 'r'] as const) this.arm(side, dt);
+    const grip = this.desk?.advance(dt);
+    let rest: Vector3 | undefined;
+    if (grip) {
+      const ids = B[grip.side], other = grip.side === 'l' ? 'r' : 'l';
+      // Leave the spare hand where the clip put it while the torso leans.
+      if (!this.hands[other].want) rest = this.bones[B[other].hand].getWorldPosition(new Vector3());
+      const reach = this.restP[ids.fore].length() + this.restP[ids.hand].length() - 1.2;
+      if (!this.desk!.lean(this.bones[B.pelvis], this.bones[ids.arm], reach, this.bones[B.l.thigh], this.bones[B.r.thigh])) rest = undefined;
+    }
+    for (const side of ['l', 'r'] as const) {
+      if (grip?.side === side) {
+        this.arm(side, dt, grip.wrist);
+        this.desk!.finish(this.bones[B[side].hand]);
+      } else this.arm(side, dt, rest, true);
+    }
+    const from = this.switching;
+    if (from) {
+      from.age += dt;
+      const t = Math.min(1, from.age / 0.13), remaining = 1 - t * t * (3 - 2 * t);
+      if (remaining > 0) {
+        this.bones[B.pelvis].position.lerp(from.hip, remaining);
+        GRIP_JOINTS.forEach((joint, i) => this.bones[joint].quaternion.slerp(from.rotations[i], remaining));
+        this.root.updateMatrixWorld(true);
+      } else this.switching = undefined;
+    }
     this.headTo(dt); this.face(dt);
   }
   /** Turns a bone by a rotation given in the directions of the figure (x right, y up, −z ahead). */
@@ -145,13 +182,23 @@ class Figure implements Person {
   private side(head: Quaternion, out: Vector3) { this.root.getWorldQuaternion(qb).invert(); return out.copy(X).applyQuaternion(head).applyQuaternion(qb); }
 
   /** Two bones reach for a point; the elbow keeps to the side where the clip has it. */
-  private arm(side: 'l' | 'r', dt: number) {
-    const h = this.hands[side]; h.w += ((h.want ? 1 : 0) - h.w) * Math.min(1, dt * 7); if (h.w < 0.01) { if (h.want) h.at.copy(h.want); return; }
-    if (h.want) h.at.lerp(h.want, h.w < 0.1 ? 1 : Math.min(1, dt * 14));
+  private arm(side: Side, dt: number, target?: Vector3, support = false) {
+    const h = this.hands[side];
+    if (!target) {
+      h.w += ((h.want ? 1 : 0) - h.w) * Math.min(1, dt * 7);
+      if (h.w < 0.01) { if (h.want) h.at.copy(h.want); return; }
+      if (h.want) h.at.lerp(h.want, h.w < 0.1 ? 1 : Math.min(1, dt * 14));
+    }
+    const weight = target ? this.desk!.blend : h.w;
     const ids = B[side], arm = this.bones[ids.arm], fore = this.bones[ids.fore], hand = this.bones[ids.hand], S = arm.getWorldPosition(va), E = fore.getWorldPosition(vb), H = hand.getWorldPosition(vc);
-    const a = S.distanceTo(E), b = E.distanceTo(H), T = vd.copy(H).lerp(h.at, h.w), d = Math.min(a + b - 0.6, Math.max(Math.abs(a - b) + 0.6, S.distanceTo(T))), dir = T.sub(S).normalize();
+    const a = S.distanceTo(E), b = E.distanceTo(H), T = vd.copy(H).lerp(target ?? h.at, weight);
+    if (target && !support) T.y += 32 * weight * (1 - weight); // lift the hand clear of neighbouring controls
+    const d = Math.min(a + b - 0.6, Math.max(Math.abs(a - b) + 0.6, S.distanceTo(T))), dir = T.sub(S).normalize();
     // elbow: in the plane through shoulder, target and a point below and outside
-    const pole = ve.copy(E).sub(S).addScaledVector(Y, -a * 0.6); pole.addScaledVector(dir, -pole.dot(dir)).normalize();
+    const pole = ve.copy(E).sub(S);
+    if (!target) pole.addScaledVector(Y, -a * 0.6);
+    else if (!support) pole.lerp(new Vector3(side === 'l' ? -a : a, -a * 0.55, a * 0.25).applyQuaternion(this.root.quaternion), weight);
+    pole.addScaledVector(dir, -pole.dot(dir)).normalize();
     const cos = (a * a + d * d - b * b) / (2 * a * d), up = Math.sqrt(Math.max(0, 1 - cos * cos)), elbow = new Vector3().copy(S).addScaledVector(dir, a * cos).addScaledVector(pole, a * up), wrist = new Vector3().copy(S).addScaledVector(dir, d);
     this.aim(arm, S.clone(), E.clone(), elbow); this.aim(fore, elbow, hand.getWorldPosition(new Vector3()), wrist);
   }
@@ -163,10 +210,10 @@ class Figure implements Person {
   joint(n: 'handL' | 'handR' | 'head' | 'footL' | 'footR', out: Vector3) { return this.bones[{ handL: B.l.hand, handR: B.r.hand, head: B.head, footL: B.l.foot, footR: B.r.foot }[n]].getWorldPosition(out); }
   dispose() { this.skeleton.dispose(); this.withoutHead?.forEach((m, i) => { if (m !== this.full?.[i]) m.dispose(); }); this.blob.geometry.dispose(); (this.blob.material as MeshBasicMaterial).dispose(); this.root.removeFromParent(); }
 }
-export type { Figure };
+export { Figure };
 
 export interface PeopleOptions { env?: Texture | null; /** clip names and speeds for the work bench */ }
-export async function createPeople({ env = null }: PeopleOptions = {}): Promise<People & { spawn(role: RoleId): Figure }> {
+export async function createPeople({ env = null }: PeopleOptions = {}): Promise<Omit<People, 'spawn'> & { spawn(role: RoleId): Figure }> {
   const bin = await (await fetch(binUrl)).arrayBuffer(), clips: Record<string, Map<string, Clip>> = {}, geos = new Map<string, BufferGeometry>(), mats = new Map<string, MeshStandardMaterial[]>(), textures: Texture[] = [], blob = shadowBlob(), loader = new TextureLoader();
   for (const [sex, list] of Object.entries(DATA.clips)) clips[sex] = new Map(Object.entries(list).map(([n, c]) => [n, new Clip(n, c, bin, DATA.bones.length)]));
   const tex = (role: string, part: string, colour: boolean) => { const url = FILES[`./assets/${role}-${part}.webp`]; if (!url) return null; const x = loader.load(url); if (colour) x.colorSpace = SRGBColorSpace; x.anisotropy = 4; textures.push(x); return x; };

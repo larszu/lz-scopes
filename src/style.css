@@ -854,3 +854,10 @@ dialog.cameras .cam-row { gap: 8px; padding-block: 12px; }
 .sim-measure-tools { display:flex; align-items:center; flex:0 0 auto; gap:6px; padding:4px 8px; min-width:0; overflow-x:auto; background:var(--surface-2); border-bottom:1px solid var(--line-1); }
 .sim-measure-tools .btn { flex:0 0 auto; min-height:32px; }
 @media (pointer:coarse) { .sim-measure-tools .btn { min-height:44px; } }
+
+/* Embedded simulator only: these elements are added by simFeed, never to the ordinary app. */
+.sim-guide-text{color:#ffd27b;font-weight:650;font-size:12px;line-height:1.35;min-width:144px;max-width:330px;white-space:normal;flex:0 0 auto;}
+.sim-measure-tools .sim-guide-active{outline:2px solid #ffc46b;outline-offset:-2px;box-shadow:0 0 0 1px #ffc46b;animation:simGuidePulse 2.4s ease-in-out infinite;}
+@keyframes simGuidePulse{50%{box-shadow:0 0 8px 2px #ffc46baa;}}
+@media(prefers-reduced-motion:reduce){.sim-measure-tools .sim-guide-active{animation:none;}}
+.sim-roi-target{position:absolute;pointer-events:none;z-index:5;border:2px dashed #ffc46b;border-radius:2px;box-sizing:border-box;box-shadow:0 0 4px #000;}

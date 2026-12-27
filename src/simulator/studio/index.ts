@@ -7,11 +7,11 @@ import {
   AdditiveBlending, BufferAttribute, BufferGeometry, CanvasTexture, CylinderGeometry, Group, IcosahedronGeometry, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, SRGBColorSpace, SpotLight, Vector3, type Object3D, type Raycaster, type Texture,
 } from 'three';
 import { t as text } from '../../i18n';
-import { CHIP_W, CAMS, CREW_AT, FLOOR, LAYER, ROOMS, SCREENS_AT, SHOTS, viewAngle, type Block, type CamId, type Hit, type Person, type People, type Rect, type Store, type StudioCam, type StudioPart, type Touchable, type V3 } from '../contract';
-import { tallies } from '../devices/mixer';
+import { CAMS, CREW_AT, FLOOR, LAYER, ROOMS, SCREENS_AT, SHOTS, type Block, type CamId, type Hit, type Person, type People, type Rect, type Store, type StudioPart, type Touchable, type V3 } from '../contract';
+import { createCameraRig } from './cameraRig';
 import { Kit, dice } from '../kit';
 import { CHART_LIN, GREY_CARD } from '../scene';
-import { sway, turnAt } from './act';
+import { turnAt } from './act';
 
 const R = ROOMS.studio, va = new Vector3(), vb = new Vector3(), m4 = new Matrix4();
 /** Where presenter and guest sit and how far they turn to each other. */
@@ -29,25 +29,17 @@ function outside(): CanvasTexture {
   c.fillStyle = '#8fa468'; c.fillRect(0, 710, 1024, 190); const t = new CanvasTexture(cv); t.colorSpace = SRGBColorSpace; return t;
 }
 
-/** Studio camera on a pedestal; the front of its lens is at the origin, it looks to −z. */
-function cameraBody(kit: Kit, crane: boolean): Group {
-  const g = new Group();
-  kit.box('body', 17, 20, 34, 0, -9, 30, { r: 1.6 }).box('body', 15, 15, 30, 0, -7.5, 4, { r: 2 }).add('glass', new CylinderGeometry(6.2, 6.2, 0.6, 32).rotateX(Math.PI / 2), m4.makeTranslation(0, 0, -11.2)).add('body', new CylinderGeometry(8.6, 7.6, 7, 32, 1, true).rotateX(Math.PI / 2), m4.makeTranslation(0, 0, -11));
-  if (!crane) {
-    kit.box('body', 25, 17, 9, 0, 13, 32, { r: 1 }).box('steel', 15, 7, 22, 0, -16, 28, { r: 1 });
-    kit.bar('steel', 1.2, [-6, -14, 38], [-23, -26, 74]).bar('steel', 1.2, [6, -14, 38], [23, -26, 74]).bar('grip', 1.8, [-20, -24, 68], [-23.4, -26.3, 78]).bar('grip', 1.8, [20, -24, 68], [23.4, -26.3, 78]);
-  }
-  kit.build({ into: g }); return g;
-}
-
-export interface StudioOptions { people: People; store: Store; env?: Texture | null }
+export interface StudioOptions { people: People; store: Store; env?: Texture | null; light?: boolean }
 export interface Studio extends StudioPart {
+  demandNear(x: number, z: number, yaw: number): Hit | null;
+  resetDemands(): void;
+  bindViewfinder(id: CamId, material: MeshBasicMaterial): void;
   /** where the player holds the chart, and which way it faces */
   hold(p: V3, yaw: number): void;
   readonly crew: Record<'presenter' | 'guest' | 'floorManager', Person>;
 }
 
-export function createStudio({ people, store, env = null }: StudioOptions): Studio {
+export function createStudio({ people, store, env = null, light = false }: StudioOptions): Studio {
   const kit = new Kit(env, 0.55), root = kit.root, F = FLOOR, blocks: Block[] = [], extra: { dispose(): void }[] = [];
   const block = (x0: number, x1: number, z0: number, z1: number, top: number) => blocks.push({ x: [x0, x1], z: [z0, z1], top });
   kit.mat('floor', 0x34373b, 'concrete', 0.42); kit.mat('dark', 0x1a1c1f, 'fabric', 0.95); kit.mat('wall', 0x3a3e44, 'plaster', 0.9); kit.mat('slat', 0x9a6a43, 'wood', 0.55); kit.mat('slatback', 0x1c1a19, 'plain', 0.9); kit.mat('teal', 0x2f5661, 'plaster', 0.85); kit.mat('rug', 0xb9b2a4, 'carpet', 1); kit.mat('chair', 0x53727a, 'fabric', 0.95); kit.mat('oak', 0xb88a5c, 'wood', 0.5); kit.mat('white', 0xdedcd6, 'plaster', 0.7);
@@ -119,15 +111,10 @@ export function createStudio({ people, store, env = null }: StudioOptions): Stud
   const set = (x: { l: SpotLight; full: number }, e: number, c: readonly [number, number, number]) => { x.l.intensity = x.full * e; x.l.color.setRGB(c[0], c[1], c[2]); };
 
   // cameras
-  const bodies = {} as Record<CamId, Group>, cams = {} as Record<CamId, StudioCam>, zoom = {} as Record<CamId, { mm: number; to: Vector3 }>, lampsOn = {} as Record<CamId, MeshBasicMaterial>;
-  const bk = new Kit(env, 0.6); bk.mat('body', 0x23262a, 'plain', 0.5, 0.2); bk.mat('steel', 0x8b9096, 'plain', 0.35, 0.85); bk.mat('grip', 0x101113, 'plain', 0.8); bk.mat('glass', 0x101a2a, 'plain', 0.06, 0.4); bk.mat('foot', 0x3b3f44, 'plain', 0.55, 0.3);
-  CAMS.forEach((id) => {
-    const s = SHOTS[id], g = cameraBody(bk, id === 'cam4'), red = new MeshBasicMaterial({ color: 0x120404 }), tl = new Mesh(new PlaneGeometry(13, 4.4), red), camera = new PerspectiveCamera(viewAngle(s.mm), 16 / 9, 14, 2600); camera.layers.set(LAYER.studio);
-    tl.position.set(0, id === 'cam4' ? 12.5 : 25, id === 'cam4' ? 14.8 : 27.4); tl.rotation.y = Math.PI; g.add(tl); g.position.set(...(s.at as unknown as [number, number, number])); root.add(g); bodies[id] = g; lampsOn[id] = red; cams[id] = { id, camera, lens: { mm: s.mm, focus: 500 } }; zoom[id] = { mm: s.mm, to: new Vector3(...(s.to as unknown as [number, number, number])) }; extra.push(red, tl.geometry);
-    const [x, y, z] = s.at, yaw = Math.atan2(x - s.to[0], z - s.to[2]), fx = x + Math.sin(yaw) * 28, fz = z + Math.cos(yaw) * 28;
-    if (id !== 'cam4') { const f = new Kit(env, 0.5); f.mat('foot', 0x3b3f44, 'plain', 0.55, 0.3); f.mat('steel', 0x8b9096, 'plain', 0.35, 0.85); f.rod('steel', 5, 5, y - F - 46, fx, F + 26, fz).rod('foot', 10, 8, 40, fx, F + 14, fz).box('foot', 74, 14, 74, fx, F + 3, fz, { r: 6, turn: yaw + 0.78 }).shade(80, 80, fx, F, fz, yaw + 0.78); f.build(); root.add(f.root); extra.push(f); block(fx - 42, fx + 42, fz - 42, fz + 42, 140); }
-    else { const f = new Kit(env, 0.5); f.mat('foot', 0x3b3f44, 'plain', 0.55, 0.3); f.bar('foot', 5, [x, y - 14, z + 26], [x - 70, F + 128, z + 260]).bar('foot', 6, [x - 70, F + 128, z + 260], [x - 88, F + 104, z + 318]).box('foot', 34, 34, 34, x - 90, F + 88, z + 316, { r: 3 }).rod('foot', 9, 7, 126, x - 70, F, z + 258).box('foot', 90, 12, 90, x - 70, F, z + 258, { r: 5 }); f.build(); root.add(f.root); extra.push(f); block(x - 120, x - 20, z + 205, z + 326, 230); }
-  });
+  const cameras = createCameraRig(env, store, light), { cams, demandNear, resetDemands, bindViewfinder } = cameras;
+  blocks.push(...cameras.blocks);
+  for (const { root: stand } of cameras.touch) kit.shade(74, 74, stand.position.x, F, stand.position.z);
+  kit.build();
 
   // people
   const crew = { presenter: people.spawn('presenter'), guest: people.spawn('guest'), floorManager: people.spawn('floorManager') }, ops = (['operator1', 'operator2', 'operator3'] as const).map((o, i) => { const p = people.spawn(o), id = CAMS[i], s = SHOTS[id], yaw = Math.atan2(s.at[0] - s.to[0], s.at[2] - s.to[2]); p.root.position.set(s.at[0] + Math.sin(yaw) * 112, F, s.at[2] + Math.cos(yaw) * 112); p.root.rotation.y = yaw; p.pose('stand'); root.add(p.root); block(p.root.position.x - 24, p.root.position.x + 24, p.root.position.z - 24, p.root.position.z + 24, 180); return { p, id }; });
@@ -138,7 +125,17 @@ export function createStudio({ people, store, env = null }: StudioOptions): Stud
   const hazeMat = new MeshBasicMaterial({ color: 0x141618, blending: AdditiveBlending, transparent: true, depthWrite: false }); extra.push(hazeMat);
 
   root.add(pane, ledMesh, floorMesh, chart); root.traverse((o) => { o.layers.set(LAYER.studio); });
+  // Two real red tape X marks on the player-visible floor. Excluded from the studio-camera
+  // layer so a navigation cue cannot modify the measured chart/image pixels.
+  const tapeGeo = new PlaneGeometry(66, 8), tapeMat = new MeshBasicMaterial({ color: 0xf04435, toneMapped: false });
+  function tape(name: string, position: V3) {
+    const group = new Group(); group.name = name; group.position.set(position[0], position[1] + 2.1, position[2]);
+    for (const angle of [-Math.PI / 4, Math.PI / 4]) { const strip = new Mesh(tapeGeo, tapeMat); strip.rotation.set(-Math.PI / 2, 0, angle); group.add(strip); }
+    group.traverse(o => o.layers.set(LAYER.world)); group.visible = false; root.add(group); return group;
+  }
+  const chartMark = tape('chart-floor-mark', CREW_AT.chart.p), chartHomeMark = tape('chart-home-mark', CREW_AT.chartHome.p); extra.push(tapeGeo, tapeMat);
   let carried: { p: V3; yaw: number } | null = null;
+  root.add(cameras.root);
   const chartTouch: Touchable = {
     id: 'chart', root: chart,
     pick(ray: Raycaster): Hit | null { const hit = ray.intersectObject(chart, true)[0]; return hit && store.s.studio.chart !== 'carried' ? { part: chartTouch, key: 'chart', dist: hit.distance } : null; },
@@ -154,7 +151,7 @@ export function createStudio({ people, store, env = null }: StudioOptions): Stud
   const onChart = (c: number, rr: number) => { const x = -cw / 2 + c * cell, y = CHART.y + ch / 2 - rr * (ch / 4); pts[0].set(x, y, 1.2); pts[1].set(x + cell, y, 1.2); pts[2].set(x, y - ch / 4, 1.2); pts[3].set(x + cell, y - ch / 4, 1.2); for (const p of pts) p.applyMatrix4(chart.matrixWorld); return pts; };
 
   const studio: Studio = {
-    root, blocks, touch: [chartTouch], cams, screens: { led: ledMesh, floor: floorMesh } as Partial<Record<'led' | 'floor', Object3D>>, crew,
+    root, blocks, touch: [chartTouch, ...cameras.touch], cams, demandNear, resetDemands, bindViewfinder, screens: { led: ledMesh, floor: floorMesh } as Partial<Record<'led' | 'floor', Object3D>>, crew,
     hold(p, yaw) { carried = { p, yaw }; },
     area(id, a) {
       const camera = cams[id].camera as PerspectiveCamera, st = store.s.studio;
@@ -175,7 +172,7 @@ export function createStudio({ people, store, env = null }: StudioOptions): Stud
       set(rig.key, 0.78 * key, L3); set(rig.fill, 0.3 * fill, L3); set(rig.backL, 0.75 * back, L3); set(rig.backR, 0.75 * back, L3); set(rig.wood, 0.5 * fill, [L3[0] * 1.06, L3[1] * 0.98, L3[2] * 0.85]); set(rig.teal, 0.42 * fill, L3); set(rig.day, 0.3 * day, [0.86, 0.97, 1.12]); set(rig.floor, 0.12, [1, 1, 1]);
       glassMat.color.setRGB(2.6 * day, 2.75 * day, 3 * day); const c = 0.88 * key + 0.12 * fill; chartMat.color.setRGB(L3[0] * c, L3[1] * c, L3[2] * c);
       const place = st.chart === 'carried' && carried ? carried : st.chart === 'mark' ? { p: CREW_AT.chart.p, yaw: CREW_AT.chart.yaw - Math.PI } : { p: CREW_AT.chartHome.p, yaw: CREW_AT.chartHome.yaw - 0.9 };
-      chart.position.set(...(place.p as [number, number, number])); chart.rotation.y = place.yaw; legsRoot.visible = st.chart !== 'carried'; chart.updateMatrixWorld(true);
+      chartMark.visible = chartHomeMark.visible = st.chart === 'carried'; chart.position.set(...(place.p as [number, number, number])); chart.rotation.y = place.yaw; legsRoot.visible = st.chart !== 'carried'; chart.updateMatrixWorld(true);
       // the act
       const seated = st.act === 'talk' || st.act === 'end', turn = turnAt(st.t); crew.presenter.root.visible = crew.guest.root.visible = seated;
       if (seated) {
@@ -184,20 +181,10 @@ export function createStudio({ people, store, env = null }: StudioOptions): Stud
         crew.presenter.update(dt); crew.guest.update(dt);
       }
       crew.floorManager.pose(st.act === 'end' ? 'clap' : 'stand'); crew.floorManager.lookAt(eyeOf('presenter')); crew.floorManager.update(dt);
-      const red = tallies(s.mixer, s.router);
-      for (const id of CAMS) {
-        const shot = SHOTS[id], z = zoom[id], line = st.chart === 'mark', [x, y, zz] = shot.at, k = 1 - Math.exp(-dt * 1.8);
-        va.set(...(shot.to as unknown as [number, number, number])); let mm: number = shot.mm;
-        // lining up: every camera frames the chart, whatever its place
-        if (line) { va.set(CREW_AT.chart.p[0], F + CHART.y - 5, CREW_AT.chart.p[2]); mm = (CHIP_W * va.distanceTo(vb.set(x, y, zz))) / 128; }
-        z.to.lerp(va, k); z.mm += (mm - z.mm) * k; const camera = cams[id].camera as PerspectiveCamera, [a, b] = id === 'cam4' ? [0.02 * Math.sin(st.t * 0.11), 0] : sway(st.t, x);
-        camera.position.set(x, y, zz); camera.lookAt(z.to); camera.rotateY(a * Math.min(1, 40 / z.mm)); camera.rotateX(b * Math.min(1, 40 / z.mm)); const fov = viewAngle(z.mm); if (Math.abs(fov - camera.fov) > 1e-4) { camera.fov = fov; camera.updateProjectionMatrix(); }
-        camera.updateMatrixWorld(); bodies[id].quaternion.copy(camera.quaternion); cams[id].lens.mm = z.mm; cams[id].lens.focus = z.to.distanceTo(camera.position) - (line ? 0 : 6);
-        const on = red[id] === 'air'; lampsOn[id].color.setRGB(on ? 2.2 : 0.02, on ? 0.09 : 0.02, on ? 0.05 : 0.02);
-      }
-      for (const { p, id } of ops) { const b = bodies[id]; b.updateMatrixWorld(true); va.set(-22.5, -26, 73).applyMatrix4(b.matrixWorld); p.reach('l', [va.x, va.y, va.z]); va.set(22.5, -26, 73).applyMatrix4(b.matrixWorld); p.reach('r', [va.x, va.y, va.z]); va.set(0, 14, 30).applyMatrix4(b.matrixWorld); p.lookAt([va.x, va.y, va.z]); p.update(dt); }
+      cameras.update(dt, s, CHART.y);
+      for (const { p, id } of ops) cameras.rigs[id].operator(p, dt);
     },
-    dispose() { kit.dispose(); bk.dispose(); ck.dispose(); legs.dispose(); stand.dispose(); for (const x of extra) x.dispose(); for (const p of [...Object.values(crew), ...ops.map((o) => o.p)]) p.dispose(); root.removeFromParent(); },
+    dispose() { cameras.dispose(); kit.dispose(); ck.dispose(); legs.dispose(); stand.dispose(); for (const x of extra) x.dispose(); for (const p of [...Object.values(crew), ...ops.map((o) => o.p)]) p.dispose(); root.removeFromParent(); },
   };
   return studio;
 }

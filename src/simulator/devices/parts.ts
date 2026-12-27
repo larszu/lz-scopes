@@ -8,6 +8,7 @@ import {
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { contact } from '../people/grip';
 import type { ClassicParts } from './classic';
 
 const FONT = "'Public Sans', system-ui, sans-serif";
@@ -86,6 +87,11 @@ export class KeyBank {
     for (const m of this.root.children as InstancedMesh[]) m.computeBoundingSphere();
   }
   light(id: string, glow: GlowName, level = 1) { this.at.get(id)?.goal.copy(GLOW[glow]).multiplyScalar(level); }
+  surface(id: string) {
+    const k = this.at.get(id); if (!k) return null;
+    k.mesh.getMatrixAt(k.i, m4);
+    return contact(k.mesh, 'press', new Vector3(0, CAP_H / 2, 0).applyMatrix4(m4));
+  }
   press(id: string, down: boolean) { const k = this.at.get(id); if (k) k.want = down ? 1 : 0; }
   hover(id: string | null) { for (const [n, k] of this.at) k.hover = n === id; }
   update(dt: number, all = false) {
@@ -163,6 +169,14 @@ export class KnobBank {
       if (this.historic.size === n) { this.body.visible = this.cap.visible = this.mark.visible = false; this.update(1, true); }
       else { for (const m of this.historic.values()) m.removeFromParent(); this.historic.clear(); }
     }
+  }
+  surface(id: string) {
+    const k = this.at.get(id); if (!k) return null;
+    const historic = this.historic.get(k.i);
+    if (historic) { historic.updateMatrix(); m4.copy(historic.matrix); }
+    else this.body.getMatrixAt(k.i, m4);
+    return contact(this.root, 'pinch', new Vector3(0, KNOB_H * 0.72, 0).applyMatrix4(m4),
+      k.def.r, Math.atan2(-m4.elements[2], m4.elements[0]));
   }
   /** Value of a knob, 0 … 1. */
   set(id: string, f: number) { const k = this.at.get(id); if (k) k.goal = f; }

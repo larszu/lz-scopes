@@ -4,7 +4,7 @@
 
 import { t, type Key } from '../../i18n';
 import { DAY, MATRIX, NEUTRAL, renderCamera, type Bias } from '../camera';
-import { CAMS, CREW_AT, plugOf, type AreaId, type CamId, type GameState, type MissionCard, type MissionEvent, type MissionRun, type MissionView, type Objective, type SourceId, type Speaker, type StationId, type Store, type V3 } from '../contract';
+import { CAMS, CREW_AT, plugOf, type AreaId, type CamId, type GameState, type MissionCard, type MissionEvent, type MissionRun, type MissionReview, type MissionView, type Objective, type SourceId, type Speaker, type StationId, type Store, type V3 } from '../contract';
 import { cut, newMixer, picture } from '../devices/mixer';
 import { newRouter } from '../devices/router';
 import { CHART_LIN, GREY_CARD } from '../scene';
@@ -47,6 +47,17 @@ const name = (cam: CamId) => `CAM ${cam.slice(3)}`;
 const min = (...n: number[]) => Math.min(...n);
 /** Several cameras in one step: done when all are; the text shows which are still missing. */
 const list = (c: Ctx, cams: readonly CamId[], f: (cam: CamId) => number, value: (cam: CamId) => string) => cams.map((x) => `${name(x)} ${f(x) >= 1 ? '✓' : value(x)}`).join('   ');
+/** Correct the two measured channel deltas, not an assumed knob position. */
+function balanceFeedback(c: Ctx, cam: CamId, area: AreaId, tol: number, black = false): string {
+  const l = c.v.level(cam, area); if (!l) return k('review.wait');
+  const kind = k(black ? 'review.black' : 'review.white');
+  const adjust = (channel: 'R' | 'B', delta: number) => Math.abs(delta) <= tol ? '' : k(delta > 0 ? 'review.down' : 'review.up', { control: `${kind} ${channel}`, delta: Math.abs(delta).toFixed(1) });
+  return [name(cam), rgb(c, cam, area), adjust('R', l.r - l.g), adjust('B', l.b - l.g)].filter(Boolean).join(' · ');
+}
+function irisFeedback(c: Ctx, cam: CamId, target: number, tol: number): string {
+  const l = c.v.level(cam, 'white'); if (!l) return k('review.wait');
+  return `${name(cam)} · ${k('white', { is: pct(l.g), to: pct(target) })}${Math.abs(l.g - target) <= tol ? '' : ' · ' + k(l.g < target ? 'review.irisOpen' : 'review.irisClose')}`;
+}
 const seats = (c: Ctx, ...st: StationId[]) => (c.v.player.station && st.includes(c.v.player.station) ? 1 : 0);
 const is = (b: boolean) => (b ? 1 : 0);
 
@@ -223,6 +234,18 @@ export function startMission(id: string, store: Store): MissionRun {
   }
   const run: MissionRun = {
     id,
+    review(): MissionReview {
+      if (over) return { ok: false, message: k('review.done') };
+      if (!ctx.v || fresh1) return { ok: false, message: k('review.wait') };
+      if (m.live) return { ok: false, message: k('review.live', { share: Math.round(look * 100) }) };
+      const x = m.steps[n], good = x.check(ctx) >= 1;
+      if (good) return { ok: true, message: k('review.hold') };
+      let detail = x.detail?.(ctx) ?? '';
+      if (id === 'white' && (x.id === 'one' || x.id === 'three')) detail = balanceFeedback(ctx, x.id === 'one' ? 'cam1' : 'cam3', 'card', 1.1);
+      if (id === 'black' && x.id === 'four' && s.ccu.cam4.cap) detail = balanceFeedback(ctx, 'cam4', 'black', 0.7, true);
+      if (id === 'first' && x.id === 'iris') detail = irisFeedback(ctx, 'cam2', WHITE, 2);
+      return { ok: false, message: [k('review.notYet'), detail, k(`${id}.${x.id}.h1`)].filter(Boolean).join(' · ') };
+    },
     objectives() {
       if (m.live) return [{ id: 'live', text: k(m.live.goal), done: over, progress: Math.min(1, time / m.live.seconds), where: s.ccu.cam3.dead ? plugOf('cam3') : s.ccu.cam4.dead ? plugOf('cam4') : null }];
       return m.steps.map((x, i): Objective => ({ id: x.id, text: k(`${m.id}.${x.id}`), done: i < n, progress: i < n ? 1 : i > n ? 0 : now, where: typeof x.where === 'function' ? (ctx.v ? x.where(ctx) : null) : x.where, detail: i === n && ctx.v ? x.detail?.(ctx) : undefined }));
@@ -255,6 +278,11 @@ export function freePractice(store: Store, seed = 1): MissionRun {
   const ok = (c: Ctx) => min(plain(c, cam, 'card', 1.3), bright(c, cam, 'white', WHITE, 2.2), bright(c, cam, 'black', should(CHART_LIN[23])[1], 1.6));
   return {
     id: 'free',
+    review(): MissionReview {
+      if (!ctx) return { ok: false, message: k('review.wait') };
+      if (ok(ctx) >= 1) return { ok: true, message: k('review.hold') };
+      return { ok: false, message: [k('review.notYet'), balanceFeedback(ctx, cam, 'card', 1.3), irisFeedback(ctx, cam, WHITE, 2.2), k('free.h1')].join(' · ') };
+    },
     objectives: () => [{ id: 'free', text: k('free.goal', { cam: name(cam), n: solved }), done: false, progress: ctx ? ok(ctx) : 0, where: 'rcp', detail: ctx ? rgb(ctx, cam, 'card') : undefined }],
     tick(v) {
       ctx = { v, s, t: 0, mem: {} }; time += v.dt; const out: MissionEvent[] = [];

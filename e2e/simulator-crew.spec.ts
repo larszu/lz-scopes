@@ -1,0 +1,57 @@
+import { expect,test } from '@playwright/test';
+import { spawn,type ChildProcess } from 'node:child_process';
+import { mkdtempSync,rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ROOT,freePort,until } from './app';
+let bridge:ChildProcess,base='',config='';
+test.beforeAll(async()=>{config=mkdtempSync(join(tmpdir(),'lzs-crew-'));const port=await freePort();bridge=spawn(process.execPath,[join(ROOT,'server','index.mjs'),'--port',String(port),'--config-dir',config],{cwd:ROOT,stdio:'ignore'});base=`http://127.0.0.1:${port}/`;await until(async()=>{try{return(await fetch(base)).ok}catch{return false}},30_000,'bridge');});
+test.afterAll(()=>{bridge?.kill();rmSync(config,{recursive:true,force:true});});
+test('Crew practice: real focus fault, two-way command and recovered picture; ordinary missions safe',async({browser})=>{
+  const ctx=await browser.newContext({viewport:{width:1280,height:800},locale:'de-DE'});
+  // Observe real platform speech requests and engine events without replacing the voice or output.
+  await ctx.addInitScript(()=>{const w=window as any;w.crewSpeech=[];const synth=window.speechSynthesis;if(!synth)return;const original=synth.speak.bind(synth);synth.speak=(u)=>{const entry={text:u.text,local:u.voice?.localService??false,event:'requested'};w.crewSpeech.push(entry);u.addEventListener('start',()=>entry.event='start');u.addEventListener('end',()=>entry.event='end');u.addEventListener('error',e=>entry.event=`error:${e.error}`);original(u);};});
+  const page=await ctx.newPage();
+  await page.goto(`${base}simulator.html?view=3d&probe&crewSeed=23000`);
+  await page.waitForFunction(()=>!!(window as any).game,null,{timeout:150000});
+  // Free practice goes directly to the simulator, with optional incidents off.
+  await page.locator('[data-mission="free"]').click();
+  await page.getByRole('button',{name:'Intercom',exact:true}).click();
+  const check=page.getByLabel('Optionale Crew-Fehler');await expect(check).not.toBeChecked();
+  const before=await page.evaluate(()=>{const g=(window as any).game;return Object.fromEntries(Object.entries(g.studio.cams).map(([id,c]:[string,any])=>[id,c.lens.focus]));});
+  await check.check();
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.crew.incident),{timeout:90000}).not.toBeNull();
+  const fault=await page.evaluate(()=>(window as any).game.crew.incident.cam) as string;
+  const n=Number(fault.slice(3));
+  await expect(page.locator('.say.on')).toContainText(`Kamera ${n}: Fokus ist weggelaufen`);
+  await expect.poll(()=>page.evaluate(id=>(window as any).game.studio.cams[id].lens.trainingFocusFault,fault)).toBe(true);
+  const wrongFocus=await page.evaluate(id=>(window as any).game.studio.cams[id].lens.focus,fault);
+  expect(wrongFocus).toBeLessThan(before[fault]*0.5);
+  // Measure high-frequency detail from the actual rendered camera output, not a mock state.
+  const detail=()=>page.evaluate(async id=>{const g=(window as any).game;const p=await g.feeds.read(id), w=960;let a=0,c=0;for(let y=120;y<420;y+=2)for(let x=180;x<780;x+=2){const i=(y*w+x)*4,j=i+8;a+=Math.abs(p[i]-p[j]);c++;}return a/c;},fault);
+  const soft=await detail();
+  await page.getByLabel('Kamera-Kanal').selectOption(fault);
+  await page.getByRole('button',{name:'Fokus korrigieren'}).click();
+  await expect(page.locator('.say.on')).toContainText(`Kamera ${n}, Fokus bitte zurück`);
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.crew.incident),{timeout:30000}).toBeNull();
+  await expect(page.locator('.say.on')).toContainText(`Kamera ${n}: Fokus korrigiert`);
+  await expect.poll(()=>page.evaluate(id=>(window as any).game.studio.cams[id].lens.trainingFocusFault,fault)).toBe(false);
+  expect(await page.evaluate(id=>(window as any).game.studio.cams[id].lens.focus,fault)).toBeGreaterThan(wrongFocus*2);
+  await expect.poll(detail,{timeout:30000}).toBeGreaterThan(soft*1.1);
+  const sharp=await detail(); console.log('Actual camera edge detail soft/sharp',soft,sharp);
+  const voices=await page.evaluate(()=>speechSynthesis.getVoices().filter(v=>v.localService&&v.lang.toLowerCase().startsWith('de')).length);
+  const speechEntries=()=>page.evaluate(()=>(window as any).crewSpeech as {text:string;local:boolean;event:string}[]);
+  if(voices && process.env.LZS_REQUIRE_LOCAL_SPEECH==='1') await expect.poll(async()=> (await speechEntries()).find(e=>e.text.includes('Fokus korrigiert'))?.event,{timeout:30000}).toBe('end');
+  const speech=await speechEntries();
+  console.log('Local speech voices available',voices,'real engine events',JSON.stringify(speech));
+  expect(speech.every(entry=>entry.local)).toBe(true);
+  if(voices)expect(speech.some(entry=>entry.text.includes('Fokus korrigiert'))).toBe(true);
+  // Actual range keyboard input mutes speech but preserves both user/crew captions.
+  const volume=page.getByLabel('Sprachlautstärke');await volume.focus();await page.keyboard.press('Home');await expect(volume).toHaveValue('0');
+  const count=speech.length;await page.getByRole('button',{name:'Status abfragen'}).click();await expect(page.locator('.say.on')).toContainText('wie ist dein Status');
+  await expect(page.locator('.say.on')).toContainText('Bereit, Fokus normal',{timeout:30000});expect((await speechEntries()).length).toBe(count);
+  await check.uncheck();await page.evaluate(()=>(window as any).game.begin('first'));
+  await expect(page.getByRole('button',{name:'Intercom',exact:true})).toBeHidden();
+  expect(await page.evaluate(()=>(window as any).game.crew.enabled)).toBe(false);
+  expect(await page.evaluate(()=>(window as any).game.crew.incident)).toBeNull();await ctx.close();
+});

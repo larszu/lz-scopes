@@ -9,7 +9,7 @@
 
 import type { Camera, Group, Object3D, Raycaster, Texture, Vector3 } from 'three';
 import type { Bias, CameraId, Controls, Light } from './camera';
-import type { LaptopMeasureScope } from '../simFeed';
+import type { LaptopGuide, LaptopMeasureScope } from '../simFeed';
 
 export const FLOOR = -78;
 export const DESK = -4;
@@ -118,13 +118,13 @@ export const CHIP_W = 9.59;
 /** Vertical angle of view in degrees of a 16 : 9 picture. */
 export const viewAngle = (mm: number) => (2 * Math.atan((CHIP_W * 9) / 16 / 2 / mm) * 180) / Math.PI;
 /** Everything that is a picture of its own. line1 = filmed scene from outside, line2 = concert hall. */
-export const SOURCES = [...CAMS, 'line1', 'line2', 'gfx', 'bars', 'black', 'lyrics'] as const;
+export const SOURCES = [...CAMS, 'line1', 'line2', 'gfx', 'bars', 'black', 'lyrics', 'studioBg'] as const;
 export type SourceId = (typeof SOURCES)[number];
 /** What the vision mixer puts out. `clean` = programme without the captions. */
 export const BUSES = ['pgm', 'pvw', 'clean', 'aux'] as const;
 export type BusId = (typeof BUSES)[number];
 /** Inputs of the router, in the order of its keys. */
-export const INPUTS = ['cam1', 'cam2', 'cam3', 'cam4', 'line1', 'line2', 'gfx', 'bars', 'pgm', 'pvw', 'clean', 'aux', 'split', 'lyrics'] as const;
+export const INPUTS = ['cam1', 'cam2', 'cam3', 'cam4', 'line1', 'line2', 'gfx', 'bars', 'pgm', 'pvw', 'clean', 'aux', 'split', 'lyrics', 'studioBg'] as const;
 /** `split` = wipe between the two cameras that are being matched (Signals.split). */
 export type InputId = (typeof INPUTS)[number];
 /** Outputs of the router. `scope` feeds LZ Scopes on the laptop, `tx` is the line to the transmitter. */
@@ -226,7 +226,7 @@ export interface Part {
 export const LAYER = { world: 0, studio: 1, /** seen by the studio cameras but not by the player and the other way round */ playerOnly: 2 } as const;
 
 /** Studio camera: where it stands and what it frames, set by the studio, read by the feeds. */
-export interface StudioCam { id: CamId; camera: Camera; /** focal length in mm and distance in cm of what is in focus, now */ lens: { mm: number; focus: number } }
+export interface StudioCam { id: CamId; camera: Camera; /** focal length in mm and distance in cm of what is in focus, now */ lens: { mm: number; focus: number; /** Optional crew focus fault, rendered with a simple blur in software-only view. */ trainingFocusFault?: boolean } }
 
 /** Rectangle in a picture, as fractions, x0 y0 x1 y1 from the top left corner. */
 export type Rect = readonly [number, number, number, number];
@@ -297,6 +297,7 @@ export interface LaptopPart extends Part {
   /** Controller shortcut changes a visible measurement pane on the real scopes display. */
   measure(scope: LaptopMeasureScope): void;
   /** which scopes a mission opens and which part of the picture they measure */
+  guide(p: LaptopGuide | null): void;
   preset(p: { scopes: readonly ('waveform' | 'parade' | 'vectorscope' | 'falsecolor' | 'histogram')[]; area?: Rect | null }): void;
   readonly state: 'loading' | 'ready' | 'failed';
   /** a new picture for LZ Scopes; dropped while the one before is still being taken over */
@@ -325,12 +326,15 @@ export interface MissionView {
   /** share of the picture with a channel at 100 % or more, 0 … 1 */
   clipped(cam: CamId): number | null;
 }
+export interface MissionReview { ok: boolean; message: string }
 export interface MissionRun {
   readonly id: string;
   objectives(): readonly Objective[];
   tick(v: MissionView): readonly MissionEvent[];
   /** next hint; costs a star from the second one on; null = there is none left */
   hint(): string | null;
+  /** Inspect the same measured conditions as automatic scoring, without advancing or resetting. */
+  review(): MissionReview;
   /** seconds left on air, null = no clock */
   clock(): number | null;
   /** how good the show looks to the audience, 0 … 1, null = not on air */

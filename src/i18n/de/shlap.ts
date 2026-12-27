@@ -3,6 +3,12 @@ import type en from '../en/shlap';
 import type { Translation } from '../types';
 
 export default {
+  'shlap.guideSkip': 'Überspringen',
+  'shlap.guideSource': '{cam} am RCP auf LZ Scopes schalten.',
+  'shlap.guideScope': 'Klicke {scope}.',
+  'shlap.guideWait': 'Warte auf die Farbtafel im Bild.',
+  'shlap.guideRoi': 'Ziehe mit der Maus ein Kästchen um die markierte Fläche im Bild.',
+  'shlap.guideDone': '✓ Messansicht und Bereich stimmen.',
   'shlap.measure': 'Messansichten',
   'shlap.wfm': 'Waveform',
   'shlap.parade': 'RGB-Parade',

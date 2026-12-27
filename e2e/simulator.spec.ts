@@ -689,7 +689,8 @@ test('Laptop can move physically on desk and show the actual picture monitor bes
   await state(page,g=>g.laptop.root.position.x).toBe(68);await expect(left).toBeDisabled();
   for(let n=0;n<4;n++)await right.click(); await calm(page);
   await state(page,g=>g.laptop.root.position.x).toBe(100);await expect(right).toBeDisabled();
-  await left.click();await left.click();await calm(page);
+  await page.getByRole('button',{name:'Laptop zurücksetzen'}).click();await calm(page);
+  await state(page,g=>g.laptop.root.position.x).toBe(84);
   const together=page.getByRole('button',{name:'Bild + Scopes'});
   await together.click();await calm(page);await expect(together).toHaveAttribute('aria-pressed','true');
   const bounds=await page.evaluate(()=>{
@@ -752,4 +753,85 @@ test('Seated head-look and physical laptop grip keep the Scopes iframe interacti
   const app=page.frames().find(f=>f.url().includes('index.html'))!;
   await expect(app.locator('[data-scope="hist"] .plead select').first()).toBeVisible();
   expect(errors).toEqual([]);await ctx.close();
+});
+
+
+test('Mission: Check gives concrete real RGB feedback without applying a correction', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1440,height:900},locale:'de-DE'}), page=await ctx.newPage();
+  const errors:string[]=[]; page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'white'); await sit(page,'shading');
+  const values=page.locator('.quest .val'); await expect(values).toContainText(/R [0-9.]+\s+G [0-9.]+\s+B [0-9.]+/);
+  const before=await page.evaluate(()=>JSON.stringify(window.game!.s.ccu));
+  await page.getByRole('button',{name:'Prüfen',exact:true}).click();
+  const feedback=page.locator('.quest-feedback'); await expect(feedback).toBeVisible(); await expect(feedback).toContainText('Noch nicht im Ziel');
+  await expect(feedback).toContainText(/Weiß R.*absenken/); await expect(feedback).toContainText(/Weiß B.*anheben/);
+  expect(await page.evaluate(()=>JSON.stringify(window.game!.s.ccu))).toBe(before);
+  await page.screenshot({path:join(SHOTS,'game-mission-review.png')});
+  expect(errors).toEqual([]);await ctx.close();
+});
+
+test('Mission: carry the chart to its red floor tape and set it down using E', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1200,height:800},locale:'de-DE'}), page=await ctx.newPage();
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'lineup');
+  const chartState=()=>page.evaluate(()=>{const g=window.game! as unknown as {s:{studio:{chart:string}};studio:{root:{getObjectByName(n:string):{visible:boolean;layers:{mask:number}}}}};const m=g.studio.root.getObjectByName('chart-floor-mark'),h=g.studio.root.getObjectByName('chart-home-mark');return {chart:g.s.studio.chart,marks:[m.visible,h.visible],layers:[m.layers.mask,h.layers.mask]};});
+  await expect.poll(chartState).toEqual({chart:'home',marks:[false,false],layers:[1,1]});
+  await page.evaluate(()=>window.game!.put(1420,266,0)); await page.keyboard.press('e');
+  await expect.poll(chartState).toEqual({chart:'carried',marks:[true,true],layers:[1,1]});
+  await page.evaluate(()=>window.game!.put(1005,-278,0));await calm(page);
+  await page.screenshot({path:join(SHOTS,'game-chart-tape.png')});await page.keyboard.press('e');
+  await expect.poll(chartState).toEqual({chart:'mark',marks:[false,false],layers:[1,1]});
+  expect(errors).toEqual([]);await ctx.close();
+});
+
+test('Studio LED: original abstract background animates and VT remains a separate input', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1280,height:800},locale:'de-DE'}), page=await ctx.newPage();
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'lineup'); await sit(page,'router');
+  await state(page,g=>g.s.router.out.led).toBe('studioBg');
+  const background=()=>page.evaluate(async()=>{const g=window.game! as unknown as {feeds:{read(id:string):Promise<Uint8Array>}};const d=await g.feeds.read('studioBg');let checksum=0;for(let i=0;i<d.length;i+=40)checksum=(checksum+d[i]*(i%47+1))>>>0;return checksum;});
+  const first=await background();await expect.poll(background,{timeout:30_000}).not.toBe(first);
+  await press(page,'router/out:led');await press(page,'router/in:line1');
+  await state(page,g=>g.s.router.out.led).toBe('studioBg');await press(page,'router/take');
+  await state(page,g=>g.s.router.out.led).toBe('line1');
+  await press(page,'router/in:studioBg');await press(page,'router/take');await state(page,g=>g.s.router.out.led).toBe('studioBg');
+  expect(errors).toEqual([]);await ctx.close();
+});
+
+
+test('Mission: real laptop guidance requires selecting RGB Parade and dragging the chart ROI', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1440,height:900},locale:'de-DE'}), page=await ctx.newPage();
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'white');await sit(page,'shading');await page.locator('.places button').filter({hasText:'LZ Scopes'}).click();await calm(page);
+  const app=page.frames().find(f=>f.url().includes('index.html'))!;
+  const guide=app.locator('.sim-guide-text');await expect(guide).toContainText('RGB-Parade');
+  const button=app.locator('#sim-measure [data-measure="parade"]');await expect(button).toHaveClass(/sim-guide-active/);
+  const pt=await laptopPoint(page,'#sim-measure [data-measure="parade"]');await page.mouse.click(pt.x,pt.y);
+  await expect(button).not.toHaveClass(/sim-guide-active/);await expect(guide).toContainText('Kästchen');
+  const target=app.locator('.sim-roi-target');await expect(target).toBeVisible();
+  const r=await target.evaluate(el=>{const b=el.getBoundingClientRect();return {x0:b.left,y0:b.top,x1:b.right,y1:b.bottom}});
+  const map=async(x:number,y:number)=>page.evaluate(({x,y})=>{const frame=document.querySelector<HTMLIFrameElement>('.lap-app')!;const p=new DOMPoint(x,y,0,1).matrixTransform(new DOMMatrix(getComputedStyle(frame).transform));return {x:p.x/p.w,y:p.y/p.w}},{x,y});
+  const a=await map(r.x0,r.y0),b=await map(r.x1,r.y1);
+  expect(Math.hypot(b.x-a.x,b.y-a.y)).toBeGreaterThan(5);
+  await page.mouse.move(a.x,a.y);await page.mouse.down();await page.mouse.move(b.x,b.y,{steps:4});await page.mouse.up();
+  await expect(guide).toContainText('Bereich stimmen');await expect(target).toHaveCount(0);
+  await page.screenshot({path:join(SHOTS,'game-laptop-tutorial.png')});
+  const sk=await laptopPoint(page,'[data-guide-skip]');await page.mouse.click(sk.x,sk.y);await expect(guide).toBeHidden();
+  expect(errors).toEqual([]);await ctx.close();
+});
+
+
+test('Together view: true RCP drag and real Scopes click without changing seats', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1440,height:900},locale:'de-DE'}), page=await ctx.newPage();
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'first');await sit(page,'shading');await page.getByRole('button',{name:'Bild + Scopes'}).click();await calm(page);
+  await state(page,g=>g.player.station).toBe('laptop');
+  const before=await page.evaluate(()=>window.game!.s.ccu.cam4.controls.iris), other=await otherCameras(page);
+  await rcpPull(page,'rcp/iris:cam4',-40);await state(page,g=>g.s.ccu.cam4.controls.iris).toBeGreaterThan(before);
+  expect(await otherCameras(page)).toBe(other);await state(page,g=>g.player.station).toBe('laptop');
+  const app=page.frames().find(f=>f.url().includes('index.html'))!;
+  const hist=await laptopPoint(page,'#sim-measure [data-measure="hist"]');
+  expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.tagName,hist)).toBe('IFRAME'); await page.mouse.click(hist.x,hist.y);
+  await expect(app.locator('[data-scope="hist"] .plead select').first()).toBeVisible();await state(page,g=>g.player.station).toBe('laptop');
+  await page.screenshot({path:join(SHOTS,'game-together-interactive.png')});expect(errors).toEqual([]);await ctx.close();
 });

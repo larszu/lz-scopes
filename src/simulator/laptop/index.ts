@@ -5,7 +5,7 @@
 import { CanvasTexture, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoBlending, PlaneGeometry, SRGBColorSpace, Vector3, Vector4, type Camera, type Raycaster, type Texture } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { ScopeType } from '../../graticule';
-import { SIM_QUERY, type AppToSim, type SimToApp, type LaptopMeasureScope } from '../../simFeed';
+import { SIM_QUERY, type AppToSim, type SimToApp, type LaptopGuide, type LaptopMeasureScope } from '../../simFeed';
 import { t } from '../../i18n';
 import { h } from '../../ui/dom';
 import { DEVICE_AT, type Hit, type LaptopPart, type Touchable } from '../contract';
@@ -71,11 +71,11 @@ export function createLaptop({ app, env = null }: LaptopOptions): LaptopPart {
   const frame = h('iframe', { title: 'LZ Scopes', class: 'lap-app', tabindex: -1 }) as HTMLIFrameElement, layer = h('div', { class: 'lap-layer' }, frame);
   layer.style.cssText = 'position:absolute;inset:0;overflow:hidden;contain:strict;background:#000';
   frame.style.cssText = `position:absolute;left:0;top:0;width:${APP_W}px;height:${APP_H}px;border:0;transform-origin:0 0;background:#0b0c0e;visibility:hidden;color-scheme:dark`;
-  let state: LaptopPart['state'] = 'loading', busy = false, busyAt = 0, sitting = false, want: SimToApp | null = null, last = '';
+  let state: LaptopPart['state'] = 'loading', busy = false, busyAt = 0, sitting = false, want: SimToApp | null = null, guideWant: LaptopGuide | null = null, last = '';
   const send = (m: SimToApp, move: Transferable[] = []) => frame.contentWindow?.postMessage(m, '*', move);
   const listen = (e: MessageEvent<AppToSim>) => {
     if (e.source !== frame.contentWindow || !e.data) return;
-    if (e.data.lz === 'ready') { state = 'ready'; busy = false; if (want) send(want); }
+    if (e.data.lz === 'ready') { state = 'ready'; busy = false; if (want) send(want); if(guideWant)send({lz:'guide',guide:guideWant}); }
     else if (e.data.lz === 'taken') busy = false;
     else if (e.data.lz === 'leave' && sitting) part.onLeave?.();
   };
@@ -105,6 +105,7 @@ export function createLaptop({ app, env = null }: LaptopOptions): LaptopPart {
     },
     focus(on) { sitting = on; frame.tabIndex = on ? 0 : -1; if (on) frame.focus({ preventScroll: true }); else if (document.activeElement === frame) frame.blur(); },
     measure(scope: LaptopMeasureScope) { if (state === 'ready' && sitting) send({ lz: 'measure', scope }); },
+    guide(p) { guideWant = p; if(state==='ready')send({lz:'guide',guide:p}); },
     preset({ scopes, area = null }) {
       want = { lz: 'view', scopes: scopes.filter((s) => s !== 'falsecolor').map((s) => SCOPE[s as keyof typeof SCOPE]), falseColor: scopes.includes('falsecolor'), roi: area };
       if (state === 'ready') send(want);

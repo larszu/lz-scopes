@@ -34,3 +34,20 @@ export function drawLyrics(c: CanvasRenderingContext2D, verse: number) {
   c.fillStyle = '#f8fafc'; c.font = `700 90px ${FONT}`;
   lines.forEach((line, i) => c.fillText(line, 960, 470 + i * 124));
 }
+
+
+/** Quiet, original abstract studio graphic; cycles continuously without film or external media. */
+export function drawStudioBackground(c: CanvasRenderingContext2D, now: number) {
+  const { width: w, height: h } = c.canvas, a = (now % 24) / 24 * Math.PI * 2;
+  const base = c.createLinearGradient(0, 0, w, h); base.addColorStop(0, '#162d40'); base.addColorStop(.52, '#223d54'); base.addColorStop(1, '#11283b');
+  c.fillStyle = base; c.fillRect(0, 0, w, h);
+  // Broad, restrained diagonal bands moving slowly instead of distracting from the talent.
+  for (let n = 0; n < 4; n++) {
+    const offset = w * (.18 + .24 * n + .035 * Math.sin(a + n * .7));
+    const grad = c.createLinearGradient(offset - w*.13, h, offset + w*.35, 0);
+    grad.addColorStop(0, 'rgba(27,65,83,0)'); grad.addColorStop(.55, `rgba(92,144,157,${.16 + n*.025})`); grad.addColorStop(1, 'rgba(27,65,83,0)');
+    c.fillStyle = grad; c.beginPath(); c.moveTo(offset-w*.24,h); c.lineTo(offset-w*.05,h); c.lineTo(offset+w*.38,0); c.lineTo(offset+w*.2,0); c.closePath(); c.fill();
+  }
+  const glow = c.createRadialGradient(w*(.48+.12*Math.sin(a)),h*.42,0,w*(.48+.12*Math.sin(a)),h*.42,w*.56);
+  glow.addColorStop(0,'rgba(78,123,155,.26)'); glow.addColorStop(1,'rgba(28,48,74,0)');c.fillStyle=glow;c.fillRect(0,0,w,h);
+}

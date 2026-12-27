@@ -2362,6 +2362,9 @@ let hudUntil = 0;
 
 /** A hand-drawn rectangle around a face: ask once whether that face should be tracked. */
 async function offerFaceTracking(s: Source, body: HTMLElement) {
+  // The simulator uses an exact chart rectangle, not face detection; its single-file laptop
+  // deliberately has no external model/wasm fetch route. Keep real ROI and normal-app face tools.
+  if (inSimulator()) return;
   const rect = s.roi;
   if (!rect) return;
   let face: [number, number, number, number] | null = null;

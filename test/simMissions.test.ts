@@ -52,6 +52,17 @@ const PLAY: Record<string, Play> = {
 function play(id: string, limit = 240) { const p = new Player(id); p.tick(0.3); while (!p.end && p.t < limit) { const x = p.step; if (x) PLAY[id][x]?.(p); p.tick(0.5); } return p; }
 
 describe('missions', () => {
+  it('review uses the real measured balance, advises both directions, and never modifies a step', () => {
+    const p = new Player('white');
+    expect(p.run.review().ok).toBe(false); p.tick(.3);
+    const before = JSON.stringify(p.s), result = p.run.review();
+    expect(result.ok).toBe(false); expect(result.message).toMatch(/R [0-9.]+\s+G [0-9.]+\s+B [0-9.]+/);
+    expect(result.message).toMatch(/Lower White R|Weiß R.*absenken/); expect(result.message).toMatch(/Raise White B|Weiß B.*anheben/);
+    expect(JSON.stringify(p.s)).toBe(before); expect(p.step).toBe('one');
+    p.neutral('cam1','card',2); p.tick(.1); expect(p.run.review().ok).toBe(true); expect(p.step).toBe('one');
+    p.tick(1.3); expect(p.step).toBe('three'); const third = p.run.review(); expect(third.ok).toBe(false);
+    expect(third.message).toMatch(/Raise White R|Weiß R.*anheben/); expect(third.message).toMatch(/Lower White B|Weiß B.*absenken/);
+  });
   it('the camera of this test is the one of camera.ts', () => {
     const s = newGame(); s.studio.chart = 'mark'; s.ccu.cam2 = { ...s.ccu.cam2, make: 'B', controls: { ...NEUTRAL, iris: 176, masterBlack: 140, masterGamma: 150, whiteR: 144 } };
     for (const a of ['white', 'grey', 'black'] as const) { const lin = lightOf(s, 'cam2', a)!, n = 256, data = new Float32Array(n * 3).map((_, i) => lin[i % 3]), u = s.ccu.cam2, o = renderCamera({ id: 'studio', w: n, h: 1, data }, { controls: u.controls, bias: u.bias, matrix: MATRIX.B, light: [1, 1, 1] }); let g = 0; for (let i = 1; i < o.length; i += 4) g += o[i] / n / 2.55; expect(Math.abs(g - level(s, 'cam2', a)!.g)).toBeLessThan(0.3); }

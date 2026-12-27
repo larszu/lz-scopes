@@ -181,7 +181,7 @@ jobs:
       # the helpers the installers ship (DeckLink, AJA, NDI), compiled as release.yml does: a
       # Windows-only compile error otherwise shows up only at release time
       - name: DeckLink SDK include files
-        run: node scripts/decklink-sdk-fetch.mjs
+        run: node scripts/decklink-sdk-fetch.mjs --host
       - name: libajantv2 (pinned tag and commit)
         run: node scripts/aja-sdk-fetch.mjs
       - name: libudev (AJA helper, Linux)
@@ -241,7 +241,7 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libudev-dev
       - run: node scripts/ffmpeg-fetch.mjs linux-${{ matrix.arch }}
       - run: npm run build
-      - run: node scripts/decklink-sdk-fetch.mjs
+      - run: node scripts/decklink-sdk-fetch.mjs --host
       - run: node scripts/aja-sdk-fetch.mjs
       - name: Helpers (DeckLink, AJA, NDI, ST 2110 receive) build and start without driver
         run: |

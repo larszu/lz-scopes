@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 // @ts-expect-error Node build script without declaration file
-import { blobSha, fetchHeader } from '../scripts/decklink-sdk-fetch.mjs';
+import { blobSha, fetchHeader, forHost } from '../scripts/decklink-sdk-fetch.mjs';
 
 const bytes = Buffer.from('test header');
 const sha = blobSha(bytes);
@@ -23,4 +23,22 @@ it('fails closed on incorrect contents even after a retry', async () => {
   const request = vi.fn().mockResolvedValueOnce(new Response(null, { status: 502 })).mockResolvedValue(new Response('wrong'));
   await expect(fetchHeader(url, sha, request, vi.fn())).rejects.toThrow('Prüfsumme');
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('uses the pinned blob after persistent CDN errors, still checking the bytes', async () => {
+  const blob = 'https://api.github.com/repos/obsproject/obs-studio/git/blobs/' + sha;
+  const request = vi.fn(async (source: string) => source === blob ? new Response(bytes) : new Response(null, { status: 503 }));
+  expect(await fetchHeader(url, sha, request, vi.fn(), blob)).toEqual(bytes);
+  expect(request.mock.calls.map(([u]) => u)).toEqual([url, url, blob]);
+  const wrong = vi.fn(async (source: string) => source === blob ? new Response('wrong') : new Response(null, { status: 503 }));
+  await expect(fetchHeader(url, sha, wrong, vi.fn(), blob)).rejects.toThrow('Prüfsumme');
+  expect(wrong).toHaveBeenCalledTimes(3);
+});
+it('selects only the native SDK and refuses empty or unknown platforms', () => {
+  const files = ['Win', 'Mac', 'Linux', 'Win'].map(os => ({ os }));
+  expect(forHost(files, 'win32')).toEqual([files[0], files[3]]);
+  expect(forHost(files, 'darwin')).toEqual([files[1]]);
+  expect(forHost(files, 'linux')).toEqual([files[2]]);
+  expect(() => forHost([], 'linux')).toThrow();
+  expect(() => forHost(files, 'other')).toThrow();
 });

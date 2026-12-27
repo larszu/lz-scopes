@@ -133,7 +133,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: DeckLink SDK include files (git-blob-checked)
-        run: node scripts/decklink-sdk-fetch.mjs
+        run: node scripts/decklink-sdk-fetch.mjs --host
       - name: libajantv2 (pinned tag and commit)
         run: node scripts/aja-sdk-fetch.mjs
       - name: libudev (AJA helper, Linux)

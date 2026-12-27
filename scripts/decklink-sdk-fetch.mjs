@@ -4,6 +4,7 @@
  * commit, each file checked against its git blob hash in scripts/decklink-sdk.json.
  *
  *   node scripts/decklink-sdk-fetch.mjs            → vendor/decklink-sdk/{Mac,Win,Linux}/include
+ *   node scripts/decklink-sdk-fetch.mjs --host     only the files for this runner
  *   node scripts/decklink-sdk-fetch.mjs --pin <commit>   rewrite the pin list (GitHub API)
  *
  * Licence: the include files carry Blackmagic Design's own permissive licence in their
@@ -41,14 +42,20 @@ function pin(commit) {
 
 // raw.githubusercontent.com can temporarily return 503. Keep the URL pinned and
 // check the complete bytes before writing anything, including after a retry.
-export async function fetchHeader(url, sha, request = fetch, wait = sleep) {
+export async function fetchHeader(url, sha, request = fetch, wait = sleep, blobUrl) {
   for (let attempt = 0; ; attempt++) {
     let buf;
     try {
-      const r = await request(url, { signal: AbortSignal.timeout(30_000) });
+      // If the raw CDN stays unavailable, ask GitHub for the exact pinned
+      // blob as raw bytes. Do not retry a checksum mismatch or a missing file.
+      const source = attempt >= 2 && blobUrl ? blobUrl : url;
+      const r = await request(source, {
+        signal: AbortSignal.timeout(30_000),
+        headers: { Accept: 'application/vnd.github.raw+json' },
+      });
       if (!r.ok) {
         await r.body?.cancel();
-        throw Object.assign(new Error(`${url}: HTTP ${r.status}`), { status: r.status });
+        throw Object.assign(new Error(`${source}: HTTP ${r.status}`), { status: r.status });
       }
       buf = Buffer.from(await r.arrayBuffer());
     } catch (error) {
@@ -65,19 +72,28 @@ export async function fetchHeader(url, sha, request = fetch, wait = sleep) {
   }
 }
 
+export function forHost(files, platform) {
+  const os = { darwin: 'Mac', win32: 'Win', linux: 'Linux' }[platform];
+  const selected = files.filter(f => f.os === os);
+  if (!os || !selected.length) throw new Error(`No DeckLink headers for ${platform}`);
+  return selected;
+}
+
 async function fetchAll() {
   const pins = JSON.parse(readFileSync(PINS, 'utf8'));
+  const files = process.argv.includes('--host') ? forHost(pins.files, process.platform) : pins.files;
   let n = 0;
-  for (const f of pins.files) {
+  for (const f of files) {
     const dest = join(OUT, f.os, 'include', f.name);
     if (existsSync(dest) && blobSha(readFileSync(dest)) === f.sha) continue;
     const url = `https://raw.githubusercontent.com/${pins.repo}/${pins.commit}/${pins.dirs[f.os]}/${f.name}`;
-    const buf = await fetchHeader(url, f.sha);
+    const blob = `https://api.github.com/repos/${pins.repo}/git/blobs/${f.sha}`;
+    const buf = await fetchHeader(url, f.sha, fetch, sleep, blob);
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, buf);
     n++;
   }
-  console.log(`DeckLink-SDK-Header → ${OUT} (${pins.files.length} Dateien, ${n} geladen)`);
+  console.log(`DeckLink-SDK-Header → ${OUT} (${files.length} Dateien, ${n} geladen)`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

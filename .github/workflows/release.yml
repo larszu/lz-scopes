@@ -31,6 +31,10 @@ on:
 permissions:
   contents: write
 
+# Public desktop packages only. Switch to 'required' once Artifact Signing is ready.
+env:
+  WINDOWS_SIGNING: 'unsigned'
+
 jobs:
   draft:
     if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && (startsWith(github.ref, 'refs/tags/v')) }}
@@ -49,6 +53,13 @@ jobs:
           fi
           notes="docs/releases/$tag.md"
           args=(--draft --verify-tag --title "LZ Scopes ${tag#v}")
+          if [[ "$WINDOWS_SIGNING" == unsigned ]]; then
+            original="$notes"
+            notes="$RUNNER_TEMP/release.md"
+            echo '**Windows** — Installer and portable are unsigned. SmartScreen may show a warning. Installer und portable Version sind unsigniert. SmartScreen kann eine Warnung anzeigen.' > "$notes"
+            echo >> "$notes"
+            if [[ -f "$original" ]]; then cat "$original" >> "$notes"; else args+=(--generate-notes); fi
+          fi
           if [ -f "$notes" ]; then
             args+=(--notes-file "$notes")
             if grep -q '<!-- prerelease -->' "$notes"; then args+=(--prerelease); fi
@@ -165,7 +176,7 @@ jobs:
             packages/bridge
             packages/nmos
       - run: node scripts/build-camera-bridge.mjs --required
-      # Dry runs may build unsigned. Only Windows v1.20.4 and the owner-approved v1.22.0 may ship unsigned.
+      # macOS release tags always require Developer ID and notarization.
       - name: Prepare macOS signing
         if: runner.os == 'macOS'
         shell: bash
@@ -200,10 +211,9 @@ jobs:
             echo "DISTRIBUTION_SIGNED=1"
           } >> "$GITHUB_ENV"
       - name: Prepare Windows signing
-        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v') && env.WINDOWS_SIGNING == 'required'
         shell: bash
         env:
-          REQUIRE_SIGNING: ${{ (github.ref == 'refs/tags/v1.20.4' || github.ref == 'refs/tags/v1.22.0') && '0' || '1' }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
@@ -213,18 +223,12 @@ jobs:
           AZURE_SIGNING_PUBLISHER: ${{ secrets.AZURE_SIGNING_PUBLISHER }}
         run: |
           set -eu
-          # Owner-approved one-off unsigned Windows release. Future tags still require valid signing.
-          if [[ "$GITHUB_REF" == refs/tags/v1.22.0 ]]; then
-            echo "::warning::Windows v1.22.0: owner-approved unsigned installer and portable"; exit 0
-          fi
           keys=(AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_SIGNING_PROFILE AZURE_SIGNING_PUBLISHER)
           missing=()
           for v in "${keys[@]}"; do
             if [[ -z "${!v}" ]]; then missing+=("$v"); fi
           done
-          if [[ ${#missing[@]} -eq ${#keys[@]} && "$REQUIRE_SIGNING" != "1" ]]; then
-            echo "::warning::No distribution signing configured for $RUNNER_OS"; exit 0
-          elif [[ ${#missing[@]} -gt 0 ]]; then
+          if [[ ${#missing[@]} -gt 0 ]]; then
             echo "::error::Missing signing secrets ${missing[*]}"; exit 1
           fi
           for v in "${keys[@]}"; do echo "$v=${!v}" >> "$GITHUB_ENV"; done
@@ -302,6 +306,14 @@ jobs:
           chmod +x release/*.AppImage
           # no FUSE on the runner; Ubuntu 24.04 blocks the unprivileged user-namespace sandbox of AppImages (see README)
           bash scripts/linux-smoke.sh "$(ls release/*.AppImage)" --appimage-extract-and-run --no-sandbox
+      - name: Smoke start of the actual NSIS-installed app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem release/*-x64.exe)
+          if ($installers.Count -ne 1) { throw 'Expected exactly one x64 NSIS installer' }
+          node scripts/desktop-start-smoke.mjs --installer $installers[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Attach to the draft (with retries)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -310,7 +322,7 @@ jobs:
         run: |
           set -eu
           if [[ "$RUNNER_OS" != Linux && "${DISTRIBUTION_SIGNED:-}" != 1 ]]; then
-            if [[ "$RUNNER_OS" != Windows || ( "$GITHUB_REF" != refs/tags/v1.20.4 && "$GITHUB_REF" != refs/tags/v1.22.0 ) ]]; then
+            if [[ "$RUNNER_OS" != Windows || "$WINDOWS_SIGNING" != unsigned ]]; then
               echo "::error::Missing verified signature for $RUNNER_OS"; exit 1
             fi
             echo "::warning::Windows $GITHUB_REF_NAME: approved unsigned distribution; Authenticode pending identity validation"

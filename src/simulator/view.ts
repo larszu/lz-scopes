@@ -32,3 +32,15 @@ export function switchView(v: SimView) {
   try { localStorage.setItem(KEY, v); } catch { /* private mode: the address carries it */ }
   const u = new URL(location.href); u.hash = ''; u.searchParams.set('view', v); location.href = u.href;
 }
+
+/** Public Pages and touch devices start with exercises. A saved preference
+ * cannot put them into a crash loop. Explicit 3D there uses the lighter renderer. */
+export function launchMode(o: {
+  requested: boolean; explicit: boolean; optedIn: boolean; publicWeb: boolean;
+  chip: ReturnType<typeof graphics>; compact: boolean;
+}): '2d' | 'light' | 'full' {
+  if (!o.requested || o.chip === 'none') return '2d';
+  if (o.publicWeb || o.compact) return o.explicit ? 'light' : '2d';
+  if (o.chip === 'soft') return o.optedIn ? 'light' : '2d';
+  return 'full';
+}

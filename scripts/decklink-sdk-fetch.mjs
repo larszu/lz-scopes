@@ -16,6 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -38,6 +39,32 @@ function pin(commit) {
   console.log(`${files.length} Dateien gepinnt (${commit})`);
 }
 
+// raw.githubusercontent.com can temporarily return 503. Keep the URL pinned and
+// check the complete bytes before writing anything, including after a retry.
+export async function fetchHeader(url, sha, request = fetch, wait = sleep) {
+  for (let attempt = 0; ; attempt++) {
+    let buf;
+    try {
+      const r = await request(url, { signal: AbortSignal.timeout(30_000) });
+      if (!r.ok) {
+        await r.body?.cancel();
+        throw Object.assign(new Error(`${url}: HTTP ${r.status}`), { status: r.status });
+      }
+      buf = Buffer.from(await r.arrayBuffer());
+    } catch (error) {
+      const transient = error.status === 408 || error.status === 429 || error.status >= 500
+        || error.name === 'TimeoutError' || (error instanceof TypeError && error.cause);
+      if (!transient || attempt >= 3) throw error;
+      console.warn(`DeckLink SDK: ${error.message}, retry ${attempt + 1}/3`);
+      await wait(1000 * 2 ** attempt);
+      continue;
+    }
+    const actual = blobSha(buf);
+    if (actual !== sha) throw new Error(`${url}: Prüfsumme ${actual}, erwartet ${sha}`);
+    return buf;
+  }
+}
+
 async function fetchAll() {
   const pins = JSON.parse(readFileSync(PINS, 'utf8'));
   let n = 0;
@@ -45,10 +72,7 @@ async function fetchAll() {
     const dest = join(OUT, f.os, 'include', f.name);
     if (existsSync(dest) && blobSha(readFileSync(dest)) === f.sha) continue;
     const url = `https://raw.githubusercontent.com/${pins.repo}/${pins.commit}/${pins.dirs[f.os]}/${f.name}`;
-    const r = await fetch(url);
-    if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (blobSha(buf) !== f.sha) throw new Error(`${f.os}/${f.name}: Prüfsumme ${blobSha(buf)}, erwartet ${f.sha}`);
+    const buf = await fetchHeader(url, f.sha);
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, buf);
     n++;

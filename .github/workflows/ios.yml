@@ -89,6 +89,8 @@ jobs:
           node-version: '24'
           cache: 'npm'
       - run: npm ci
+      - name: Add camera-to-waveform regression probe to simulator build only
+        run: cat scripts/ios-waveform-probe.ts.txt >> src/main.ts
       - run: npm run build
       - run: npx cap sync ios
       - name: Xcode
@@ -165,6 +167,11 @@ jobs:
           done
           ls -la ios-shots
           grep -h "lzs-ios\|ERROR\|Error" ios-shots/*-console.txt | head -n 60 || true
+      - name: Picture to colour waveform stays stable on both devices
+        run: |
+          for kind in iphone ipad; do
+            grep -F 'waveform-switch OK frames=20' "ios-shots/$kind-console.txt" || exit 1
+          done
       - name: RTSP direct arrived in the WebView (75 % bar ≈ 191)
         run: node scripts/ios-rtsp-check.mjs ios-shots/*-console.txt
       - uses: actions/upload-artifact@v4

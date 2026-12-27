@@ -10,7 +10,7 @@
 //            on the device itself (src/native/rtspDirect.ts, #90).
 
 import './mobile.css';
-import { registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BleClient } from '@capacitor-community/bluetooth-le';
 import { bridgeAddress, normaliseBridgeInput, uniqueBridges, type FoundBridge } from './discovery';
 import { createBluetooth } from './webBluetooth';
@@ -43,6 +43,7 @@ export async function beforeApp() {
   info = await LzNative.info().catch(() => null);
   const html = document.documentElement;
   html.classList.add('lzs-native', 'lzs-ios');
+  html.dataset.platform = Capacitor.getPlatform();
   html.dataset.idiom = info?.idiom ?? 'other';
   document.querySelector('meta[name=viewport]')?.setAttribute('content', 'width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no');
   if (!(navigator as Navigator & { bluetooth?: unknown }).bluetooth) {

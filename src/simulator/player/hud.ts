@@ -31,7 +31,7 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
   const resetLook = h('button', { type: 'button', class: 'look-reset', hidden: true, onclick: () => on.resetLook() }, k('lookReset'));
   const lookHint = h('small', { class: 'look-hint', hidden: true }, k('lookHint'));
   const sheet = h('div', { class: 'sheet', hidden: true, role: 'dialog', 'aria-modal': 'true' }), inner = h('div', { class: 'in' }), load = h('div', { class: 'load', role: 'status' }, k('loading')); sheet.append(inner);
-  const el = h('div', { class: 'g3 menu' }, layer, canvas, h('div', { class: 'hud' }, goal, show, mark, cross, map, say, act, tip, toast, places, lapLayout, laptopGrip, resetLook, lookHint, touch), sheet, load);
+  const el = h('div', { class: 'g3 menu' }, layer, canvas, h('div', { class: 'hud' }, goal, show, mark, cross, map, say, act, tip, toast, h('div', { class: 'desk-tools', tabindex: '-1' }, places, lapLayout), laptopGrip, resetLook, lookHint, touch), sheet, load);
   let open: Hud['open'] = null, sayTimer = 0, toastTimer = 0, objKey = '', main: HTMLElement | null = null; const mc = map.getContext('2d')!;
   const btn = (text: string, f: () => void, cls = '') => h('button', { type: 'button', class: `btn2 ${cls}`, onclick: f }, text);
   function screen(name: NonNullable<Hud['open']>, title: string, ...kids: (Node | null)[]) { open = name; sheet.hidden = false; sheet.setAttribute('aria-label', title); inner.replaceChildren(...kids.filter((x): x is Node => !!x)); el.classList.add('menu'); main = inner.querySelector('.main, .next'); main?.focus({ preventScroll: true }); }

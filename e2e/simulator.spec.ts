@@ -274,7 +274,11 @@ async function aim(page: Page, key: string): Promise<[number, number]> {
   }
   return at;
 }
-async function press(page: Page, key: string) { await aim(page, key); await page.mouse.down(); await page.waitForTimeout(80); await page.mouse.up(); }
+async function press(page: Page, key: string) {
+  const [x,y] = await aim(page, key);
+  expect(await page.evaluate(([x,y]) => document.elementFromPoint(x,y)?.matches('canvas.view'), [x,y]), key).toBe(true);
+  await page.mouse.down(); await page.waitForTimeout(80); await page.mouse.up();
+}
 async function pull(page: Page, key: string, dy: number) {
   const [x, y] = await aim(page, key); await page.mouse.down();
   for (let i = 1; i <= 6; i++) await page.mouse.move(x, y + (dy * i) / 6);

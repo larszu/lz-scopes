@@ -807,7 +807,8 @@ async function startStream(ws, params) {
     pro: () => sperre('aufnahme'),
     send: (m) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); },
     restart: () => restart(),
-    media: () => ({ width: info.width, height: info.height, fps: rates.full, filter: fieldPlan.filter, codec: info.codec, audioMap: recAudio }),
+    media: () => ({ width: info.width, height: info.height, fps: rates.full, filter: fieldPlan.filter, codec: info.codec, audioMap: recAudio,
+      audioChannels: audioInfo?.channels, sampleRate: audioInfo?.sampleRate, sameClock: !split && !!recAudio && (recAudio.startsWith('0:') || url in TEST_PATTERNS) }),
   }) : null;
   ws.on('message', (data, isBinary) => {
     if (isBinary) return;
@@ -1504,7 +1505,7 @@ function startSt2110Named(ws, id) {
   open();
 }
 
-/** Recorder factory for the helper inputs (DeckLink, AJA, NDI): encoded recording, no sound. */
+/** Recorder factory for the helper inputs (DeckLink, AJA, NDI): encoded recording, optional clocked stereo. */
 function helperRecorder(ws, url, ffmpeg) {
   return ({ restart, media }) => new StreamRecorder({
     url, ffmpeg, ffprobe: ffprobeCandidates([ffmpeg])[0] ?? '', allowed: ws.recordAllowed === true, roots: () => RECORD_ROOTS, clock: clockNow, restart, media, pro: () => sperre('aufnahme'),

@@ -658,3 +658,12 @@ for (const width of [1000,1280]) test(`Spiel: horizontaler Master-Black-Zug am O
   expect(await canvas.evaluate(c=>c.clientHeight)).toBe(viewport.height);
   expect(errors).toEqual([]);await ctx.close();
 });
+
+test('Web simulator recovers from loss of the active game canvas without a reload loop', async ({ page }) => {
+  await page.goto(base + 'simulator.html?view=3d&probe');
+  await page.waitForFunction(() => !!window.game, null, { timeout: 150_000 });
+  await page.locator('canvas.view').evaluate(c => c.dispatchEvent(new Event('webglcontextlost')));
+  await expect(page).toHaveURL(/view=2d/);
+  await expect(page.locator('.picbox')).toBeVisible();
+  await expect(page.locator('canvas.view')).toHaveCount(0);
+});

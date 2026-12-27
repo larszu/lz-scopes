@@ -1,0 +1,45 @@
+
+// Appended only to the iOS simulator CI build, never bundled in distribution.
+// Exercise the same drop-down as a touch user with the local live SMPTE bar stream.
+void (async () => {
+  const raf = () => new Promise<void>(ok => requestAnimationFrame(() => ok()));
+  let live: Source | undefined;
+  while (!live) {
+    await raf();
+    live = sources.find(s => s.name === 'RTSP 1' && s.status === 'live' && s.ready);
+  }
+  setLayout('l2v');
+  state.panels[0].sourceId = live.id;
+  delete state.panels[0].follow;
+  execute({cmd: 'panel.scope', panel: 1, scope: 'picture'} as Command);
+  const target = views.get(0)!;
+  const brightFraction = () => {
+    const c = target.blit;
+    const pixels = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let count = 0, bright = 0;
+    for (let y = 8; y < c.height; y += 16) for (let x = 8; x < c.width; x += 16) {
+      const i = 4 * (y * c.width + x);
+      if (Math.max(pixels[i], pixels[i+1], pixels[i+2]) > 50) bright++;
+      count++;
+    }
+    return bright / count;
+  };
+  await raf(); await raf();
+  const old = target.blit, baseline = brightFraction();
+  if (!(baseline > 0.1)) throw Error('missing test picture ' + baseline);
+  const select = target.head.querySelector<HTMLSelectElement>('.plead select')!;
+  select.value = 'wf-color';
+  select.dispatchEvent(new Event('change', {bubbles:true}));
+  let last = live.frameSeq, maxBright = 0, nonEmpty = false;
+  for (let j = 0; j < 20; j++) {
+    do { await raf(); } while (live.frameSeq === last);
+    last = live.frameSeq;
+    if (state.panels[0].scope !== 'wf-color' || target.blit === old) throw Error('scope switch failed');
+    const fraction = brightFraction();
+    maxBright = Math.max(maxBright, fraction);
+    if (!(fraction < baseline * .5)) throw Error('picture returned ' + fraction);
+    if (fraction > 0) nonEmpty = true;
+  }
+  if (!nonEmpty) throw Error('empty waveform');
+  console.info('[lzs-ios] waveform-switch OK frames=20 picture=' + baseline + ' peak=' + maxBright);
+})().catch(err => console.error('[lzs-ios] waveform-switch failed', String(err)));

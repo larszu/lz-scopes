@@ -305,11 +305,12 @@ let strip: CameraStrip | null = null;
 let wantedCams = new Set<CameraSource>();
 let lastSlowSync = 0;
 const glCanvas = $<HTMLCanvasElement>('#gl');
+const iosWebView = document.documentElement.dataset.platform === 'ios';
 let renderer: Renderer;
 try {
-  // every panel is copied into its own canvas right after drawing (drawAll): no kept buffer needed.
+  // Keep the shared surface stable across WKWebView canvas copies (#412).
   // Debug switch {"preserveBuffer":true} for comparisons on Windows.
-  renderer = new Renderer(glCanvas, { preserve: debugFlags().preserveBuffer === true });
+  renderer = new Renderer(glCanvas, { preserve: iosWebView || debugFlags().preserveBuffer === true });
   renderer.onRestored = () => { needClear = true; };
 } catch (e) {
   grid.replaceChildren(h('div', { class: 'fatal' }, (e as Error).message));
@@ -2781,7 +2782,19 @@ function drawAll(now: number) {
     // Skip panels whose inputs did not change: no GPU work, no overlay redraw.
     const sig = panelSignature(p, src, bodyRect, opts) + dpr + shading.sig();
     if (panelSigs.get(v.idx) === sig) continue;
-    panelSigs.set(v.idx, sig);
+    // Never reuse a camera presentation surface for a different scope on iOS.
+    // Replace it before painting, so a failed upload cannot expose the old picture.
+    if (iosWebView) {
+      if (v.blit.dataset.scope && v.blit.dataset.scope !== p.scope) {
+        const next = h('canvas', { class: 'blit' });
+        v.blit.replaceWith(next);
+        v.blit.width = v.blit.height = 0;
+        v.blit = next;
+        panelSigs.delete(v.idx);
+      }
+      v.blit.dataset.scope = p.scope;
+      if (src?.kind === 'webcam' && src.ready && !renderer.prepareCamera(src)) continue;
+    }
     syncPanelChips(v.idx);
     if (src?.latency.waiting && !drawnSources.has(src)) drawnSources.set(src, Date.now());
     const W = Math.round(b.width * dpr), H = Math.round(b.height * dpr);
@@ -2799,7 +2812,8 @@ function drawAll(now: number) {
     }
     shading.drawOverlay(ctx, v.idx, p, b.width, b.height);
     // The WebGL canvas is off-screen; copy this panel's region into its own canvas.
-    v.blit.getContext('2d')!.drawImage(glCanvas, Math.round(bodyRect.x * dpr), Math.round(bodyRect.y * dpr), W, H, 0, 0, W, H);
+    v.blit.getContext('2d', { alpha: !iosWebView })!.drawImage(glCanvas, Math.round(bodyRect.x * dpr), Math.round(bodyRect.y * dpr), W, H, 0, 0, W, H);
+    panelSigs.set(v.idx, sig);
   }
   // latency: a stamped frame counts as drawn once all its panels were issued (src/latency.ts)
   if (drawnSources.size) {

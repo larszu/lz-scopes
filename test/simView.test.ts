@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawsSlowly, wantedView } from '../src/simulator/view';
+import { drawsSlowly, wantedView, launchMode } from '../src/simulator/view';
 
 // Which of its two views the page of the shading simulator opens.
 const at = (search = '', hash = '') => ({ search, hash });
@@ -17,4 +17,16 @@ describe('view of the simulator page', () => {
     for (const n of ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)', 'llvmpipe (LLVM 17.0.6, 256 bits)', 'ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11)']) expect(drawsSlowly(n)).toBe(true);
     for (const n of ['ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro, Unspecified Version)', 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)', 'NVIDIA GeForce RTX 3060/PCIe/SSE2']) expect(drawsSlowly(n)).toBe(false);
   });
+});
+
+it('keeps the web link safe after a saved 3D choice and limits touch GPU load', () => {
+  const local = { requested: true, explicit: false, optedIn: true, publicWeb: false, chip: 'chip' as const, compact: false };
+  expect(launchMode(local)).toBe('full');
+  for (const flags of [{ publicWeb: true }, { compact: true }]) {
+    expect(launchMode({ ...local, ...flags })).toBe('2d');
+    expect(launchMode({ ...local, ...flags, explicit: true })).toBe('light');
+    expect(launchMode({ ...local, ...flags, explicit: true, chip: 'none' })).toBe('2d');
+  }
+  expect(launchMode({ ...local, chip: 'soft', optedIn: false })).toBe('2d');
+  expect(launchMode({ ...local, chip: 'soft', explicit: true })).toBe('light');
 });

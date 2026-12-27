@@ -62,3 +62,14 @@ describe('laptop gamepad measurement target', () => {
     expect(laptopMeasurementPanel(panels, [99, -1, 0])).toBeUndefined();
   });
 });
+
+it('keeps the web simulator laptop off bridge routes without blocking static assets', async () => {
+  const asked: string[] = [];
+  const w = { fetch: (async (u: RequestInfo | URL) => { asked.push(String(u)); return new Response('asset'); }) as typeof fetch, WebSocket: globalThis.WebSocket };
+  stayHome(w, 'https://larszu.github.io');
+  for (const url of ['/api/health', new URL('https://larszu.github.io/api/ndi?scan=extended')]) {
+    await expect(w.fetch(url)).rejects.toThrow('no bridge on Pages');
+  }
+  expect(await (await w.fetch('/lz-scopes/assets/sample.webp')).text()).toBe('asset');
+  expect(asked).toEqual(['/lz-scopes/assets/sample.webp']);
+});

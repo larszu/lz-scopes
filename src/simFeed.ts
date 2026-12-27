@@ -67,15 +67,25 @@ class NoSocket extends EventTarget {
  * In the single file the laptop has no address of its own, so there is no bridge either. An address built from the
  * empty host would name a computer called "api" in the network of the player: nothing is asked there.
  */
-export function stayHome(w: Pick<Window & typeof globalThis, 'fetch' | 'WebSocket'>) {
+export function stayHome(w: Pick<Window & typeof globalThis, 'fetch' | 'WebSocket'>, pagesOrigin?: string) {
   const real = w.fetch.bind(w);
-  w.fetch = (to, init) => (/^(https?:|\/)/i.test(typeof to === 'string' ? to : 'url' in to ? to.url : to.href) ? Promise.reject(new TypeError('no bridge in the single file')) : real(to, init));
+  w.fetch = (to, init) => {
+    const url = typeof to === 'string' ? to : 'url' in to ? to.url : to.href;
+    // The static site serves assets but has no hardware bridge (#413). Avoid
+    // repeatedly polling /api on the owner's GitHub Pages root from the laptop.
+    if (pagesOrigin) {
+      const target = new URL(url, pagesOrigin);
+      if (target.origin === pagesOrigin && target.pathname.startsWith('/api/')) return Promise.reject(new TypeError('no bridge on Pages'));
+    } else if (/^(https?:|\/)/i.test(url)) return Promise.reject(new TypeError('no bridge in the single file'));
+    return real(to, init);
+  };
   w.WebSocket = Object.assign(NoSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }) as unknown as typeof WebSocket;
 }
 
 /** Before the app starts: its own memory, a tidy first view (picture, waveform, parade, vectorscope) and no saved inputs. */
 export function prepare() {
   if (!window.location.host) stayHome(window);
+  else if (window.location.hostname === 'larszu.github.io') stayHome(window, window.location.origin);
   let real: Storage | null = null;
   try { real = window.localStorage; } catch { /* blocked */ }
   const panels = (['picture', 'wf-luma', 'parade', 'vector'] as const).map((scope) => ({ scope, ...(scope === 'vector' ? { colorize: true } : {}) }));

@@ -302,6 +302,14 @@ jobs:
           chmod +x release/*.AppImage
           # no FUSE on the runner; Ubuntu 24.04 blocks the unprivileged user-namespace sandbox of AppImages (see README)
           bash scripts/linux-smoke.sh "$(ls release/*.AppImage)" --appimage-extract-and-run --no-sandbox
+      - name: Smoke start of the actual NSIS-installed app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem release/*-x64.exe)
+          if ($installers.Count -ne 1) { throw 'Expected exactly one x64 NSIS installer' }
+          node scripts/desktop-start-smoke.mjs --installer $installers[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Attach to the draft (with retries)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash

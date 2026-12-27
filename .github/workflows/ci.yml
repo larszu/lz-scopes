@@ -76,6 +76,9 @@ jobs:
       - run: node scripts/ffmpeg-fetch.mjs win32-x64
       - run: npx tsc --noEmit
       - run: npm test
+      - run: npm run build
+      - name: Native Windows desktop startup (normal and occupied port)
+        run: node scripts/desktop-start-smoke.mjs
 
   # The suite runs serially (one app per test, SwiftShader): split into shards so each job stays well under the limit
   e2e:

@@ -231,12 +231,15 @@ type Station = 'shading' | 'mixer' | 'router' | 'laptop' | 'wall';
 interface Game {
   s: { mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number; masterBlack: number } }> };
   cam: { position: { clone(): Point; toArray(): number[] }; quaternion: { toArray(): number[] } };
+  laptop: { root: { position: { x:number; y:number; z:number } } };
+  regie: { screens: { shading: { position: { clone(): WorldPoint }; localToWorld(p: WorldPoint): WorldPoint } } };
   devices: { keyPosition(key: string, to: Point): Point | null };
   player: { w: { x: number; z: number }; station: Station | null; third: boolean; travelling: boolean; me: { root: { visible: boolean }; headHidden: boolean } };
-  hud: { open: string | null };
+  hud: { open: string | null; say(who:string,text:string):void };
   begin(id: string): void; sit(id: Station): void; stand(): void; put(x: number, z: number, yaw?: number): void;
 }
 interface Point { x: number; y: number; project(cam: unknown): Point }
+interface WorldPoint extends Point { z: number; set(x: number,y: number,z: number): WorldPoint }
 declare global { interface Window { game?: Game } }
 
 /** Opens the game and starts a mission; the briefing is left with its button. */
@@ -271,7 +274,11 @@ async function aim(page: Page, key: string): Promise<[number, number]> {
   }
   return at;
 }
-async function press(page: Page, key: string) { await aim(page, key); await page.mouse.down(); await page.waitForTimeout(80); await page.mouse.up(); }
+async function press(page: Page, key: string) {
+  const [x,y] = await aim(page, key);
+  expect(await page.evaluate(([x,y]) => document.elementFromPoint(x,y)?.matches('canvas.view'), [x,y]), key).toBe(true);
+  await page.mouse.down(); await page.waitForTimeout(80); await page.mouse.up();
+}
 async function pull(page: Page, key: string, dy: number) {
   const [x, y] = await aim(page, key); await page.mouse.down();
   for (let i = 1; i <= 6; i++) await page.mouse.move(x, y + (dy * i) / 6);
@@ -666,4 +673,83 @@ test('Web simulator recovers from loss of the active game canvas without a reloa
   await expect(page).toHaveURL(/view=2d/);
   await expect(page.locator('.picbox')).toBeVisible();
   await expect(page.locator('canvas.view')).toHaveCount(0);
+});
+
+test('Laptop can move physically on desk and show the actual picture monitor beside working scopes', async ({ browser }) => {
+  test.setTimeout(720_000); // A full series of real clicks and movements on software WebGL.
+  const ctx=await browser.newContext({viewport:{width:1440,height:900},locale:'de-DE'}), page=await ctx.newPage();
+  await play(page,'first'); await sit(page,'shading');
+  await press(page,'rcp/iris:cam3'); await state(page,g=>g.s.router.out.scope).toBe('cam3');
+  await page.locator('.places button').filter({hasText:'LZ Scopes'}).click();await calm(page);
+  const app=page.frames().find(f=>f.url().includes('index.html'))!;
+  await app.waitForFunction(()=>document.querySelectorAll('canvas').length>1);
+  const left=page.getByRole('button',{name:'Laptop nach links verschieben'}), right=page.getByRole('button',{name:'Laptop nach rechts verschieben'});
+  await state(page,g=>g.laptop.root.position.x).toBe(84);
+  await left.click();await left.click();await calm(page);
+  await state(page,g=>g.laptop.root.position.x).toBe(68);await expect(left).toBeDisabled();
+  for(let n=0;n<4;n++)await right.click(); await calm(page);
+  await state(page,g=>g.laptop.root.position.x).toBe(100);await expect(right).toBeDisabled();
+  await left.click();await left.click();await calm(page);
+  const together=page.getByRole('button',{name:'Bild + Scopes'});
+  await together.click();await calm(page);await expect(together).toHaveAttribute('aria-pressed','true');
+  const bounds=await page.evaluate(()=>{
+    const g=window.game!, screen=g.regie.screens.shading, frame=document.querySelector<HTMLIFrameElement>('.lap-app')!;
+    const points=[[-30,-16.875],[30,-16.875],[-30,16.875],[30,16.875]].map(([x,y])=>screen.localToWorld(screen.position.clone().set(x,y,0)).project(g.cam));
+    const picture={left:Math.min(...points.map(p=>(p.x+1)*innerWidth/2)),right:Math.max(...points.map(p=>(p.x+1)*innerWidth/2)),top:Math.min(...points.map(p=>(1-p.y)*innerHeight/2)),bottom:Math.max(...points.map(p=>(1-p.y)*innerHeight/2))};
+    const f=frame.getBoundingClientRect();return {picture,scopes:{left:f.left,right:f.right,top:f.top,bottom:f.bottom},width:innerWidth,height:innerHeight};
+  });
+  for(const b of [bounds.picture,bounds.scopes]){expect(b.left).toBeGreaterThan(0);expect(b.right).toBeLessThan(bounds.width);expect(b.top).toBeGreaterThan(0);expect(b.bottom).toBeLessThan(bounds.height);}
+  expect(bounds.picture.right).toBeLessThan(bounds.scopes.left);
+  await page.screenshot({path:join(SHOTS,'game-laptop-together.png')});
+  await page.evaluate(()=>window.game!.hud.say('Regie','Bitte Kamera 3 abgleichen.'));
+  const caption=(await page.locator('.say.on').boundingBox())!, move=(await page.locator('.lap-layout').boundingBox())!;
+  expect(caption.y+caption.height).toBeLessThan(move.y);
+  const hist=await laptopPoint(page,'#sim-measure [data-measure="hist"]');
+  expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.tagName,hist)).toBe('IFRAME'); await page.mouse.click(hist.x,hist.y);
+  await expect(app.locator('[data-scope="hist"] .plead select').first()).toBeVisible();
+  await state(page,g=>g.s.router.out.scope).toBe('cam3');
+  await together.click();await calm(page);await expect(together).toHaveAttribute('aria-pressed','false');
+  await page.getByRole('button',{name:'Aufstehen'}).click();await state(page,g=>g.player.station).toBeNull();
+  await expect(left).toBeHidden();await ctx.close();
+});
+
+
+test('Seated head-look and physical laptop grip keep the Scopes iframe interactive', async ({ browser }) => {
+  test.setTimeout(720_000); // A full series of real clicks and movements on software WebGL.
+  const ctx=await browser.newContext({viewport:{width:1440,height:900},locale:'de-DE'}), page=await ctx.newPage(), errors:string[]=[];
+  page.on('pageerror', e=>errors.push(e.message));
+  await play(page,'first'); await sit(page,'shading');
+  const q=()=>page.evaluate(()=>window.game!.cam.quaternion.toArray());
+  const before=await q();
+  await page.mouse.move(600,280); await page.mouse.down({button:'right'});await page.mouse.move(940,280,{steps:10});await page.mouse.up({button:'right'});await calm(page);
+  const turned=await q();
+  expect(Math.abs(before.reduce((sum,n,i)=>sum+n*turned[i],0))).toBeLessThan(0.9);
+  await page.getByRole('button',{name:'Blick zurücksetzen'}).click();await calm(page);
+  const reset=await q();expect(Math.abs(before.reduce((sum,n,i)=>sum+n*reset[i],0))).toBeGreaterThan(0.98);
+  await page.mouse.move(400,110);await page.mouse.down();await page.mouse.move(70,110,{steps:10});await page.mouse.up();await calm(page);
+  const leftTurn=await q();expect(Math.abs(reset.reduce((sum,n,i)=>sum+n*leftTurn[i],0))).toBeLessThan(0.9);
+  expect(Math.abs(turned.reduce((sum,n,i)=>sum+n*leftTurn[i],0))).toBeLessThan(0.65);
+  await page.getByRole('button',{name:'Blick zurücksetzen'}).click();await calm(page);
+  const left=page.getByRole('button',{name:'Laptop nach links verschieben'});
+  await expect(left).toBeVisible(); await left.click();
+  await state(page,g=>g.laptop.root.position.x).toBe(76);
+  await page.keyboard.press('ArrowRight');await state(page,g=>g.laptop.root.position.x).toBe(84);
+  // Shading may not frame the physical base until a turn; the combined view
+  // automatically goes to the laptop and exposes its grip below the real display.
+  await page.getByRole('button',{name:'Bild + Scopes'}).click();await calm(page);
+  await state(page,g=>g.player.station).toBe('laptop');
+  const grip=page.getByRole('button',{name:'Laptop greifen und ziehen (Pfeiltasten zum Verschieben)'});
+  await expect(grip).toBeVisible();
+  const box=(await grip.boundingBox())!, x=box.x+box.width/2,y=box.y+box.height/2;
+  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+210,y,{steps:12});await page.mouse.up();await calm(page);
+  await state(page,g=>g.laptop.root.position.x).toBe(100);
+  const moved=(await grip.boundingBox())!, gx=moved.x+moved.width/2,gy=moved.y+moved.height/2;
+  await page.mouse.move(gx,gy);await page.mouse.down();await page.mouse.move(gx-350,gy,{steps:12});await page.mouse.up();await calm(page);
+  await state(page,g=>g.laptop.root.position.x).toBe(68);
+  const hist=await laptopPoint(page,'#sim-measure [data-measure="hist"]');
+  expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.tagName,hist)).toBe('IFRAME');
+  await page.mouse.click(hist.x,hist.y);
+  const app=page.frames().find(f=>f.url().includes('index.html'))!;
+  await expect(app.locator('[data-scope="hist"] .plead select').first()).toBeVisible();
+  expect(errors).toEqual([]);await ctx.close();
 });

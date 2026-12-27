@@ -23,6 +23,7 @@ import shading from './en/shading';
 import shsim from './en/shsim';
 import shdev from './en/shdev';
 import shplay from './en/shplay';
+import shcoffee from './en/shcoffee';
 import shmis from './en/shmis';
 import shlap from './en/shlap';
 import source from './en/source';
@@ -85,6 +86,7 @@ export const en = {
   ...shsim,
   ...shdev,
   ...shplay,
+  ...shcoffee,
   ...shmis,
   ...shlap,
   ...source,

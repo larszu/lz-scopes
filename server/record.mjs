@@ -140,7 +140,7 @@ export function videoCodecArgs(codec, { encoder = '', width = 1920, height = 108
  *   metadata { key: value }.
  */
 export function segmentOutputArgs({ mode, codec = 'prores', encoder = '', container = 'mkv', videoMap = '0:v:0', audioMap = null, sourceCodec = '',
-  width = 1920, height = 1080, fps = 25, filter = '', segmentSeconds = 300, wrap = 0, list, pattern, metadata = {}, gopSeconds = 0 }) {
+  width = 1920, height = 1080, fps = 25, filter = '', avfoundation = false, segmentSeconds = 300, wrap = 0, list, pattern, metadata = {}, gopSeconds = 0 }) {
   const a = ['-map', videoMap];
   if (audioMap) a.push('-map', audioMap);
   if (mode === 'copy') {
@@ -148,14 +148,20 @@ export function segmentOutputArgs({ mode, codec = 'prores', encoder = '', contai
     if (container === 'mov' && /^(hevc|h265)$/i.test(sourceCodec)) a.push('-tag:v', 'hvc1');
   } else {
     const encode = videoCodecArgs(codec, { encoder, width, height, fps, container, gopSeconds });
+    // AVFoundation can advertise a 30 kHz clock as the nominal frame rate.
+    // The segment muxer would duplicate frames to that rate and starve the
+    // preview in the same process. Use the negotiated full rate, never the UI cap.
+    if (avfoundation && Number.isFinite(fps) && fps > 0 && fps <= 240) {
+      filter = [filter, 'fps=' + fps].filter(Boolean).join(',');
+    }
     if (filter) {
       // The recording keeps the original resolution. Apply deinterlacing ahead of a
       // hardware upload, without adding a second competing -vf option.
       const vf = encode.indexOf('-vf');
       if (vf >= 0) encode[vf + 1] = filter + ',' + encode[vf + 1];
       else a.push('-vf', filter);
-      a.push('-fps_mode', 'passthrough');
     }
+    if (filter || avfoundation) a.push('-fps_mode', 'passthrough');
     a.push(...encode);
   }
   if (audioMap) a.push('-c:a', mode === 'copy' && container === 'mkv' ? 'copy' : 'pcm_s24le');

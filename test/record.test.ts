@@ -160,6 +160,19 @@ function probeVideo(file: string) {
 }
 
 describe.skipIf(!shippedFfmpeg || !existsSync(ffprobe))('recording with the shipped ffmpeg (lavfi)', () => {
+  it('keeps preview and recording at camera cadence with a 30 kHz AVFoundation clock', () => {
+    const dir = tempDir();
+    const out = segmentOutputArgs({ mode: 'encode', avfoundation: true, fps: 30,
+      list: join(dir, 'list.csv'), pattern: join(dir, 'cam_%03d.mkv') });
+    const preview = execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i',
+      'testsrc2=size=64x48:rate=30000:duration=1,select=not(mod(n\\,1000))',
+      '-map', '0:v:0', '-fps_mode', 'passthrough', '-threads', '1', '-pix_fmt', 'rgba', '-f', 'rawvideo', 'pipe:1',
+      ...out], { timeout: 15000 });
+    expect(preview.length).toBe(30 * 64 * 48 * 4);
+    const v = probeVideo(join(dir, 'cam_000.mkv'));
+    expect(v.frames).toBe(30);
+    expect(v.duration).toBeCloseTo(1, 2);
+  });
   it('a crash costs at most the segment being written', async () => {
     const dir = tempDir();
     const lines: string[] = [];

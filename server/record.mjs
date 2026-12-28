@@ -139,7 +139,7 @@ export function videoCodecArgs(codec, { encoder = '', width = 1920, height = 108
  *   segmentSeconds, wrap (ring buffer: number of files), list (pipe:N or file), pattern (file pattern),
  *   metadata { key: value }.
  */
-export function segmentOutputArgs({ mode, codec = 'prores', encoder = '', container = 'mkv', videoMap = '0:v:0', audioMap = null, sourceCodec = '',
+export function segmentOutputArgs({ mode, codec = 'prores', encoder = '', container = 'mkv', videoMap = '0:v:0', audioMap = null, stereoPair = null, sourceCodec = '',
   width = 1920, height = 1080, fps = 25, filter = '', avfoundation = false, segmentSeconds = 300, wrap = 0, list, pattern, metadata = {}, gopSeconds = 0 }) {
   const a = ['-map', videoMap];
   if (audioMap) a.push('-map', audioMap);
@@ -164,7 +164,11 @@ export function segmentOutputArgs({ mode, codec = 'prores', encoder = '', contai
     if (filter || avfoundation) a.push('-fps_mode', 'passthrough');
     a.push(...encode);
   }
-  if (audioMap) a.push('-c:a', mode === 'copy' && container === 'mkv' ? 'copy' : 'pcm_s24le');
+  if (audioMap && stereoPair !== null) {
+    // Explicit pair selection, never an implicit surround downmix.
+    const left = stereoPair * 2;
+    a.push('-af', `pan=stereo|c0=c${left}|c1=c${left + 1}`, '-c:a', 'pcm_s24le');
+  } else if (audioMap) a.push('-c:a', mode === 'copy' && container === 'mkv' ? 'copy' : 'pcm_s24le');
   a.push('-sn', '-dn');
   for (const [k, v] of Object.entries(metadata)) a.push('-metadata', `${k}=${v}`);
   a.push('-f', 'segment', '-segment_time', String(segmentSeconds), '-segment_format', container === 'mov' ? 'mov' : 'matroska',

@@ -10,6 +10,7 @@ import type { Source } from '../sources';
 import { button, field, h, hint, numberInput, row, select, type Option } from '../ui';
 import type { SettingsSection } from '../menu/settings';
 import { BrowserRecorder } from './browser';
+import { bridgeSound, browserSound, soundOptions, type RecordingSound } from './audio';
 import { gesperrtFunktion, gesperrtText } from '../lizenz';
 
 export type RecordCodec = 'prores' | 'dnxhr' | 'hevc' | 'ffv1';
@@ -19,7 +20,7 @@ export interface RingState { state: 'starting' | 'running' | 'saving' | 'error';
 export interface RecState {
   state: 'starting' | 'recording' | 'stopped' | 'error';
   take?: string; file?: string; seconds?: number; bytes?: number; segments?: number;
-  mode?: string; codec?: string; encoder?: string | null; hardware?: boolean; minutesLeft?: number | null;
+  audio?: RecordingSound; pair?: number; mode?: string; codec?: string; encoder?: string | null; hardware?: boolean; minutesLeft?: number | null;
   note?: string; warn?: string; message?: string; since: number;
 }
 
@@ -49,7 +50,9 @@ export function recordKind(s: Pick<Source, 'kind' | 'url' | 'status'> & { isVide
 interface Ctx { sources: () => Source[]; bridgeUrl: () => string; changed: () => void; hud: (text: string) => void; latencyOf: (s: Source) => number | null; save: () => void }
 let ctx: Ctx | null = null;
 const recs = new Map<string, RecState>();
-const browser = new Map<string, { r: BrowserRecorder; sidecar: Record<string, unknown>; stream: MediaStream; own: boolean }>();
+// The choice belongs to this live source. Never silently reuse a device on a new source.
+const sound = new WeakMap<Source, string>();
+const browser = new Map<string, { r: BrowserRecorder; sidecar: Record<string, unknown>; release: () => void; device?: string }>();
 let roots: { name: string; free: number | null }[] = [];
 let markNo = 0;
 
@@ -77,6 +80,13 @@ export function onBridgeRecord(s: Source, m: Record<string, unknown>) {
   } else if (st === 'stopped') {
     if (prev?.state === 'recording' || prev?.state === 'starting') recs.delete(s.id);
     if (m.code) ctx?.hud(bridgeMessage(m as never));
+  } else if (prev?.state === 'starting' && prev.audio && prev.audio !== 'auto'
+      && (prev.audio !== m.audio || (prev.audio === 'measured' && prev.pair !== m.pair))) {
+    // Older bridges ignore unknown record options. Never report a mismatched take as successful.
+    s.sendBridge({ type: 'record', on: false });
+    const message = t('record.audioUnavailable', { source: s.name });
+    recs.set(s.id, { state: 'error', message, since: Date.now() });
+    ctx?.hud(message);
   } else {
     const next = { ...(m as object), state: 'recording', note: m.noteCode ? bridgeMessage({ message: String(m.note), code: String(m.noteCode), params: m.noteParams as Record<string, unknown> }) : undefined, since: prev?.since ?? Date.now() } as RecState;
     recs.set(s.id, next);
@@ -107,27 +117,53 @@ export function startRecording(s: Source, take = takeName()): boolean {
   const kind = recordKind(s);
   if (!kind) return false;
   const latencyMs = ctx.latencyOf(s);
+  const choice = sound.get(s) ?? 'auto';
+  const unavailable = () => { ctx?.hud(t('record.audioUnavailable', { source: s.name })); return false; };
   if (kind === 'bridge') {
+    const audio = bridgeSound(choice);
+    if (!audio || !soundOptions(s, []).some(([value]) => value === choice)) return unavailable();
     const ok = s.sendBridge({
       type: 'record', on: true, root: prefs.root, take, name: s.name, codec: prefs.codec, container: prefs.container,
-      segment: Math.round(prefs.segmentMin * 60), settings: settingsOf(s), latencyMs,
+      segment: Math.round(prefs.segmentMin * 60), settings: settingsOf(s), latencyMs, ...audio,
     });
     if (!ok) return false;
-    recs.set(s.id, { state: 'starting', take, since: Date.now() });
+    recs.set(s.id, { state: 'starting', take, ...audio, since: Date.now() });
   } else {
     const stream = s.captureStream();
     if (!stream) { ctx.hud(t('record.noStream', { source: s.name })); return false; }
-    const r = new BrowserRecorder(stream, { bridge: ctx.bridgeUrl(), root: prefs.root, take, name: s.name }, Math.round(prefs.segmentMin * 60_000));
+    const own = s.kind !== 'webcam' && s.kind !== 'screen';
+    const releaseStream = () => { if (own) stream.getTracks().forEach(tr => tr.stop()); };
+    const selected = browserSound(stream, choice, ctx.sources());
+    if (!selected) { releaseStream(); return unavailable(); }
+    const r = new BrowserRecorder(selected.stream, { bridge: ctx.bridgeUrl(), root: prefs.root, take, name: s.name }, Math.round(prefs.segmentMin * 60_000), !!selected.audio);
     const sidecar: Record<string, unknown> = {
       take, source: { name: s.name, kind: s.kind }, settings: settingsOf(s), latencyMs,
-      video: { mode: 'mediarecorder', mime: r.mime, width: s.width, height: s.height, bitDepth: 8 },
+      video: { mode: 'mediarecorder', mime: r.mime, width: s.width, height: s.height, bitDepth: 8, audio: !!selected.stream.getAudioTracks().length },
+      ...(selected.audio ? { audio: selected.audio } : {}),
       start: { utcMs: Date.now(), utc: new Date().toISOString() }, markers: [], events: [], end: null,
     };
-    r.onError = (msg) => { recs.set(s.id, { state: 'error', message: msg, since: Date.now() }); browser.delete(s.id); r.stop(); ctx?.hud(t('record.failed', { source: s.name, error: msg })); ctx?.changed(); };
-    try { r.start(); } catch { ctx.hud(t('record.noMediaRecorder')); return false; }
+    const watch = selected.audio ? selected.stream.getAudioTracks()[0] : undefined;
+    const lost = () => r.onError(t('record.audioLost'));
+    const release = () => {
+      watch?.removeEventListener('ended', lost);
+      watch?.removeEventListener('mute', lost);
+      if (own) setTimeout(releaseStream, 1500);
+    };
+    r.onError = (msg) => {
+      if (browser.get(s.id)?.r !== r) return;
+      recs.set(s.id, { state: 'error', message: msg, since: Date.now() });
+      browser.delete(s.id);
+      r.stop({ ...sidecar, segments: r.parts, end: { utcMs: Date.now(), reason: 'error', message: msg } });
+      release();
+      ctx?.hud(t('record.failed', { source: s.name, error: msg }));
+      ctx?.changed();
+    };
+    try { r.start(); } catch { releaseStream(); ctx.hud(t('record.noMediaRecorder')); return false; }
+    watch?.addEventListener('ended', lost);
+    watch?.addEventListener('mute', lost);
     r.sidecar(sidecar);
-    browser.set(s.id, { r, sidecar, stream, own: s.kind !== 'webcam' && s.kind !== 'screen' });
-    recs.set(s.id, { state: 'recording', take, mode: 'mediarecorder', codec: r.mime, since: Date.now() });
+    browser.set(s.id, { r, sidecar, release, device: selected.device?.id });
+    recs.set(s.id, { state: 'recording', take, mode: 'mediarecorder', audio: selected.audio?.mode, codec: r.mime, since: Date.now() });
   }
   ctx.changed();
   return true;
@@ -139,7 +175,7 @@ export function stopRecording(s: Source) {
     browser.delete(s.id);
     b.r.stop({ ...b.sidecar, segments: b.r.parts, end: { utcMs: Date.now(), utc: new Date().toISOString(), reason: 'user' } });
     // tracks made for the recording (canvas, video element) end with it; a camera stream stays
-    if (b.own) setTimeout(() => b.stream.getTracks().forEach((tr) => tr.stop()), 1500);
+    b.release();
     recs.delete(s.id);
   } else if (isRecording(s)) {
     s.sendBridge({ type: 'record', on: false });
@@ -198,6 +234,7 @@ export function eventAll(kind: string, data: unknown, list?: Source[]) {
 
 /** The source is gone or stopped: browser recordings end with it. */
 export function sourceStopped(s: Source) {
+  for (const b of browser.values()) if (b.device === s.id) b.r.onError(t('record.audioLost'));
   if (browser.has(s.id)) stopRecording(s);
   else recs.delete(s.id);
   rings.delete(s.id);
@@ -221,6 +258,8 @@ function statusText(s: Source): string {
   if (r.mode === 'copy') parts.push(t('record.copy'));
   else if (r.mode === 'mediarecorder') parts.push(`MediaRecorder · ${(r.codec ?? '').split(';')[0]}`);
   else parts.push(`${CODEC_LABEL[r.codec ?? ''] ?? r.codec}${r.encoder && r.codec === 'hevc' ? ` (${r.encoder})` : ''}`);
+  if (r.audio === 'embedded') parts.push(t('record.embedded'));
+  if (r.audio === 'measured') parts.push(t('record.measured', { source: r.pair != null ? (2 * r.pair + 1) + '/' + (2 * r.pair + 2) : 'Stereo' }));
   const bytes = b ? b.r.bytes : r.bytes ?? 0;
   if (bytes) parts.push(mb(bytes));
   if (r.minutesLeft !== undefined && r.minutesLeft !== null && r.minutesLeft < 60) parts.push(t('record.minutesLeft', { min: r.minutesLeft }));
@@ -235,6 +274,9 @@ export function recordRow(s: Source): HTMLElement | null {
   if (!kind && !r) return null;
   const on = isRecording(s);
   const ring = ringOn(s);
+  const audio = on ? [] : soundOptions(s, ctx?.sources() ?? []);
+  const choice = sound.get(s) ?? 'auto';
+  if (!on && !audio.some(([value]) => value === choice)) audio.push([choice, t('record.audioLost')]);
   const info = s.info;
   const rate = info?.sourceFps;
   const scan = kind === 'bridge' && info?.interlaced && rate
@@ -243,6 +285,7 @@ export function recordRow(s: Source): HTMLElement | null {
   return row(
     ...(kind === 'bridge' || s.settings.ring ? [button(t('ring.toggle'), () => setRing(s, !s.settings.ring), { small: true, pressed: !!s.settings.ring, title: t('ring.toggleTitle', { pre: prefs.ringPre }), attrs: { 'data-ring': s.id } }),
       h('span', { class: ['rec-status', rings.get(s.id)?.state === 'error' ? 'bad' : ''], 'data-ringstat': s.id }, ring || rings.has(s.id) ? ringText(s) : '')] : []),
+    audio.length > 2 || (!on && choice !== 'auto') ? select(choice, audio, v => sound.set(s, v), t('record.audioHint'), { 'data-rec-audio': s.id, 'aria-label': t('record.audio') }) : '',
     scan ? h('span', { class: 'rec-status', 'data-rec-scan': s.id, title: t('record.scan', { format: scan }) }, scan) : '',
     button(h('span', { class: 'rec-label' }, on ? t('record.stop') : t('record.rec')), () => toggleRecording(s),
       { small: true, pressed: on, title: kind === 'browser' ? t('record.titleBrowser') : t('record.title'), attrs: { class: ['btn', 'mini', 'rec', on ? 'on' : ''], 'data-rec': s.id } }),
@@ -368,6 +411,7 @@ export function recordSection(order: number, chooseFolder?: () => Promise<{ name
       hint(t('record.folderHint')),
       field(t('record.codec'), select(prefs.codec, codecs, (v) => { prefs.codec = v as RecordCodec; savePrefs(); })),
       hint(t('record.codecHint')),
+      hint(t('record.audioHint')),
       field(t('record.container'), select(prefs.container, [['mkv', 'Matroska (.mkv)'], ['mov', 'QuickTime (.mov)']], (v) => { prefs.container = v as 'mkv' | 'mov'; savePrefs(); })),
       field(t('record.segment'), numberInput(prefs.segmentMin, (v) => { prefs.segmentMin = v; savePrefs(); }, { min: 1, max: 60, clamp: true, size: 's' }), 'min'),
       hint(t('record.segmentHint')),

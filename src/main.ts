@@ -1097,7 +1097,7 @@ function renderSources() {
       rr.classList.add('source-record');
       if (s.url.startsWith('decklink:')) {
         const take = h('div', { class: 'source-take' },
-          h('strong', { class: 'src-section' }, t('ui.videoOnly')), rr);
+          h('strong', { class: 'src-section' }, s.audio ? t('record.settings') : t('ui.videoOnly')), rr);
         card.insertBefore(take, card.querySelector('.preview-controls'));
       } else card.append(rr);
     }

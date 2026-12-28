@@ -1,0 +1,50 @@
+name: Verify public release downloads
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable version tag
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Validate tag
+        run: '[[ "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]'
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Fetch all public assets without credentials and check SHA-256, size and update signature
+        env:
+          LZS_UPDATE_PUBLIC_KEY: ${{ vars.LZS_UPDATE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 5 --retry-all-errors "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$TAG" -o release.json
+          jq -e --arg tag "$TAG" '(.draft == false) and (.prerelease == false) and (.tag_name == $tag)' release.json
+          jq -r '.assets[].name' release.json | node "$GITHUB_WORKSPACE/scripts/release-check.mjs"
+          jq -r '.assets[] | [.browser_download_url,.digest,.size,.name] | @tsv' release.json > list.tsv
+          while read -r url digest size name; do
+            [[ "$url" == "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"* ]]
+            curl -fsSL --proto '=https' --retry 4 --retry-all-errors --max-time 240 "$url" -o downloaded
+            test "$size" -gt 0
+            test "$(stat -c %s downloaded)" = "$size"
+            test "sha256:$(sha256sum downloaded | cut -d' ' -f1)" = "$digest"
+            echo "OK $name $size $digest"
+            if [[ "$name" == lz-scopes-update.json ]]; then mv downloaded update.json; fi
+          done < list.tsv
+          node <<'NODE'
+          const {formats,inspectManifest}=require(process.env.GITHUB_WORKSPACE+'/electron/updateManifest.cjs');
+          const {assets}=require('./release.json');
+          for (const id of Object.keys(formats)) {
+            const {file}=inspectManifest(require('./update.json'),process.env.LZS_UPDATE_PUBLIC_KEY.trim(),process.env.TAG.slice(1),id);
+            if (!assets.some(a=>a.name===file.name && a.size===file.size && a.digest==='sha256:'+file.sha256)) throw Error(id);
+            console.log('Verified signature and package',id);
+          }
+          NODE

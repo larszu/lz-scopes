@@ -54,7 +54,7 @@ export function openPeople(s: Source, sources: Source[], refresh: () => void, tr
   const ids = h('div', {});
   let selected = activeProject?.id ?? '';
   let consent = false, busy = false, last = '', edits = 0;
-  const allow = checkbox(false, t('panel.people.consent'), value => { consent = value; });
+  const allow = checkbox(false, t('panel.people.consent'), value => { consent = value; edits++; });
   const showProjects = () => {
     let names: string[] = [];
     try { names = projects(localStorage); } catch { /* session only */ }

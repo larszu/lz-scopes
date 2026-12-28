@@ -24,6 +24,8 @@ import { IDENTITY, classifyWheel, isIdentity, zoomLabel } from './view';
 import type { OutputHost, OutputWindowApi } from './outputView';
 import { defaultScene, findScene, newId, sanitizeScenes, type OverlayScene } from './scene';
 import { parseNdiMeta } from './ndiMeta';
+import { isPeople, setTrackingMode, updatePeople } from './peopleTracking';
+import { initPeople, openPeople, stopPeople } from './peopleUi';
 import { measureEdges, type Blanking, type Edges } from './blanking';
 import { connectRemote, shareToken } from './remote';
 import { setupTabletShare, tabletWorkspace } from './tablet';
@@ -195,6 +197,7 @@ LatencyMeter.drawHook = true;
 neutralInterface(state);
 const detected = detectDisplay();
 const sources: Source[] = [];
+initPeople(sources, refreshHeads);
 /** Sidebar: cards unfolded, groups folded in, search text. A card starts folded (one row); a new source starts unfolded. */
 const srcOpen = new Set<string>();
 const GROUPS_KEY = 'lzs.srcGroupsClosed';
@@ -2075,10 +2078,15 @@ function panelSettings(p: PanelState): Node[] {
         const { editQualifier } = await import('./qualifierUi');
         editQualifier(s, q => { s.qualifier = q; refreshHeads(); refreshPanelSettings(p); });
       }, { small: true, disabled: !s.ready, attrs: { 'data-mask-edit': '' } }));
-      row(t('panel.faces'), select(s.faceMode, [['off', t('panel.offCap')], ['detect', t('panel.facesDetect')], ['all', t('panel.facesAll')]], (v) => {
-        s.faceMode = v as Source['faceMode'];
-        if (s.faceMode === 'off') { s.faces = []; s.faceSel.clear(); } else { faceLoadError = ''; if (faceMod) faceMod.faceStatus.error = ''; }
-        refreshHeads();      }, t('panel.facesTitle')));
+      row(t('panel.faces'), select(s.faceMode, [
+        ['off', t('panel.offCap')], ['detect', t('panel.facesDetect')], ['all', t('panel.facesAll')],
+        ['people', t('panel.people.manual')], ['peopleAuto', t('panel.people.auto')],
+      ], v => {
+        setTrackingMode(s, v as Source['faceMode']);
+        if (s.faceTrack) { faceLoadError = ''; if (faceMod) faceMod.faceStatus.error = ''; }
+        refreshHeads(); refreshPanelSettings(p);
+      }, t('panel.facesTitle')));
+      row('', button(t('panel.people.title'), () => openPeople(s, sources, refreshHeads), { small: true, attrs: { 'data-people': s.id } }));
       const fe = faceLoadError || faceMod?.faceStatus.error;
       if (fe) row('', h('p', { class: 'hint warn', role: 'alert' }, t('panel.facesFailed', { error: fe })));
       else if (s.faceTrack && faceMod?.faceStatus.delegate === 'CPU') row('', h('p', { class: 'hint' }, t('panel.facesCpu')));
@@ -2094,7 +2102,7 @@ function panelSettings(p: PanelState): Node[] {
     })));
     row(t('panel.vzoom'), select(String(sk.zoom ?? 2), [['1', '×1'], ['2', '×2'], ['5', '×5']], (v) => { p.skinall = { ...p.skinall, zoom: Number(v) }; save(); }));
     row('', button(t('skinall.findFaces'), () => {
-      for (const s of skinSources(p, drawOptions()).list) s.faceMode = 'all';
+      for (const s of skinSources(p, drawOptions()).list) setTrackingMode(s, 'all');
       faceLoadError = ''; refreshHeads();
     }, { small: true, title: t('skinall.findFacesTitle') }));
     global(SET.skinLuma);
@@ -2278,10 +2286,13 @@ function cameraChip(p: PanelState): Node | string {
 function roiChip(p: PanelState): Node | string {
   const s = panelSource(p);
   if (!s || isLight(p.scope)) return '';
+  if (isPeople(s)) return h('span', { class: 'row' },
+    button('P · ' + s.faceSel.size, () => openPeople(s, sources, refreshHeads), { small: true, title: t('panel.people.title') }),
+    button('■', () => stopPeople(sources, refreshHeads), { small: true, title: t('panel.people.stop'), attrs: { 'aria-label': t('panel.people.stop') } }));
   const n = s.activeRois().length;
   const label = s.faceTrack ? `☺ ${s.faceMode === 'all' ? t('panel.facesAllChip') : n ? t('panel.facesN', { n }) : t('panel.faceClick')} ✕` : t('panel.frameChip');
   if (!s.faceTrack && !s.roi) return '';
-  return button(label, () => { s.roi = null; s.faceMode = 'off'; s.faces = []; s.faceSel.clear(); refreshHeads(); }, { small: true, title: t('panel.roiOffTitle'), attrs: { class: 'btn mini roichip' } });
+  return button(label, () => { s.roi = null; setTrackingMode(s, 'off'); refreshHeads(); }, { small: true, title: t('panel.roiOffTitle'), attrs: { class: 'btn mini roichip' } });
 }
 
 // face tracking (MediaPipe is only loaded once someone switches it on)
@@ -2296,7 +2307,7 @@ setInterval(() => {
     // the MediaPipe module or its WASM did not load (offline browser, blocked file …)
     console.warn('face tracking: module not loaded', e);
     faceLoadError = (e as Error).message || String(e);
-    for (const s of sources) s.faceMode = 'off';
+    for (const s of sources) setTrackingMode(s, 'off');
     refreshHeads();
   });
 }, 100);
@@ -2366,13 +2377,29 @@ async function offerFaceTracking(s: Source, body: HTMLElement) {
   if (!rect) return;
   let face: [number, number, number, number] | null = null;
   try { face = await (await import('./face')).faceInRect(s, rect); } catch { return; }
-  if (!face || s.roi !== rect) return;
+  if (!face || s.roi !== rect || s.faceTrack) return;
   body.querySelector('.ask')?.remove();
   const ask = h('div', { class: 'ask', role: 'status' }, h('span', {}, t('panel.face.ask')),
     button(t('panel.face.track'), () => {
       ask.remove();
+      if (s.roi !== rect || s.faceTrack) return;
       s.faces = [{ id: -1, box: face! }]; s.faceSel = new Set([-1]); s.faceMode = 'detect'; s.roi = null; refreshHeads();
     }, { variant: 'primary' }),
+    button(t('panel.people.manual'), async () => {
+      ask.remove();
+      if (s.roi !== rect || s.faceTrack || !s.ready || s.frozen || s.status !== 'live') return;
+      // The box offered a few seconds ago may no longer contain the same person.
+      const current = await import('./face').then(m => m.faceInRect(s, rect, true)).catch(() => null);
+      if (!current || !sources.includes(s) || s.roi !== rect || s.faceTrack || !s.ready || s.frozen || s.status !== 'live') {
+        alertHud(t('panel.people.stale')); return;
+      }
+      setTrackingMode(s, 'people');
+      s.roi = null;
+      s.faces = [{ id: -1, box: current }];
+      updatePeople(s);
+      refreshHeads();
+      openPeople(s, sources, refreshHeads, -1);
+    }),
     button(t('panel.face.frameOnly'), () => ask.remove()));
   body.append(ask);
   setTimeout(() => ask.remove(), 8000);
@@ -2542,6 +2569,7 @@ function attachPointer(p: PanelState, body: HTMLElement) {
     if (pt && s.faceTrack) {
       const hit = s.faces.find(({ box: f }) => pt.x >= f[0] && pt.x < f[2] && pt.y >= f[1] && pt.y < f[3]);
       if (hit) {
+        if (isPeople(s)) { openPeople(s, sources, refreshHeads, hit.id); return; }
         if (s.faceMode === 'all') { s.faceMode = 'detect'; s.faceSel = new Set([hit.id]); }
         else if (s.faceSel.has(hit.id)) s.faceSel.delete(hit.id); else s.faceSel.add(hit.id);
         refreshHeads(); return;
@@ -2556,7 +2584,7 @@ function attachPointer(p: PanelState, body: HTMLElement) {
     if (!start || !s) return;
     if (Math.hypot(e.clientX - start.cx, e.clientY - start.cy) < 5) return;
     const pt = toSrc(e, s, true)!;
-    if (s.faceTrack) { s.faceMode = 'off'; s.faces = []; s.faceSel.clear(); }
+    if (s.faceTrack) { setTrackingMode(s, 'off'); }
     s.roi = [Math.min(start.x, pt.x), Math.min(start.y, pt.y), Math.max(start.x, pt.x) + 1, Math.max(start.y, pt.y) + 1];
   });
   body.addEventListener('pointerup', (e) => {
@@ -2567,7 +2595,7 @@ function attachPointer(p: PanelState, body: HTMLElement) {
       if (points.length < 9 && !pixelProbes(points,s.width,s.height).some(q => x === q.x && y === q.y))
         setProbes(p, s, [...points, { x:(x+.5)/s.width, y:(y+.5)/s.height }]);
     }
-    else if (start && s?.roi) { s.faceMode = 'off'; s.faces = []; s.faceSel.clear(); refreshHeads(); offerFaceTracking(s, body); }
+    else if (start && s?.roi) { setTrackingMode(s, 'off'); refreshHeads(); offerFaceTracking(s, body); }
     start = null;
   });
 }
@@ -3628,7 +3656,7 @@ function clearMeasurements(s: Source, panel?: PanelState) {
   for (const p of state.panels) if (panel ? panel === p : panelSource(p) === s) delete p.probes;
   probeOwners.delete(s);
   s.probe = null; s.extraProbes = []; s.roi = null; s.qualifier = undefined;
-  s.faceMode = 'off'; s.faces = []; s.faceSel.clear();
+  setTrackingMode(s, 'off');
 }
 function syncProbes() {
   for (const s of sources) {

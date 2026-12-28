@@ -252,13 +252,21 @@ async function play(page: Page, mission: string, address = `${base}simulator.htm
 }
 /** Waits until the camera stands. */
 async function calm(page: Page) {
-  let last = '';
-  await expect.poll(async () => {
-    const now = await page.evaluate(() => new Promise<string>((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
-      const c = window.game!.cam; done([...c.position.toArray(), ...c.quaternion.toArray()].map((v) => v.toFixed(2)).join());
-    }))));
-    const same = now === last; last = now; return same;
-  }).toBe(true);
+  // Compare two rendered poses two frames apart in the same animation loop.
+  // Polling over the protocol costs several extra frames on software renderers.
+  await page.evaluate(() => new Promise<void>((done, reject) => {
+    const poses: string[] = [];
+    const deadline = performance.now() + 90_000;
+    function observe() {
+      const c = window.game!.cam;
+      const pose = [...c.position.toArray(), ...c.quaternion.toArray()].map(v => v.toFixed(2)).join();
+      if (poses.length === 2 && poses.shift() === pose && poses[0] === pose) return done();
+      if (performance.now() > deadline) return reject(new Error('Camera pose did not settle'));
+      poses.push(pose);
+      requestAnimationFrame(observe);
+    }
+    requestAnimationFrame(observe);
+  }));
 }
 async function sit(page: Page, place: Station) { await page.evaluate((id) => window.game!.sit(id), place); await calm(page); }
 /** Points at a key of a device. The head follows the mouse a little, so the aim is taken more than once. */
@@ -326,6 +334,8 @@ test('Spiel: rechter Multiviewer zeigt echte PVW/PGM-Bilder, Kamera- und Lyrics-
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' }), page = await ctx.newPage(), errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   await play(page, 'mixer'); await sit(page, 'mixer');
+  // Four physical mixer key presses each require three camera settling passes.
+  test.setTimeout(720_000);
   // Read actual composed WebGL wall texture (960×540, top-down), not just the mixer state.
   const colors = () => page.evaluate(async () => {
     const feeds = (window.game! as unknown as { feeds: { read(id: string): Promise<Uint8Array> } }).feeds, d = await feeds.read('multi2');
@@ -778,7 +788,8 @@ test('Mission: carry the chart to its red floor tape and set it down using E', a
   await expect.poll(chartState).toEqual({chart:'home',marks:[false,false],layers:[1,1]});
   await page.evaluate(()=>window.game!.put(1420,266,0)); await page.keyboard.press('e');
   await expect.poll(chartState).toEqual({chart:'carried',marks:[true,true],layers:[1,1]});
-  await page.evaluate(()=>window.game!.put(1005,-278,0));await calm(page);
+  await page.evaluate(()=>window.game!.put(1005,-278,0));
+  await expect(page.locator('.g3 .act.on')).toContainText('Tafel auf die Marke stellen');
   await page.screenshot({path:join(SHOTS,'game-chart-tape.png')});await page.keyboard.press('e');
   await expect.poll(chartState).toEqual({chart:'mark',marks:[false,false],layers:[1,1]});
   expect(errors).toEqual([]);await ctx.close();

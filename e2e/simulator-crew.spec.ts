@@ -1,4 +1,4 @@
-import { expect,test } from '@playwright/test';
+import { expect,test, type Page } from '@playwright/test';
 import { spawn,type ChildProcess } from 'node:child_process';
 import { mkdtempSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,8 +7,34 @@ import { ROOT,freePort,until } from './app';
 let bridge:ChildProcess,base='',config='';
 test.beforeAll(async()=>{config=mkdtempSync(join(tmpdir(),'lzs-crew-'));const port=await freePort();bridge=spawn(process.execPath,[join(ROOT,'server','index.mjs'),'--port',String(port),'--config-dir',config],{cwd:ROOT,stdio:'ignore'});base=`http://127.0.0.1:${port}/`;await until(async()=>{try{return(await fetch(base)).ok}catch{return false}},30_000,'bridge');});
 test.afterAll(()=>{bridge?.kill();rmSync(config,{recursive:true,force:true});});
+// A button click can take longer than a spoken line on SwiftShader. Observe the
+// visible HUD in the page itself, in order, before sending the first request.
+async function watchCaptions(page: Page) {
+  await page.evaluate(() => {
+    const target = document.querySelector<HTMLElement>('.g3 .say')!;
+    const history: string[] = [];
+    Object.assign(window, { crewCaptions: history });
+    new MutationObserver(() => {
+      if (target.matches('.say.on') && target.getClientRects().length) {
+        const text = target.innerText;
+        if (history.at(-1) !== text) history.push(text);
+      }
+    }).observe(target, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  let from = 0;
+  return async (line: string) => {
+    await expect.poll(async () => {
+      const lines = await page.evaluate(() => (window as any).crewCaptions as string[]);
+      const i = lines.findIndex((text, index) => index >= from && text.includes(line));
+      if (i >= 0) from = i + 1;
+      return i;
+    }, { timeout: 90_000, message: 'Visible intercom caption: ' + line }).toBeGreaterThanOrEqual(0);
+  };
+}
+
 test('Crew practice: real focus fault, two-way command and recovered picture; ordinary missions safe',async({browser})=>{
   const ctx=await browser.newContext({viewport:{width:1280,height:800},locale:'de-DE'});
+  test.setTimeout(480_000);
   // Observe real platform speech requests and engine events without replacing the voice or output.
   await ctx.addInitScript(()=>{const w=window as any;w.crewSpeech=[];const synth=window.speechSynthesis;if(!synth)return;const original=synth.speak.bind(synth);synth.speak=(u)=>{const entry={text:u.text,local:u.voice?.localService??false,event:'requested'};w.crewSpeech.push(entry);u.addEventListener('start',()=>entry.event='start');u.addEventListener('end',()=>entry.event='end');u.addEventListener('error',e=>entry.event=`error:${e.error}`);original(u);};});
   const page=await ctx.newPage();
@@ -19,11 +45,12 @@ test('Crew practice: real focus fault, two-way command and recovered picture; or
   await page.getByRole('button',{name:'Intercom',exact:true}).click();
   const check=page.getByLabel('Optionale Crew-Fehler');await expect(check).not.toBeChecked();
   const before=await page.evaluate(()=>{const g=(window as any).game;return Object.fromEntries(Object.entries(g.studio.cams).map(([id,c]:[string,any])=>[id,c.lens.focus]));});
+  const caption = await watchCaptions(page);
   await check.check();
   await expect.poll(()=>page.evaluate(()=>(window as any).game.crew.incident),{timeout:90000}).not.toBeNull();
   const fault=await page.evaluate(()=>(window as any).game.crew.incident.cam) as string;
   const n=Number(fault.slice(3));
-  await expect(page.locator('.say.on')).toContainText(`Kamera ${n}: Fokus ist weggelaufen`);
+  await caption(`Kamera ${n}: Fokus ist weggelaufen`);
   await expect.poll(()=>page.evaluate(id=>(window as any).game.studio.cams[id].lens.trainingFocusFault,fault)).toBe(true);
   const wrongFocus=await page.evaluate(id=>(window as any).game.studio.cams[id].lens.focus,fault);
   expect(wrongFocus).toBeLessThan(before[fault]*0.5);
@@ -32,9 +59,9 @@ test('Crew practice: real focus fault, two-way command and recovered picture; or
   const soft=await detail();
   await page.getByLabel('Kamera-Kanal').selectOption(fault);
   await page.getByRole('button',{name:'Fokus korrigieren'}).click();
-  await expect(page.locator('.say.on')).toContainText(`Kamera ${n}, Fokus bitte zurück`);
+  await caption(`Kamera ${n}, Fokus bitte zurück`);
   await expect.poll(()=>page.evaluate(()=>(window as any).game.crew.incident),{timeout:30000}).toBeNull();
-  await expect(page.locator('.say.on')).toContainText(`Kamera ${n}: Fokus korrigiert`);
+  await caption(`Kamera ${n}: Fokus korrigiert`);
   await expect.poll(()=>page.evaluate(id=>(window as any).game.studio.cams[id].lens.trainingFocusFault,fault)).toBe(false);
   expect(await page.evaluate(id=>(window as any).game.studio.cams[id].lens.focus,fault)).toBeGreaterThan(wrongFocus*2);
   await expect.poll(detail,{timeout:30000}).toBeGreaterThan(soft*1.1);
@@ -48,8 +75,8 @@ test('Crew practice: real focus fault, two-way command and recovered picture; or
   if(voices)expect(speech.some(entry=>entry.text.includes('Fokus korrigiert'))).toBe(true);
   // Actual range keyboard input mutes speech but preserves both user/crew captions.
   const volume=page.getByLabel('Sprachlautstärke');await volume.focus();await page.keyboard.press('Home');await expect(volume).toHaveValue('0');
-  const count=speech.length;await page.getByRole('button',{name:'Status abfragen'}).click();await expect(page.locator('.say.on')).toContainText('wie ist dein Status');
-  await expect(page.locator('.say.on')).toContainText('Bereit, Fokus normal',{timeout:30000});expect((await speechEntries()).length).toBe(count);
+  const count=speech.length;await page.getByRole('button',{name:'Status abfragen'}).click();await caption('wie ist dein Status');
+  await caption('Bereit, Fokus normal');expect((await speechEntries()).length).toBe(count);
   await check.uncheck();await page.evaluate(()=>(window as any).game.begin('first'));
   await expect(page.getByRole('button',{name:'Intercom',exact:true})).toBeHidden();
   expect(await page.evaluate(()=>(window as any).game.crew.enabled)).toBe(false);
@@ -90,6 +117,7 @@ test('Optional shoulder tap stays separate from intercom and resets on leaving f
 });
 
 test('Crew cable stops the actual camera until the correct Intercom release, then resets', async ({ browser }) => {
+  test.setTimeout(600_000);
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
   try {
     const page = await ctx.newPage();
@@ -100,6 +128,7 @@ test('Crew cable stops the actual camera until the correct Intercom release, the
     const release = page.getByRole('button', { name: 'Kabel lösen', exact: true });
     const check = page.getByLabel('Optionale Crew-Fehler');
     await expect(release).toBeHidden();
+    const caption = await watchCaptions(page);
     await check.check();
     // Skip only the preceding focus exercise and idle interval. The movement,
     // captions, requests, stop and recovery use the normal frame loop.
@@ -117,19 +146,18 @@ test('Crew cable stops the actual camera until the correct Intercom release, the
       return Math.hypot(p.x - home[0], p.z - home[2]);
     }, { id, home });
     const channel = page.getByLabel('Kamera-Kanal');
-    const caption = page.locator('.say.on');
-    await expect(caption).toContainText('Das Kabel hängt');
-    await expect.poll(displacement).toBeCloseTo(34);
+    await caption('Das Kabel hängt');
+    await expect.poll(displacement, { timeout: 120_000 }).toBeCloseTo(34);
     await channel.selectOption('cam4');
     await release.click();
-    await expect(caption).toContainText('Bereit, Fokus normal');
+    await caption('Bereit, Fokus normal');
     expect(await displacement()).toBeCloseTo(34);
     await channel.selectOption(id);
     await release.click();
-    await expect(caption).toContainText('bitte das Kabel lösen');
-    await expect(caption).toContainText('Kabel frei');
-    await expect.poll(displacement).toBeGreaterThan(45);
-    await expect.poll(displacement).toBeCloseTo(0);
+    await caption('bitte das Kabel lösen');
+    await caption('Kabel frei');
+    await expect.poll(displacement, { timeout: 120_000 }).toBeGreaterThan(45);
+    await expect.poll(displacement, { timeout: 180_000 }).toBeCloseTo(0);
     await check.uncheck();
     await expect(release).toBeHidden();
     expect(await page.evaluate(() => (window as any).game.crew.motion)).toBeNull();

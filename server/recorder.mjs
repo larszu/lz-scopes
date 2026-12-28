@@ -292,7 +292,7 @@ export class StreamRecorder {
     const listFile = this.platform === 'win32' ? join(g.dir, `ring${gen}.csv`) : null;
     const args = segmentOutputArgs({
       mode: g.mode, codec: g.codec, encoder: g.encoder, container: 'mkv', audioMap: media.audioMap, sourceCodec: media.codec,
-      width: media.width, height: media.height, fps: media.fps, filter: media.filter, segmentSeconds: RING_SEGMENT, wrap: g.wrap, gopSeconds: RING_SEGMENT,
+      width: media.width, height: media.height, fps: media.fps, filter: media.filter, avfoundation: /^device:avfoundation:/i.test(this.o.url), segmentSeconds: RING_SEGMENT, wrap: g.wrap, gopSeconds: RING_SEGMENT,
       list: listFile ?? `pipe:${fd}`, pattern: join(escapePattern(g.dir), `ring${gen}_%03d.mkv`),
     });
     return { args, pipes: listFile ? 0 : 1, sessions: [{ ring: g, gen, fd: listFile ? null : fd, listFile }] };
@@ -306,7 +306,7 @@ export class StreamRecorder {
     const pattern = join(r.target.dir, `${escapePattern(r.target.base)}_%03d.${r.container}`);
     const args = [...segmentOutputArgs({
       mode: r.mode, codec: r.codec, encoder: r.encoder, container: r.container, audioMap: media.audioMap, sourceCodec: media.codec,
-      width: media.width, height: media.height, fps: media.fps, filter: media.filter, segmentSeconds: r.segmentSeconds,
+      width: media.width, height: media.height, fps: media.fps, filter: media.filter, avfoundation: /^device:avfoundation:/i.test(this.o.url), segmentSeconds: r.segmentSeconds,
       list: listFile ?? `pipe:${fd}`, pattern,
       metadata: { creation_time: new Date().toISOString(), comment: `lz-scopes take ${r.sidecar.data.take}`, title: r.sidecar.data.source.name },
     })];

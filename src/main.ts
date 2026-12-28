@@ -3972,7 +3972,7 @@ function audioState() {
       pair: b.pair + 1, type: b.name, dataType: b.dataType, bits: b.bits, stream: b.stream, codec: b.bsi ? burstName(b) : null, mode: b.bsi?.mode ?? null, dialnorm: b.bsi?.dialnorm ?? null,
       // E-AC-3 + JOC (Dolby Atmos): object count; Dolby E: program configuration (#234)
       objects: b.bsi?.objects ?? null,
-      dolbyE: b.dolbyE ? { programs: b.dolbyE.programs, config: b.dolbyE.config, channels: b.dolbyE.channels, fps: b.dolbyE.fps } : null,
+      dolbyE: b.dolbyE ? { programs: b.dolbyE.programs, config: b.dolbyE.config, channels: b.dolbyE.channels, fps: b.dolbyE.fps, dialnorm: b.dolbyE.dialnorm } : null,
       sadm: b.sadm ?? null,
     })),
     /** S-ADM from 2110-41 of the same service (#234) */

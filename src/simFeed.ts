@@ -8,7 +8,7 @@
 
 import type { Source } from './sources';
 import type { ScopeType } from './graticule';
-import { contentRect, type PanelState } from './panel';
+import type { PanelState, contentRect } from './panel';
 import type { SourceKind, SourceSettings } from './sources';
 import { validateCommand, type Command } from '../server/control.mjs';
 import { t } from './i18n';
@@ -108,6 +108,9 @@ export function prepare() {
 export interface AppHooks {
   state: { panels: PanelState[] };
   visiblePanels(): number[];
+  // boot.ts imports this file on every page, before the app and its renderer.
+  // Keep the panel implementation behind the main application's lazy import.
+  contentRect: typeof contentRect;
   measureControls: HTMLElement;
   addSource(kind: SourceKind, name?: string, url?: string, settings?: Partial<SourceSettings>): Source;
   setLayout(key: string): void;
@@ -152,7 +155,7 @@ export function attach(app: AppHooks) {
       const idx=app.visiblePanels().find(i=>app.state.panels[i]?.scope==='picture');
       const body=idx===undefined?null:document.querySelector<HTMLElement>(`.panel[data-panel="${idx}"] .body`);
       if(body && idx!==undefined && src.width && src.height) {
-        const box=contentRect(app.state.panels[idx],body.clientWidth,body.clientHeight,src.width/src.height), r=active.roi;
+        const box=app.contentRect(app.state.panels[idx],body.clientWidth,body.clientHeight,src.width/src.height), r=active.roi;
         needsOutline=true;Object.assign(outline.style,{left:`${box.x+r[0]*box.w}px`,top:`${box.y+r[1]*box.h}px`,width:`${(r[2]-r[0])*box.w}px`,height:`${(r[3]-r[1])*box.h}px`});if(outline.parentElement!==body)body.append(outline);
       }
     }

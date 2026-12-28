@@ -858,6 +858,9 @@ test('Free practice: take a grey card, exchange at the stand and return the colo
 });
 
 test('Concert hall: walk out and back, switch all four sources and cut to a live camera', async ({ browser }) => {
+  // The simulator caps each movement tick at 100 ms. Software WebGL can
+  // take several seconds per frame, especially when both rooms are visible.
+  test.setTimeout(540_000);
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
   const page = await ctx.newPage(), errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -885,9 +888,11 @@ test('Concert hall: walk out and back, switch all four sources and cut to a live
     g.put(g.player.w.x, g.player.w.z, a);
   }, angle);
   await face(Math.PI / 2);
+  await page.keyboard.down('Shift');
   await page.keyboard.down('w');
-  await page.waitForFunction(() => window.game!.player.w.x < -780, null, { timeout: 90_000 });
+  await page.waitForFunction(() => window.game!.player.w.x < -780, null, { timeout: 180_000 });
   await page.keyboard.up('w');
+  await page.keyboard.up('Shift');
   await expect(production).toHaveAttribute('data-production', 'hall');
   await face(.65);
   await calm(page);
@@ -899,9 +904,11 @@ test('Concert hall: walk out and back, switch all four sources and cut to a live
     expect(difference, 'separate feed ' + i).toBeGreaterThan(4);
   }
   await face(Math.PI / 2);
+  await page.keyboard.down('Shift');
   await page.keyboard.down('s');
-  await page.waitForFunction(() => window.game!.player.w.x > -250, null, { timeout: 90_000 });
+  await page.waitForFunction(() => window.game!.player.w.x > -250, null, { timeout: 180_000 });
   await page.keyboard.up('s');
+  await page.keyboard.up('Shift');
   await expect(production).toHaveAttribute('data-production', 'hall');
   await sit(page, 'mixer');
   await page.keyboard.press('3');

@@ -807,7 +807,8 @@ async function startStream(ws, params) {
     pro: () => sperre('aufnahme'),
     send: (m) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m)); },
     restart: () => restart(),
-    media: () => ({ width: info.width, height: info.height, fps: rates.full, filter: fieldPlan.filter, codec: info.codec, audioMap: recAudio }),
+    media: () => ({ width: info.width, height: info.height, fps: rates.full, filter: fieldPlan.filter, codec: info.codec, audioMap: recAudio,
+      audioChannels: audioInfo?.channels, sampleRate: audioInfo?.sampleRate, sameClock: !split && !!recAudio && (recAudio.startsWith('0:') || url in TEST_PATTERNS) }),
   }) : null;
   ws.on('message', (data, isBinary) => {
     if (isBinary) return;
@@ -1504,7 +1505,7 @@ function startSt2110Named(ws, id) {
   open();
 }
 
-/** Recorder factory for the helper inputs (DeckLink, AJA, NDI): encoded recording, no sound. */
+/** Recorder factory for the helper inputs (DeckLink, AJA, NDI): encoded recording, optional clocked stereo. */
 function helperRecorder(ws, url, ffmpeg) {
   return ({ restart, media }) => new StreamRecorder({
     url, ffmpeg, ffprobe: ffprobeCandidates([ffmpeg])[0] ?? '', allowed: ws.recordAllowed === true, roots: () => RECORD_ROOTS, clock: clockNow, restart, media, pro: () => sperre('aufnahme'),
@@ -2207,7 +2208,9 @@ async function handleTablet(req, res, path) {
   if (path !== '/api/tablet') {
     if (!SHARE.accepts(presentedToken(req))) return send(401, { ok: false, error: 'Not paired' });
     if (path === '/api/tablet/workspace') {
-      const r = await sendToApp({ cmd: 'workspace.link' });
+      // A software-rendered frame can occupy the main window for longer than
+      // the 4 s command timeout. Keep this read-only startup request pending.
+      const r = await sendToApp({ cmd: 'workspace.link' }, 20_000);
       return send(r.ok ? 200 : 503, { ok: !!r.ok, link: r.result?.link ?? '' });
     }
     const q = new URL(req.url ?? '/', 'http://x').searchParams, who = { id: q.get('id') ?? '', ip: peerIp(req) };

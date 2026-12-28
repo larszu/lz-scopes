@@ -164,9 +164,9 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
 
   // ---------------------------------------------------------------- missions
   let run: MissionRun | null = null, now: MissionCard | null = null, clock = 0;
-  let guide: {id:number;scope:LaptopMeasureScope;cam:CamId;area:AreaId} | null = null, guideId=0, guideAt=-1;
+  let guide: {id:number;scope:LaptopMeasureScope;cam:CamId;area:AreaId | null} | null = null, guideId=0, guideAt=-1;
   function clearGuide() { guide=null; laptop.guide(null); }
-  function updateGuide() { if (!guide || clock-guideAt<.4)return; guideAt=clock; const {id,scope,cam,area}=guide; const p:LaptopGuide={id,scope,cam:`CAM ${cam.slice(3)}`,roi:studio.area(cam,area)};laptop.guide(p); }
+  function updateGuide() { if (!guide || clock-guideAt<.4)return; guideAt=clock; const {id,scope,cam,area}=guide; const p:LaptopGuide={id,scope,cam:`CAM ${cam.slice(3)}`,roi:area ? studio.area(cam,area) : null, scopeOnly:area === null};laptop.guide(p); }
   const list = () => cards(saved.done), menu = () => { resetCrew(); run = null; clearGuide(); coffee.setEnabled(false); hud.menu(list(), saved.female, sound.muted, footage?.credit); document.exitPointerLock?.(); if (station) stand(); hud.objectives('', []); hud.live(null, null); };
   function begin(id: string) {
     resetHands();
@@ -254,9 +254,13 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     if (!run) return; const r = run;
     for (const e of r.tick({ dt, s, player: { p: [w.x, FLOOR, w.z], room: roomAt(w.x), station, walking: speedOf(w) > 10 }, ...view })) {
       if (e.kind === 'say') { hud.say(k(`who.${e.who}`), e.text, e.urgent); sound.play(e.urgent ? 'urgent' : 'say'); crewVoice.say(e.text, e.urgent); if (talking) voices[talking.who]?.speaking(false); talking = { who: e.who, until: clock + 0.8 + e.text.length * 0.055 }; voices[e.who]?.speaking(true); }
-      else if (e.kind === 'step') { if (r.id === 'first' && e.id === 'take' || r.id === 'white' && e.id === 'level') clearGuide(); if (steps++) { sound.play('done'); hud.toast(k('step')); } }
+      else if (e.kind === 'step') { if (r.id === 'first' && e.id === 'take' || r.id === 'white' && e.id === 'level' || r.id === 'black' && e.id === 'open') clearGuide(); if (steps++) { sound.play('done'); hud.toast(k('step')); } }
       else if (e.kind === 'preset') {
-        if (r.id === 'white' || r.id === 'first') {
+        if (r.id === 'black' && e.cam === 'cam4') {
+          // CAP blacks out the whole frame. Keep the waveform until the player selects RGB Parade.
+          guide = { id: ++guideId, scope: 'parade', cam: e.cam, area: null };
+          guideAt = -1; updateGuide();
+        } else if (r.id === 'white' || r.id === 'first') {
           guide={id:++guideId,scope:r.id==='white'?'parade':'wf-luma',cam:e.cam,area:r.id==='white'?'card':'white'};
           guideAt=-1; updateGuide();
         } else laptop.preset({ scopes: e.scopes, area: e.area ? studio.area(e.cam, e.area) : null });

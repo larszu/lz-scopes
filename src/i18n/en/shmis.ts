@@ -88,7 +88,7 @@ export default {
   'shmis.black.master.h1': 'The ring around the iris lever is master black.',
   'shmis.black.master.h2': 'Turn it left until the line sits at {b} %.',
   'shmis.black.four': 'Cap CAM 4 and make its black neutral',
-  'shmis.black.four.say': 'Now CAM 4: same check, this time the colour.',
+  'shmis.black.four.say': 'Route CAM 4 to LZ Scopes and select RGB Parade on the laptop. Engage CAP to compare the three black levels.',
   'shmis.black.four.h1': 'CAP on CAM 4, then black R and black B.',
   'shmis.black.four.h2': 'Red down, blue up, until the three lines are level.',
   'shmis.black.open': 'Open all cameras again',

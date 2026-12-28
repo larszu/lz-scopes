@@ -229,7 +229,7 @@ test.describe.configure({ timeout: 300_000 });
 
 type Station = 'shading' | 'mixer' | 'router' | 'laptop' | 'wall';
 interface Game {
-  s: { studio: { chart: string; pattern?: string; mounted?: string }; mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number; masterBlack: number } }> };
+  s: { studio: { chart: string; pattern?: string; mounted?: string }; mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { cap: boolean; controls: { iris: number; masterBlack: number; blackR: number; blackB: number } }> };
   cam: { position: { clone(): Point; toArray(): number[] }; quaternion: { toArray(): number[] } };
   laptop: { root: { position: { x:number; y:number; z:number } } };
   regie: { screens: { shading: { position: { clone(): WorldPoint }; localToWorld(p: WorldPoint): WorldPoint } } };
@@ -943,3 +943,42 @@ test('Concert hall: walk out and back, switch all four sources and cut to a live
   expect(errors).toEqual([]);
   await ctx.close();
 });
+
+for (const locale of ['de-DE', 'en-US']) {
+  test('CAM 4: guide the source and parade, recheck black before advancing ' + locale, async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale });
+    const page = await ctx.newPage(), de = locale === 'de-DE';
+    await play(page, 'black');
+    await page.evaluate(() => {
+      const { cam2, cam4 } = window.game!.s.ccu;
+      cam2.cap = cam4.cap = true;
+      cam2.controls.masterBlack = 94;
+    });
+    await sit(page, 'shading');
+    await page.locator('.places button').filter({ hasText: 'LZ Scopes' }).click();
+    await calm(page);
+    const app = page.frames().find(f => f.url().includes('index.html'))!;
+    const guide = app.locator('.sim-guide-text'), parade = '#sim-measure [data-measure="parade"]';
+    await expect(guide).toContainText('CAM 4');
+    await page.evaluate(() => { window.game!.s.router.out.scope = 'cam4'; });
+    await expect(app.locator(parade)).toHaveClass(/sim-guide-active/);
+    const pt = await laptopPoint(page, parade);
+    await page.mouse.click(pt.x, pt.y);
+    await expect(guide).toContainText(de ? 'Quelle und RGB-Parade' : 'Source and RGB Parade');
+    await expect(app.locator('.sim-roi-target')).toHaveCount(0);
+    const check = page.locator('.quest-check'), feedback = page.locator('.quest-feedback');
+    await check.click();
+    await expect(feedback).toContainText(de ? 'Schwarz R' : 'Lower Black R');
+    await expect(feedback).toContainText(de ? 'Schwarz B' : 'Raise Black B');
+    await page.evaluate(() => { Object.assign(window.game!.s.ccu.cam4.controls, { blackR: 115, blackB: 144 }); });
+    await expect(async () => {
+      await check.click();
+      await expect(feedback).not.toContainText(de ? 'Schwarz B um' : 'Raise Black B', { timeout: 500 });
+      await expect(feedback).toContainText(de ? 'Schwarz R um' : 'Lower Black R', { timeout: 500 });
+    }).toPass({ timeout: 30000 });
+    await page.evaluate(() => { window.game!.s.ccu.cam4.controls.blackR = 108; });
+    await expect(page.locator('.quest-current')).toContainText(de ? 'Alle Kameras wieder öffnen' : 'Open all cameras again');
+    await expect(guide).toBeHidden();
+    await ctx.close();
+  });
+}

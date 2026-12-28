@@ -20,6 +20,7 @@ export default {
   'shlap.guideScope': 'Click {scope}.',
   'shlap.guideWait': 'Wait for the chart to appear.',
   'shlap.guideRoi': 'Drag a box around the outlined area in the picture.',
+  'shlap.guideScopeDone': '✓ Source and RGB Parade are correct. Now match Black R and B on the RCP.',
   'shlap.guideDone': '✓ Measurement view and area are correct.',
   'shlap.measure': 'Measurement views',
   'shlap.wfm': 'Waveform',

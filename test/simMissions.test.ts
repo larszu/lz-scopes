@@ -52,6 +52,24 @@ const PLAY: Record<string, Play> = {
 function play(id: string, limit = 240) { const p = new Player(id); p.tick(0.3); while (!p.end && p.t < limit) { const x = p.step; if (x) PLAY[id][x]?.(p); p.tick(0.5); } return p; }
 
 describe('missions', () => {
+  it('rechecks CAM 4 capped black from measured channels before advancing', () => {
+    const p = new Player('black');
+    p.tick(.3); PLAY.black.cap(p); p.tick(.4); PLAY.black.master(p); p.tick(1.6);
+    expect(p.step).toBe('four');
+    expect(p.run.review().ok).toBe(false);
+    const u = p.s.ccu.cam4;
+    u.cap = true; p.tick(.2);
+    expect(p.run.review().message).toMatch(/Lower Black R|Schwarz R.*absenken/);
+    expect(p.run.review().message).toMatch(/Raise Black B|Schwarz B.*anheben/);
+    PLAY.black.four(p);
+    const correct = u.controls.blackR;
+    u.controls.blackR += 5; p.tick(.2);
+    expect(p.run.review().ok).toBe(false);
+    expect(p.step).toBe('four');
+    u.controls.blackR = correct; p.tick(.2);
+    expect(p.run.review().ok).toBe(true);
+    p.tick(1.3); expect(p.step).toBe('open');
+  });
   it('review uses the real measured balance, advises both directions, and never modifies a step', () => {
     const p = new Player('white');
     expect(p.run.review().ok).toBe(false); p.tick(.3);

@@ -3,7 +3,7 @@
 // never at which key was pressed, so every way that leads there counts.
 
 import { t, type Key } from '../../i18n';
-import { DAY, MATRIX, NEUTRAL, renderCamera, type Bias } from '../camera';
+import { DAY, MATRIX, NEUTRAL, REF_BLACK, renderCamera, type Bias } from '../camera';
 import { CAMS, CREW_AT, plugOf, type AreaId, type CamId, type GameState, type MissionCard, type MissionEvent, type MissionRun, type MissionReview, type MissionView, type Objective, type SourceId, type Speaker, type StationId, type Store, type V3 } from '../contract';
 import { cut, newMixer, picture } from '../devices/mixer';
 import { newRouter } from '../devices/router';
@@ -111,7 +111,7 @@ export const MISSIONS: readonly Mission[] = [
     ],
   },
   {
-    id: 'black', minutes: 5, setup(s) { fresh(s); lineup(s); off(s, 'cam2', { masterBlack: 34 }); off(s, 'cam4', { blackR: 20, blackB: -16 }); },
+    id: 'black', minutes: 5, setup(s) { fresh(s); lineup(s); off(s, 'cam2', { masterBlack: 34 }); off(s, 'cam4', { masterBlack: REF_BLACK, blackR: 20, blackB: -16 }); },
     steps: [
       { id: 'cap', where: 'rcp', who: 'director', check: (c) => is(c.s.ccu.cam2.cap), look: { scopes: ['waveform'], area: null, cam: 'cam2' } },
       { id: 'master', where: 'rcp', who: 'director', hold: 1.2, check: (c) => min(is(c.s.ccu.cam2.cap), bright(c, 'cam2', 'black', CAPPED, 0.7)), detail: (c) => k('black', { is: (c.v.level('cam2', 'black')?.g ?? 0).toFixed(1), to: CAPPED.toFixed(1) }) },

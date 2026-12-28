@@ -88,7 +88,7 @@ export default {
   'shmis.black.master.h1': 'Der Ring um den Blendenhebel ist das Schwarz (Master Black).',
   'shmis.black.master.h2': 'Nach links drehen, bis die Linie bei {b} % liegt.',
   'shmis.black.four': 'CAM 4 schließen und Schwarz neutral stellen',
-  'shmis.black.four.say': 'Jetzt CAM 4: gleiche Prüfung, diesmal die Farbe.',
+  'shmis.black.four.say': 'Schalte CAM 4 auf LZ Scopes und wähle am Laptop RGB-Parade. Prüfe mit CAP die drei Schwarzpegel.',
   'shmis.black.four.h1': 'CAP an CAM 4, dann Schwarz R und Schwarz B.',
   'shmis.black.four.h2': 'Rot runter, Blau rauf, bis die drei Linien gleich hoch sind.',
   'shmis.black.open': 'Alle Kameras wieder öffnen',

@@ -25,7 +25,7 @@ export function laptopMeasurementPanel(panels: readonly Pick<PanelState, 'scope'
 }
 
 /** Training guidance, not a command: the player still selects the real scope and draws the real ROI. */
-export interface LaptopGuide { id: number; scope: LaptopMeasureScope; cam: string; roi: readonly [number, number, number, number] | null }
+export interface LaptopGuide { scopeOnly?: boolean; id: number; scope: LaptopMeasureScope; cam: string; roi: readonly [number, number, number, number] | null }
 export function roiMatches(actual: readonly number[] | null, wanted: readonly number[], w: number, h: number): boolean {
   if (!actual || actual.length !== 4 || !(w > 0 && h > 0)) return false;
   const a = actual.map((v, i) => v / (i % 2 ? h : w));
@@ -148,7 +148,8 @@ export function attach(app: AppHooks) {
     if (normalized(src.name) !== normalized(active.cam)) label=t('shlap.guideSource',{cam:active.cam});
     else if (needScope) {
       label=t('shlap.guideScope',{scope:labels[active.scope]});
-    } else if (!active.roi) label=t('shlap.guideWait');
+    } else if (active.scopeOnly) label=t('shlap.guideScopeDone');
+    else if (!active.roi) label=t('shlap.guideWait');
     else if (roiMatches(src.roi,active.roi,src.width,src.height)) label=t('shlap.guideDone');
     else {
       label=t('shlap.guideRoi');

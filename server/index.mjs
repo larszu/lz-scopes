@@ -2207,7 +2207,9 @@ async function handleTablet(req, res, path) {
   if (path !== '/api/tablet') {
     if (!SHARE.accepts(presentedToken(req))) return send(401, { ok: false, error: 'Not paired' });
     if (path === '/api/tablet/workspace') {
-      const r = await sendToApp({ cmd: 'workspace.link' });
+      // A software-rendered frame can occupy the main window for longer than
+      // the 4 s command timeout. Keep this read-only startup request pending.
+      const r = await sendToApp({ cmd: 'workspace.link' }, 20_000);
       return send(r.ok ? 200 : 503, { ok: !!r.ok, link: r.result?.link ?? '' });
     }
     const q = new URL(req.url ?? '/', 'http://x').searchParams, who = { id: q.get('id') ?? '', ip: peerIp(req) };

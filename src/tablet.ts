@@ -10,6 +10,7 @@
 
 import { qrCanvas } from './greenscreen/qr';
 import { t } from './i18n';
+import { shareFromHash } from './workspace';
 import { button, checkbox, chip, h, hint, link, openModal, row, section, select, statusDot, type Modal } from './ui';
 
 /** Entry of GET /api/tablet: one reachable address of the share. */
@@ -56,6 +57,23 @@ async function ask(http: () => string, body?: { on: boolean; token?: string }): 
   // fetch resolves for 403 too; a refusal must not become the dialog's idea of the state
   if (!r.ok) throw Object.assign(new Error(j.error ?? String(r.status)), { status: r.status });
   return j;
+}
+
+// A fresh second screen only imports once. A busy or briefly disconnected
+// main window returns 503, so give the read one more chance before falling
+// back to the local workspace. Never retry a pairing refusal or a bad link.
+export async function tabletWorkspace(http: string, signal: AbortSignal): Promise<string | null> {
+  const url = http + '/api/tablet/workspace';
+  const read = () => fetch(url, { signal, cache: 'no-store' });
+  let response = await read();
+  if (response.status === 503 || response.status === 504) {
+    await new Promise(resolve => setTimeout(resolve, 500));
+    if (signal.aborted) return null;
+    response = await read();
+  }
+  if (!response.ok || signal.aborted) return null;
+  const { link } = await response.json() as { link?: unknown };
+  return !signal.aborted && typeof link === 'string' ? shareFromHash(link) : null;
 }
 
 let dlg: Modal | null = null;

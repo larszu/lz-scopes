@@ -107,10 +107,19 @@ test.describe('ein iPad im Netz', () => {
 
   test('Zweiter Bildschirm: beginnt mit Anordnung und Quelle des Rechners', async () => {
     const before = await a.state();
+    expect(before).toMatchObject({ pattern: { id: 'diagonal' } });
     const p = await ipad(`/tablet?k=${s.token}`);
+    // Distinguish a refused/busy bridge from a bad import or a missing control
+    // connection. Do not log the pairing URL, workspace or source names.
+    const responses: number[] = [];
+    p.on('response', r => { if (new URL(r.url()).pathname === '/api/tablet/workspace') responses.push(r.status()); });
     await p.locator('[data-job="screen"]').click();
     const second = async () => (await (await fetch(`${a.base}/api/control?window=ipad`)).json()).state as { layoutName: string; pattern: { id: string } | null; panels: { scope: string }[] } | null;
-    const st = await until(async () => { const x = await second(); return x?.pattern?.id === 'diagonal' ? x : null; }, 60_000, 'Quelle des Rechners übernommen');
+    const st = await until(async () => {
+      const x = await second();
+      if (x?.pattern?.id === 'diagonal') return x;
+      throw new Error(`workspace HTTP ${responses.join(',') || '–'}, iPad ${x ? x.pattern?.id ?? 'kein Testbild' : 'kein Zustand'}`);
+    }, 60_000, 'Quelle des Rechners übernommen');
     expect(st.panels.map((x) => x.scope)).toEqual(before.panels.map((x) => x.scope));
     // the window of the test before was torn down without a goodbye: it goes after the timeout (20 s)
     await until(async () => (await readShare(a)).devices.map((d) => d.mode).join() === 'screen', 40_000, 'nur der zweite Bildschirm in der Liste');

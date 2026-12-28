@@ -1,0 +1,20 @@
+/* The actual laptop is a 1280 × 800 frame projected onto a smaller 3D surface. */
+#sim-mini .modal-body { gap: 16px; padding: 18px 22px; font-size: 19px; line-height: 1.35; }
+#sim-mini .modal-title, #sim-mini .btn { font-size: 18px; }
+#sim-mini .btn { min-height: 42px; }
+#sim-mini .mini-chart { display: grid; grid-template-columns: 180px repeat(5, 1fr); align-items: center; gap: 3px; }
+#sim-mini .mini-chart i { height: 34px; }
+#sim-mini .mini-parade { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--scope-bg); padding: 10px 0 16px; }
+#sim-mini .mini-channel { text-align: center; font-variant-numeric: tabular-nums; color: #ff827c; padding: 0 12px; }
+#sim-mini .mini-channel:nth-child(2) { color: #88e0aa; }
+#sim-mini .mini-channel:nth-child(3) { color: #83baff; }
+#sim-mini .mini-scale { margin-top: 8px; height: 142px; display: flex; background: repeating-linear-gradient(to top, #ffffff1a 0 1px, transparent 1px 25%); }
+#sim-mini .mini-scale span { flex: 1; position: relative; }
+#sim-mini .mini-scale b, #sim-mini .mini-scale i { position: absolute; inset-inline: 1px; border-top: 2px dashed #dedede; }
+#sim-mini .mini-scale i { border-top: 4px solid currentColor; }
+#sim-mini .mini-controls label { display: grid; grid-template-columns: 160px 1fr 54px; align-items: center; gap: 16px; }
+#sim-mini .mini-controls input { height: 46px; width: 100%; cursor: ew-resize; }
+#sim-mini .mini-controls output { text-align: right; font-variant-numeric: tabular-nums; }
+#sim-mini .mini-result { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; }
+#sim-mini .mini-result button { flex-shrink: 0; }
+#sim-mini[data-complete=true] .mini-status { color: var(--meas-ok); font-weight: 700; }

@@ -7,6 +7,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { t, type Key } from '../../i18n';
 import { CONTROL_IDS, RANGE, clampControl, type ControlId } from '../camera';
 import { CAMS, DEVICE_AT, INPUTS, OUTPUTS, type CamId, type GameState, type Hit, type InputId, type Lamp, type OutputId, type Part, type Place3, type SourceId, type StationId, type Store, type Touchable } from '../contract';
+import { contact, type Contact } from '../people/grip';
 import { controlName, knobText } from '../knobs';
 import * as mix from './mixer';
 import { loadClassicParts, loadClassicShell } from './classic';
@@ -21,7 +22,7 @@ export const nameOf = (s: SourceId | InputId): string => k(`src.${s}`);
 export const outName = (o: OutputId): string => k(`out.${o}`);
 /** Lettering on the devices: the same short English words as on real panels, in every language. */
 export const SHORT: Record<SourceId | InputId, string> = {
-  cam1: 'CAM 1', cam2: 'CAM 2', cam3: 'CAM 3', cam4: 'CAM 4', line1: 'LINE 1', line2: 'LINE 2', gfx: 'GFX', bars: 'BARS', black: 'BLK', pgm: 'PGM', pvw: 'PVW', clean: 'CLEAN', aux: 'AUX', split: 'SPLIT', lyrics: 'LYRICS',
+  cam1: 'CAM 1', cam2: 'CAM 2', cam3: 'CAM 3', cam4: 'CAM 4', line1: 'LINE 1', line2: 'LINE 2', gfx: 'GFX', bars: 'BARS', black: 'BLK', pgm: 'PGM', pvw: 'PVW', clean: 'CLEAN', aux: 'AUX', split: 'SPLIT', lyrics: 'LYRICS', studioBg: 'STUDIO',
 };
 const OUT_SHORT: Record<OutputId, string> = { scope: 'LZ SCOPES', monitor: 'SHADING', floor: 'FLOOR', led: 'LED WALL', rec: 'REC', tx: 'TX' };
 
@@ -70,6 +71,8 @@ export interface Devices extends Part {
   setUsable(ids: readonly ControlId[] | null): void;
   /** makes one key blink, e.g. "mixer/fn:cut" (device id / key) */
   highlight(key: string | null): void;
+  /** The moving control itself, separate from the enlarged hit area. */
+  contact(key: string): Contact | null;
   /** middle of a control in the world, e.g. "rcp/iris:cam2" */
   keyPosition(key: string, out: Vector3): Vector3 | null;
   /** key clicks for the sound: which kind of thing was moved */
@@ -150,11 +153,11 @@ export async function createDevices(store: Store, env: Texture | null = null): P
   // ---------------------------------------------------------------- router
   const R = DEVICE_AT.router, rk: KeyDef[] = [];
   OUTPUTS.forEach((o, i) => rk.push({ id: `out:${o}`, x: -20.6 + i * 5.6, z: -2.7, w: 5, d: 2.7, text: OUT_SHORT[o], size: 0.9 }));
-  INPUTS.forEach((s, i) => rk.push({ id: `in:${s}`, x: -20.6 + (i % 7) * 4.8, z: i < 7 ? 2.7 : 6.4, w: 4.2, d: 3, text: SHORT[s], size: 0.95 }));
+  INPUTS.forEach((s, i) => rk.push({ id: `in:${s}`, x: -20.8 + (i % 8) * 4.45, z: i < 8 ? 2.7 : 6.4, w: 3.95, d: 3, text: SHORT[s], size: 0.95 }));
   rk.push({ id: 'take', x: 18.6, z: 5, w: 7.2, d: 5.4, text: 'TAKE', size: 1.7 }, { id: 'lock', x: 16.6, z: -2.7, w: 3.8, d: 2.7, text: 'LOCK', size: 0.9 }, { id: 'clear', x: 21, z: -2.7, w: 3.8, d: 2.7, text: 'CLEAR', size: 0.9 });
   const rHouse = housing(R.w, R.d, 2.6, R.tilt, env, (c) => {
     c.textAlign = 'left'; c.font = font(0.8, 700); c.fillText('DESTINATION', -23.2, -5.2); c.fillText('SOURCE', -23.2, 0.55);
-    c.strokeRect(-23.6, -0.1, 34.6, 8.5); c.strokeRect(14, 1.6, 9.4, 6.8);
+    c.strokeRect(-23.6, -0.1, 36.1, 8.5); c.strokeRect(14, 1.6, 9.4, 6.8);
   });
   place(rHouse.root, R);
   const rKeys = new KeyBank(rk, env), rInfo = new Display(46, 2.3, 0, -7.9, 36);
@@ -201,6 +204,14 @@ export async function createDevices(store: Store, env: Texture | null = null): P
   place(cHouse.root, C);
   const classic = await loadClassicParts(); if (classic) trash.push(classic);
   const cKeys = new KeyBank(ck, env), cKnobs = new KnobBank(kd, env, classic), shows = CAMS.map((_, i) => new Display(11.9, 3.9, unit(i), -11.8, 30));
+  // The original tutorial console has a continuous camera legend on the front lip.
+  // Keep the four camera numbers legible from a low seat, even with a hand on the lever.
+  const legend = new Display(C.w - 2, 1.95, 0, 0, 32);
+  legend.root.name = 'rcp-front-tally';
+  legend.root.position.set(0, 1.55, C.d / 2);
+  legend.root.rotation.x = Math.PI / 2 - 0.13;
+  cHouse.root.add(legend.root);
+  trash.push(legend);
   const balances = CAMS.map((_, i) => {const d = new Display(3.35, 7.0, unit(i)+4.55, 12.6, 48); d.root.name = 'rcp-balance-readout'; return d;});
   cHouse.deck.add(cKeys.root, cKnobs.root, ...shows.map((d) => d.root), ...balances.map(d=>d.root));
   const rcp = new Device('rcp', cHouse.root, cHouse.deck, 'rcp', (key) => { cKeys.hover(key); cKnobs.hover(key); held.hover = key; });
@@ -295,6 +306,17 @@ export async function createDevices(store: Store, env: Texture | null = null): P
       c.fillStyle = '#8d949b'; c.fillText('◀', w * 0.3, h / 2 + 0.05); c.fillStyle = '#3ddc7a'; c.fillText(SHORT[r.out[r.ask.out]], w * 0.37, h / 2 + 0.05);
       if (r.ask.in) { c.fillStyle = no ? '#ff4a3a' : '#eef1f4'; c.fillText(no ? (on ? 'LOCKED' : '') : `→ ${SHORT[r.ask.in]} ?`, w * 0.66, h / 2 + 0.05); }
     });
+    legend.show(CAMS.map(id => air[id]).join('/') + s.hand, (c, w) => {
+      c.textAlign = 'center';
+      c.font = font(0.9, 700);
+      CAMS.forEach((id, i) => {
+        const x = w / 2 + unit(i);
+        c.fillStyle = s.hand === id ? '#fff' : '#c4ccd4';
+        c.fillText('CAM 0' + (i + 1), x, 0.6);
+        c.fillStyle = air[id] === 'air' ? '#ff5042' : air[id] === 'preview' ? '#59f39b' : '#242b32';
+        c.fillRect(x - 4.9, 1.24, 9.8, 0.48);
+      });
+    });
     CAMS.forEach((cam, i) => {
       const u = s.ccu[cam], v = u.controls, mine = s.hand === cam;
       cKeys.light(`hand:${cam}`, air[cam] === 'off' && mine ? 'white' : TALLY[air[cam]], air[cam] === 'off' ? 0.35 : 1);
@@ -324,6 +346,17 @@ export async function createDevices(store: Store, env: Texture | null = null): P
     root, blocks: [], touch: all,
     get onSound() { return sound; }, set onSound(f) { sound = f; },
     setUsable(ids) { usable = ids; }, highlight(key) { lit = key; },
+    contact(key) {
+      const [dev, name] = key.split('/');
+      if (!name) return null;
+      if (dev === 'mixer') return name === 'bar' ? contact(barArm, 'bar', new Vector3(0, 3.9, 0), 0.8) : mixKeys.surface(name);
+      if (dev === 'router') return rKeys.surface(name);
+      if (dev !== 'rcp') return null;
+      const [control, id] = name.split(':'), lever = levers.find(l => l.cam === id);
+      if (lever && control === 'iris') return contact(lever.g, 'iris', new Vector3(0, 3.9, 0), 1.55);
+      if (lever && control === 'masterBlack') return contact(lever.g, 'collar', new Vector3(0, 1.25, 0), 2.15, lever.collar.rotation.y);
+      return cKnobs.surface(name) ?? cKeys.surface(name);
+    },
     keyPosition(key, out) { const [dev, name] = key.split('/'); return all.find((d) => d.id === dev)?.where(name, out) ?? null; },
     update(dt, s) {
       blink += dt;

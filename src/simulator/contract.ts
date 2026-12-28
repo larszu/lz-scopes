@@ -9,7 +9,7 @@
 
 import type { Camera, Group, Object3D, Raycaster, Texture, Vector3 } from 'three';
 import type { Bias, CameraId, Controls, Light } from './camera';
-import type { LaptopMeasureScope } from '../simFeed';
+import type { LaptopGuide, LaptopMeasureScope } from '../simFeed';
 
 export const FLOOR = -78;
 export const DESK = -4;
@@ -33,11 +33,14 @@ export interface Spot { p: V3; yaw: number }
 
 /** Inside of the walls. `h` = height of the ceiling above FLOOR. */
 export const ROOMS = {
+  hall: { x: [-2250, -710], z: [-1180, 620], h: 720 },
+  gallery: { x: [-710, -330], z: [92, 242], h: 232 },
   regie: { x: [-330, 330], z: [-300, 330], h: 270 },
   passage: { x: [330, 470], z: [195, 305], h: 225 },
   studio: { x: [470, 1670], z: [-750, 450], h: 600 },
 } as const;
 export type RoomId = keyof typeof ROOMS;
+export const GALLERY_Z = (ROOMS.gallery.z[0] + ROOMS.gallery.z[1]) / 2;
 /** Glass between control room and studio: a plane box from x = 330 to x = 470, open to look through. */
 export const WINDOW = { z: [-190, 60], y: [FLOOR + 95, FLOOR + 215] } as const;
 
@@ -101,6 +104,8 @@ export const CREW_AT = {
 
 export const CAMS = ['cam1', 'cam2', 'cam3', 'cam4'] as const;
 export type CamId = (typeof CAMS)[number];
+/** Distance behind the calibrated mark, in cm. CAM 4 stays on its crane. */
+export interface PedestalMove { cam: Exclude<CamId, 'cam4'>; cm: number; caught: boolean; /** Intercom release progress (0–1) */ release?: number }
 /** What each studio camera is there for: place, what it frames, focal length on a 2/3 inch chip (9.59 mm wide). */
 export const SHOTS = {
   /** both of them, from the middle */
@@ -118,13 +123,13 @@ export const CHIP_W = 9.59;
 /** Vertical angle of view in degrees of a 16 : 9 picture. */
 export const viewAngle = (mm: number) => (2 * Math.atan((CHIP_W * 9) / 16 / 2 / mm) * 180) / Math.PI;
 /** Everything that is a picture of its own. line1 = filmed scene from outside, line2 = concert hall. */
-export const SOURCES = [...CAMS, 'line1', 'line2', 'gfx', 'bars', 'black', 'lyrics'] as const;
+export const SOURCES = [...CAMS, 'line1', 'line2', 'gfx', 'bars', 'black', 'lyrics', 'studioBg'] as const;
 export type SourceId = (typeof SOURCES)[number];
 /** What the vision mixer puts out. `clean` = programme without the captions. */
 export const BUSES = ['pgm', 'pvw', 'clean', 'aux'] as const;
 export type BusId = (typeof BUSES)[number];
 /** Inputs of the router, in the order of its keys. */
-export const INPUTS = ['cam1', 'cam2', 'cam3', 'cam4', 'line1', 'line2', 'gfx', 'bars', 'pgm', 'pvw', 'clean', 'aux', 'split', 'lyrics'] as const;
+export const INPUTS = ['cam1', 'cam2', 'cam3', 'cam4', 'line1', 'line2', 'gfx', 'bars', 'pgm', 'pvw', 'clean', 'aux', 'split', 'lyrics', 'studioBg'] as const;
 /** `split` = wipe between the two cameras that are being matched (Signals.split). */
 export type InputId = (typeof INPUTS)[number];
 /** Outputs of the router. `scope` feeds LZ Scopes on the laptop, `tx` is the line to the transmitter. */
@@ -167,6 +172,9 @@ export interface StudioState {
   lamps: { key: number; fill: number; back: number };
   /** where the chart is: at home, on its mark, or carried by the player */
   chart: 'home' | 'mark' | 'carried';
+  pattern?: 'colour' | 'grey' | 'steps';
+  /** Board left in the shot while bringing its replacement. */
+  mounted?: 'colour' | 'grey' | 'steps';
   /** what happens on the set: nobody, lining up, interview, applause at the end */
   act: 'empty' | 'lineup' | 'talk' | 'end';
   /** seconds since the act began (stands still in the pause) */
@@ -222,11 +230,11 @@ export interface Part {
   dispose(): void;
 }
 
-/** three.js layers. The studio cameras draw STUDIO only, the player's view draws both. */
-export const LAYER = { world: 0, studio: 1, /** seen by the studio cameras but not by the player and the other way round */ playerOnly: 2 } as const;
+/** three.js layers. Each production sees just its own stage. The player can see both. */
+export const LAYER = { world: 0, studio: 1, hall: 3, /** seen by the studio cameras but not by the player and the other way round */ playerOnly: 2 } as const;
 
 /** Studio camera: where it stands and what it frames, set by the studio, read by the feeds. */
-export interface StudioCam { id: CamId; camera: Camera; /** focal length in mm and distance in cm of what is in focus, now */ lens: { mm: number; focus: number } }
+export interface StudioCam { id: CamId; camera: Camera; /** focal length in mm and distance in cm of what is in focus, now */ lens: { mm: number; focus: number; /** Optional crew focus fault, rendered with a simple blur in software-only view. */ trainingFocusFault?: boolean } }
 
 /** Rectangle in a picture, as fractions, x0 y0 x1 y1 from the top left corner. */
 export type Rect = readonly [number, number, number, number];
@@ -268,7 +276,7 @@ export interface Person {
   readonly root: Group;
   /** height of the eyes above the feet, standing */
   readonly eyes: number;
-  /** cross-fades to a pose; walking speed in cm/s sets the pace of the legs so that the feet do not slide */
+  /** cross-fades to a pose; signed walking speed in cm/s allows an operator to step backwards */
   pose(p: Pose, speed?: number): void;
   /** turns head and eyes to a point in the world, null = straight on */
   lookAt(p: V3 | null): void;
@@ -293,10 +301,13 @@ export interface LaptopPart extends Part {
   /** puts the layer into the perspective of the player's camera; call after the camera is set */
   place(camera: Camera, width: number, height: number): void;
   /** true = the pointer works in LZ Scopes (the player sits at the laptop) */
-  focus(on: boolean): void;
+  focus(on: boolean, freePractice?: boolean): void;
+  /** A local exercise in the laptop has exclusive control during free practice. */
+  readonly miniPlaying: boolean;
   /** Controller shortcut changes a visible measurement pane on the real scopes display. */
   measure(scope: LaptopMeasureScope): void;
   /** which scopes a mission opens and which part of the picture they measure */
+  guide(p: LaptopGuide | null): void;
   preset(p: { scopes: readonly ('waveform' | 'parade' | 'vectorscope' | 'falsecolor' | 'histogram')[]; area?: Rect | null }): void;
   readonly state: 'loading' | 'ready' | 'failed';
   /** a new picture for LZ Scopes; dropped while the one before is still being taken over */
@@ -325,12 +336,15 @@ export interface MissionView {
   /** share of the picture with a channel at 100 % or more, 0 … 1 */
   clipped(cam: CamId): number | null;
 }
+export interface MissionReview { ok: boolean; message: string }
 export interface MissionRun {
   readonly id: string;
   objectives(): readonly Objective[];
   tick(v: MissionView): readonly MissionEvent[];
   /** next hint; costs a star from the second one on; null = there is none left */
   hint(): string | null;
+  /** Inspect the same measured conditions as automatic scoring, without advancing or resetting. */
+  review(): MissionReview;
   /** seconds left on air, null = no clock */
   clock(): number | null;
   /** how good the show looks to the audience, 0 … 1, null = not on air */

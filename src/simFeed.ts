@@ -8,11 +8,12 @@
 
 import type { Source } from './sources';
 import type { ScopeType } from './graticule';
-import type { PanelState } from './panel';
+import type { PanelState, contentRect } from './panel';
 import type { SourceKind, SourceSettings } from './sources';
 import { validateCommand, type Command } from '../server/control.mjs';
 import { t } from './i18n';
 import { button } from './ui/controls';
+import { modal, type Modal } from './ui/modal';
 
 export const LAPTOP_MEASURE_SCOPES = ['wf-luma', 'parade', 'vector', 'hist'] as const;
 export type LaptopMeasureScope = typeof LAPTOP_MEASURE_SCOPES[number];
@@ -23,14 +24,25 @@ export function laptopMeasurementPanel(panels: readonly Pick<PanelState, 'scope'
   return available.find((i) => panels[i].scope !== 'picture') ?? available[1];
 }
 
+/** Training guidance, not a command: the player still selects the real scope and draws the real ROI. */
+export interface LaptopGuide { id: number; scope: LaptopMeasureScope; cam: string; roi: readonly [number, number, number, number] | null }
+export function roiMatches(actual: readonly number[] | null, wanted: readonly number[], w: number, h: number): boolean {
+  if (!actual || actual.length !== 4 || !(w > 0 && h > 0)) return false;
+  const a = actual.map((v, i) => v / (i % 2 ? h : w));
+  const area = (r: readonly number[]) => Math.max(0, r[2]-r[0]) * Math.max(0, r[3]-r[1]);
+  const both = area([Math.max(a[0], wanted[0]), Math.max(a[1], wanted[1]), Math.min(a[2], wanted[2]), Math.min(a[3], wanted[3])]);
+  return both > 0 && both / area(wanted) >= .7 && both / area(a) >= .7;
+}
 /** From the game to the app. `frame` carries the picture as a transferred ArrayBuffer. */
 export type SimToApp =
   | { lz: 'frame'; w: number; h: number; name: string; buf: ArrayBuffer }
   | { lz: 'view'; scopes: ScopeType[]; falseColor: boolean; roi: readonly [number, number, number, number] | null }
   | { lz: 'command'; command: unknown }
-  | { lz: 'measure'; scope: LaptopMeasureScope };
+  | { lz: 'measure'; scope: LaptopMeasureScope }
+  | { lz: 'practice'; allowed: boolean }
+  | { lz: 'guide'; guide: LaptopGuide | null };
 /** From the app to the game: running, picture taken over, the player wants to get up (Escape). */
-export type AppToSim = { lz: 'ready' } | { lz: 'taken' } | { lz: 'leave' } | { lz: 'touched' };
+export type AppToSim = { lz: 'ready' } | { lz: 'taken' } | { lz: 'leave' } | { lz: 'touched' } | { lz: 'mini'; open: boolean };
 
 const PARAM = 'simfeed';
 /** Set by the single-file build, whose frame has no address. */
@@ -96,6 +108,9 @@ export function prepare() {
 export interface AppHooks {
   state: { panels: PanelState[] };
   visiblePanels(): number[];
+  // boot.ts imports this file on every page, before the app and its renderer.
+  // Keep the panel implementation behind the main application's lazy import.
+  contentRect: typeof contentRect;
   measureControls: HTMLElement;
   addSource(kind: SourceKind, name?: string, url?: string, settings?: Partial<SourceSettings>): Source;
   setLayout(key: string): void;
@@ -117,15 +132,79 @@ export function attach(app: AppHooks) {
     if (i !== undefined) app.execute({ cmd: 'panel.scope', panel: i + 1, scope } as Command);
   };
   const labels = { 'wf-luma': t('shlap.wfm'), parade: t('shlap.parade'), vector: t('shlap.vector'), hist: t('shlap.hist') };
-  app.measureControls.replaceChildren(...LAPTOP_MEASURE_SCOPES.map(scope => button(labels[scope], () => measure(scope), { small: true, attrs: { 'data-measure': scope } })));
+  const measureButtons = new Map(LAPTOP_MEASURE_SCOPES.map(scope => [scope, button(labels[scope], () => {measure(scope); updateGuide();}, { small: true, attrs: { 'data-measure': scope } })]));
+  const guideText = document.createElement('span'); guideText.className = 'sim-guide-text'; guideText.setAttribute('role','status'); guideText.hidden = true;
+  const skip = button(t('shlap.guideSkip'), () => { skipped = guide?.id; updateGuide(); }, { small: true, attrs: { 'data-guide-skip':'' } }); skip.hidden=true;
+  app.measureControls.replaceChildren(...measureButtons.values(), guideText, skip);
+  let guide: LaptopGuide | null = null, skipped: number | undefined;
+  const outline = document.createElement('div'); outline.className='sim-roi-target'; outline.setAttribute('aria-hidden','true');
+  const normalized = (s:string) => s.replace(/\s/g,'').toUpperCase();
+  function updateGuide() {
+    const active = guide && skipped !== guide.id ? guide : null;
+    const needScope=active && normalized(src.name)===normalized(active.cam) && app.state.panels[laptopMeasurementPanel(app.state.panels, app.visiblePanels()) ?? -1]?.scope !== active.scope;
+    for (const [id,b] of measureButtons) b.classList.toggle('sim-guide-active',!!needScope && id===active?.scope);
+    guideText.hidden = skip.hidden = !active; if (!active) { outline.remove(); return; }
+    let label:string, needsOutline=false;
+    if (normalized(src.name) !== normalized(active.cam)) label=t('shlap.guideSource',{cam:active.cam});
+    else if (needScope) {
+      label=t('shlap.guideScope',{scope:labels[active.scope]});
+    } else if (!active.roi) label=t('shlap.guideWait');
+    else if (roiMatches(src.roi,active.roi,src.width,src.height)) label=t('shlap.guideDone');
+    else {
+      label=t('shlap.guideRoi');
+      const idx=app.visiblePanels().find(i=>app.state.panels[i]?.scope==='picture');
+      const body=idx===undefined?null:document.querySelector<HTMLElement>(`.panel[data-panel="${idx}"] .body`);
+      if(body && idx!==undefined && src.width && src.height) {
+        const box=app.contentRect(app.state.panels[idx],body.clientWidth,body.clientHeight,src.width/src.height), r=active.roi;
+        needsOutline=true;Object.assign(outline.style,{left:`${box.x+r[0]*box.w}px`,top:`${box.y+r[1]*box.h}px`,width:`${(r[2]-r[0])*box.w}px`,height:`${(r[3]-r[1])*box.h}px`});if(outline.parentElement!==body)body.append(outline);
+      }
+    }
+    if(!needsOutline)outline.remove();
+    if(guideText.textContent!==label) guideText.textContent=label;
+  }
+  // Only here, inside the laptop, the normal simulator command is an Easter
+  // egg. Capture menu and direct buttons before they can spawn a new window.
+  let allowed = false, mini: Modal | null = null;
+  function closeMini() {
+    if (!mini) return;
+    const current = mini;
+    mini = null;
+    current.close();
+    tell({ lz: 'mini', open: false });
+  }
+  window.addEventListener('click', e => {
+    if (!(e.target instanceof Element) || !e.target.closest('#simulator-btn, #simulator-side, [data-cmd="simulator"]')) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (mini) return;
+    document.querySelectorAll<HTMLElement>('#menubar [popover]:popover-open').forEach(p => p.hidePopover());
+    const back = button(t('shlap.miniBack'), () => closeMini(), { variant: 'primary', attrs: { 'data-mini-back': '' } });
+    const dialog = modal({
+      id: 'sim-mini', title: t('shlap.miniTitle'), size: allowed ? 'lg' : 'md',
+      body: [allowed ? t('shlap.loading') : t('shlap.miniFree')], actions: [back],
+      onClose: () => { if (mini === dialog) closeMini(); }, removeOnClose: true,
+    });
+    mini = dialog;
+    dialog.open();
+    if (!allowed) return;
+    tell({ lz: 'mini', open: true });
+    void import('./simMini').then(({ mountMini }) => {
+      if (mini === dialog && dialog.dlg.open && allowed) mountMini(dialog);
+    }).catch(() => { if (mini === dialog) dialog.setBody(t('shlap.miniUnavailable')); });
+  }, true);
+  window.addEventListener('blur', closeMini);
+  window.addEventListener('pagehide', closeMini);
   window.addEventListener('message', (e: MessageEvent<SimToApp>) => {
     if (e.source !== host || !e.data || typeof e.data !== 'object') return;
     const m = e.data;
-    if (m.lz === 'frame') {
+    if (m.lz === 'practice') {
+      allowed = m.allowed === true && host === window.top;
+      if (!allowed) closeMini();
+    } else if (m.lz === 'frame') {
       if (!(m.buf instanceof ArrayBuffer) || m.buf.byteLength !== m.w * m.h * 4) return;
       if (size !== `${m.w}×${m.h}`) { size = `${m.w}×${m.h}`; src.pushInfo({ width: m.w, height: m.h, sourceWidth: m.w, sourceHeight: m.h, depth: 8, fps: 25, codec: 'SDI', matrix: 'bt709', primaries: 'bt709', transfer: 'bt709' }); }
       if (name !== m.name) { name = src.name = m.name; app.refresh(); }
       src.pushFrame(m.buf);
+      if (guide) updateGuide();
       tell({ lz: 'taken' });
     } else if (m.lz === 'view') {
       const list: ScopeType[] = ['picture', ...m.scopes.filter((s) => s !== 'picture')].slice(0, 4) as ScopeType[];
@@ -134,13 +213,17 @@ export function attach(app: AppHooks) {
       src.roi = m.roi && src.width ? [m.roi[0] * src.width, m.roi[1] * src.height, m.roi[2] * src.width, m.roi[3] * src.height].map(Math.round) as [number, number, number, number] : null;
       app.setLayout(list.length < 3 ? 'l2' : 'l4');
       app.refresh();
-    } else if (m.lz === 'measure' && LAPTOP_MEASURE_SCOPES.includes(m.scope)) {
-      measure(m.scope);
+    } else if(m.lz==='guide') { guide=m.guide; updateGuide(); } else if (m.lz === 'measure' && LAPTOP_MEASURE_SCOPES.includes(m.scope)) {
+      measure(m.scope); updateGuide();
     } else if (m.lz === 'command') { const c = validateCommand(m.command); if (c.ok) try { app.execute(c.command); } catch (err) { console.warn('simulator command', err); } }
   });
   // Escape closes what is open in the app first; with nothing open the player gets up
-  window.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open], [popover]:popover-open')) tell({ lz: 'leave' }); }, true);
-  window.addEventListener('pointerdown', () => tell({ lz: 'touched' }), true);
+  window.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (mini || e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); closeMini(); }
+    else if (!document.querySelector('dialog[open], [popover]:popover-open')) tell({ lz: 'leave' });
+  }, true);
+  window.addEventListener('pointerdown', () => { if (!mini) tell({ lz: 'touched' }); }, true);
   tell({ lz: 'ready' });
   return src;
 }

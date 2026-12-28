@@ -3,6 +3,17 @@ import type en from '../en/shmis';
 import type { Translation } from '../types';
 
 export default {
+  'shmis.review.wait': 'Noch kein frischer Messwert. Quelle und Tafel prüfen und kurz warten.',
+  'shmis.review.done': 'Diese Aufgabe ist abgeschlossen.',
+  'shmis.review.live': 'Live-Produktion läuft – Bildqualität aktuell {share} %. Das endgültige Ergebnis kommt nach Sendeschluss.',
+  'shmis.review.hold': 'Messwerte und Bedingungen stimmen. Kurz stabil halten; der nächste Schritt folgt automatisch.',
+  'shmis.review.notYet': 'Noch nicht im Ziel',
+  'shmis.review.white': 'Weiß',
+  'shmis.review.black': 'Schwarz',
+  'shmis.review.down': '{control} um kleine Schritte absenken (Δ {delta} Prozentpunkte zu G)',
+  'shmis.review.up': '{control} um kleine Schritte anheben (Δ {delta} Prozentpunkte zu G)',
+  'shmis.review.irisOpen': 'Blende vorsichtig öffnen.',
+  'shmis.review.irisClose': 'Blende vorsichtig schließen.',
   'shmis.noPicture': 'kein Bild',
   'shmis.white': 'Weiß {is} → {to}',
   'shmis.black': 'Schwarz {is} % → {to} %',

@@ -8,30 +8,35 @@ import { CREW_AT, ROOMS, type Block, type MissionCard, type MissionEvent, type O
 
 const k = (s: string, p?: Record<string, string | number>) => t(`shplay.${s}` as Key, p);
 type End = Extract<MissionEvent, { kind: 'end' }>;
-export interface HudActions { start(id: string): void; go(): void; resume(): void; menu(): void; hint(): void; place(id: StationId): void; stand(): void; use(): void; laptopMove(dir: number): void; laptopTogether(): void; resetLook(): void; who(f: boolean): void; mute(on: boolean): void; flat(): void }
+export interface HudActions { start(id: string): void; go(): void; resume(): void; menu(): void; hint(): void; review(): void; place(id: StationId): void; stand(): void; use(): void; laptopMove(dir: number): void; laptopTogether(): void; resetLook(): void; who(f: boolean): void; mute(on: boolean): void; flat(): void }
 export interface Hud {
   readonly el: HTMLElement; readonly laptopGrip: HTMLButtonElement; readonly open: 'menu' | 'brief' | 'pause' | 'end' | null;
   menu(cards: readonly MissionCard[], female: boolean, muted: boolean, credit?: string): void; brief(c: MissionCard): void; pause(title: string): void; end(e: End, title: string, next: boolean): void; close(): void; confirm(): void;
-  objectives(title: string, list: readonly Objective[]): void; live(clock: number | null, audience: number | null): void; say(who: string, text: string, urgent?: boolean): void; prompt(key: string, text: string | null): void; tip(text: string | null, x?: number, y?: number, panelLabel?: boolean): void;
+  feedback(text: string, ok: boolean): void; objectives(title: string, list: readonly Objective[]): void; live(clock: number | null, audience: number | null): void; say(who: string, text: string, urgent?: boolean): void; prompt(key: string, text: string | null): void; tip(text: string | null, x?: number, y?: number, panelLabel?: boolean): void;
   aim(on: boolean): void; mark(p: { x: number; y: number; m: number } | null): void; map(x: number, z: number, yaw: number, blocks: readonly Block[], goal: readonly [number, number] | null): void; toast(text: string): void; seated(at: StationId | null): void; laptopLayout(x: number, together: boolean): void; gripAt(x: number, y: number, show: boolean): void; looked(on: boolean): void; loading(share: number | null): void;
 }
 const stars = (n: number, big = false) => h('div', { class: big ? 'rate big' : 'rate', role: 'img', 'aria-label': t('shsim.starsLabel', { n }) }, [1, 2, 3].map((i) => h('i', { class: i <= n ? 'on' : '' }, '★')));
 
 export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: HudActions, appUrl: string): Hud {
-  const gTitle = h('small', null), gText = h('b', null), gVal = h('div', { class: 'val' }), gBar = h('i', null), gDots = h('div', { class: 'dots', 'aria-hidden': 'true' }), goal = h('div', { class: 'quest shadow', role: 'status' }, gTitle, gText, gVal, h('div', { class: 'bar' }, gBar), gDots);
+  const gTitle = h('small', null), gText = h('b', null), gVal = h('div', { class: 'val' }), gBar = h('i', null), gDots = h('div', { class: 'dots', 'aria-hidden': 'true' });
+  const review = h('button', { type: 'button', class: 'quest-check', 'aria-keyshortcuts': 'P', title: 'P', onclick: () => on.review() }, k('review'));
+  let hideFeedback = 0;
+  const feedback = h('div', { class: 'quest-feedback', role: 'status', hidden: true });
+  const goal = h('div', { class: 'quest shadow' }, h('div', { class: 'quest-current' }, gTitle, gText, gVal, h('div', { class: 'bar' }, gBar), gDots), review, feedback);
   const clock = h('span', null), aud = h('i', null), show = h('div', { class: 'show shadow', hidden: true }, h('div', { class: 'onair' }, k('air'), clock), h('div', { class: 'aud' }, k('audience'), h('div', { class: 'bar' }, aud)));
   const sayWho = h('b', null), sayText = h('span', null), say = h('div', { class: 'say shadow', role: 'status' }, sayWho, ' ', sayText), actKey = h('kbd', null), actText = h('span', null), act = h('div', { class: 'act' }, actKey, actText);
   const cross = h('div', { class: 'cross' }), tip = h('div', { class: 'ttip' }), markM = h('span', { class: 'shadow' }), mark = h('div', { class: 'mark' }, h('i', null), markM), map = h('canvas', { class: 'map', width: 352, height: 256, 'aria-hidden': 'true' }), toast = h('div', { class: 'toast shadow' });
   const placeIds: StationId[] = ['shading', 'rcp', 'router', 'laptop'], places = h('div', { class: 'places', hidden: true }), touch = h('div', { class: 'touch' }, h('button', { type: 'button', onclick: () => on.use() }, k('use')), h('button', { type: 'button', onclick: () => on.hint() }, k('hint')));
   const lapLeft = h('button', { type: 'button', 'aria-label': k('lapLeft'), title: k('lapLeft'), onclick: () => on.laptopMove(-1) }, '←');
+  const lapReset = h('button', { type: 'button', 'aria-label': k('lapReset'), title: k('lapReset'), onclick: () => on.laptopMove(0) }, '↺');
   const lapRight = h('button', { type: 'button', 'aria-label': k('lapRight'), title: k('lapRight'), onclick: () => on.laptopMove(1) }, '→');
   const lapTogether = h('button', { type: 'button', 'data-laptop-together': '', 'aria-pressed': 'false', onclick: () => on.laptopTogether() }, k('lapTogether'));
-  const lapLayout = h('div', { class: 'lap-layout', hidden: true, role: 'group', 'aria-label': k('lapMove') }, h('span', null, k('lapMove')), lapLeft, lapRight, lapTogether);
+  const lapLayout = h('div', { class: 'lap-layout', hidden: true, role: 'group', 'aria-label': k('lapMove') }, h('span', null, k('lapMove')), lapLeft, lapRight, lapReset, lapTogether);
   const laptopGrip = h('button', { type: 'button', class: 'lap-grip', hidden: true, 'aria-label': k('lapGrip'), title: k('lapGrip') }, '↔') as HTMLButtonElement;
   const resetLook = h('button', { type: 'button', class: 'look-reset', hidden: true, onclick: () => on.resetLook() }, k('lookReset'));
   const lookHint = h('small', { class: 'look-hint', hidden: true }, k('lookHint'));
   const sheet = h('div', { class: 'sheet', hidden: true, role: 'dialog', 'aria-modal': 'true' }), inner = h('div', { class: 'in' }), load = h('div', { class: 'load', role: 'status' }, k('loading')); sheet.append(inner);
-  const el = h('div', { class: 'g3 menu' }, layer, canvas, h('div', { class: 'hud' }, goal, show, mark, cross, map, say, act, tip, toast, h('div', { class: 'desk-tools', tabindex: '-1' }, places, lapLayout), laptopGrip, resetLook, lookHint, touch), sheet, load);
+  const el = h('div', { class: 'g3 menu' }, layer, canvas, h('div', { class: 'hud' }, show, mark, cross, map, say, act, tip, toast, h('div', { class: 'desk-tools', tabindex: '-1' }, places, lapLayout), laptopGrip, resetLook, lookHint, touch, goal), sheet, load);
   let open: Hud['open'] = null, sayTimer = 0, toastTimer = 0, objKey = '', main: HTMLElement | null = null; const mc = map.getContext('2d')!;
   const btn = (text: string, f: () => void, cls = '') => h('button', { type: 'button', class: `btn2 ${cls}`, onclick: f }, text);
   function screen(name: NonNullable<Hud['open']>, title: string, ...kids: (Node | null)[]) { open = name; sheet.hidden = false; sheet.setAttribute('aria-label', title); inner.replaceChildren(...kids.filter((x): x is Node => !!x)); el.classList.add('menu'); main = inner.querySelector('.main, .next'); main?.focus({ preventScroll: true }); }
@@ -41,7 +46,8 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
     el, laptopGrip, get open() { return open; },
     menu(cards, female, muted, credit) {
       const nxt = cards.find((c) => !c.locked && !c.stars)?.id;
-      screen('menu', k('title'), h('h1', null, k('title')), h('div', { class: 'cards' }, cards.map((c) => h('button', { type: 'button', class: c.id === nxt ? 'next' : '', disabled: c.locked, 'data-mission': c.id, onclick: () => on.start(c.id) }, h('span', null, `${c.no}  ${c.title}`), stars(c.stars))), h('button', { type: 'button', 'data-mission': 'free', onclick: () => on.start('free') }, h('span', null, k('free')))),
+      screen('menu', k('title'), h('h1', null, k('title')), h('div', { class: 'cards' }, cards.map((c) => h('button', { type: 'button', class: c.id === nxt ? 'next' : '', disabled: c.locked, 'data-mission': c.id, onclick: () => on.start(c.id) }, h('span', null, `${c.no}  ${c.title}`), stars(c.stars))), h('button', { type: 'button', 'data-mission': 'free', onclick: () => on.start('free') }, h('span', null, k('free'))),
+          h('button', { type: 'button', 'data-mission': 'hall', onclick: () => on.start('hall') }, h('span', null, k('hall.start')))),
         h('div', { class: 'row' }, btn(k(female ? 'she' : 'he'), () => on.who(!female)), btn(k(muted ? 'soundOn' : 'soundOff'), () => on.mute(!muted)), ...LANGS.filter((l) => l !== lang()).map((l) => btn(LANG_NAMES[l], () => setLangPref(l as Lang))), btn(k('flat'), () => on.flat()), h('a', { class: 'btn2', href: appUrl }, 'LZ Scopes')), credit ? h('div', { class: 'credit' }, k('credit', { credit })) : null);
     },
     brief(c) { screen('brief', c.title, h('h2', null, c.title), h('p', null, c.brief), h('div', { class: 'row' }, btn(k('go'), () => on.go(), 'main'), btn(k('back'), () => on.menu())), c.no === 1 ? keys() : null); },
@@ -52,9 +58,14 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
     },
     close() { open = null; sheet.hidden = true; el.classList.remove('menu'); main = null; canvas.focus({ preventScroll: true }); },
     confirm() { (inner.contains(document.activeElement) ? (document.activeElement as HTMLElement) : main)?.click(); },
+    feedback(text, ok) {
+      clearTimeout(hideFeedback);
+      hideFeedback = window.setTimeout(() => { feedback.hidden = true; }, 12000);
+      feedback.hidden = !text; feedback.classList.toggle('ok', ok); if (feedback.textContent !== text) feedback.textContent = text; },
     objectives(title, list) {
+      goal.hidden = !list.length;
       const i = list.findIndex((o) => !o.done), o = list[i] ?? list[list.length - 1]; if (!o) return; const key = `${title}${o.id}${o.text}${i}`;
-      if (key !== objKey) { objKey = key; gTitle.textContent = title; gText.textContent = o.text; gDots.replaceChildren(...(list.length > 1 ? list.map((_, n) => h('i', { class: n < i || i < 0 ? 'on' : n === i ? 'now' : '' })) : [])); }
+      if (key !== objKey) { objKey = key; feedback.hidden = true; feedback.textContent = ''; gTitle.textContent = title; gText.textContent = o.text; gDots.replaceChildren(...(list.length > 1 ? list.map((_, n) => h('i', { class: n < i || i < 0 ? 'on' : n === i ? 'now' : '' })) : [])); }
       if (gVal.textContent !== (o.detail ?? '')) gVal.textContent = o.detail ?? ''; gBar.style.width = `${Math.round(o.progress * 100)}%`; gBar.classList.toggle('ok', o.progress >= 1);
     },
     live(c, a) { show.hidden = c === null; if (c === null) return; clock.textContent = `${Math.floor(c / 60)}:${String(Math.floor(c % 60)).padStart(2, '0')}`; aud.style.width = `${Math.round((a ?? 0) * 100)}%`; aud.style.background = (a ?? 0) > 0.8 ? '#4fd06d' : (a ?? 0) > 0.55 ? '#ffc46b' : '#ff6a50'; },
@@ -72,7 +83,7 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
     },
     toast(text) { toast.textContent = text; toast.classList.add('on'); clearTimeout(toastTimer); toastTimer = window.setTimeout(() => toast.classList.remove('on'), 1500); },
     seated(at) { el.classList.toggle('seated', !!at); el.classList.toggle('at-laptop', at === 'laptop'); el.classList.toggle('rcp-dock', at === 'shading' || at === 'rcp'); places.hidden = !at; el.classList.toggle('can-place-laptop', canMoveLaptop(at)); lapLayout.hidden = !canMoveLaptop(at); lookHint.hidden = !at; resetLook.hidden = true; if (!at) laptopGrip.hidden = true; if (at) places.replaceChildren(...(placeIds.includes(at) ? placeIds.map((p) => h('button', { type: 'button', 'aria-pressed': String(p === at), onclick: () => on.place(p) }, k(`p.${p}`))) : []), h('button', { type: 'button', onclick: () => on.stand() }, k('stand'))); },
-    laptopLayout(x, together) { (lapLeft as HTMLButtonElement).disabled = x <= LAPTOP_MIN_X; (lapRight as HTMLButtonElement).disabled = x >= LAPTOP_MAX_X; lapTogether.setAttribute('aria-pressed', String(together)); },
+    laptopLayout(x, together) { el.classList.toggle('lap-together', together); (lapLeft as HTMLButtonElement).disabled = x <= LAPTOP_MIN_X; (lapRight as HTMLButtonElement).disabled = x >= LAPTOP_MAX_X; lapTogether.setAttribute('aria-pressed', String(together)); },
     gripAt(x, y, show) { laptopGrip.hidden = !show; if (show) laptopGrip.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`; },
     looked(on) { resetLook.hidden = !on; },
     loading(s) { load.classList.toggle('off', s === null); if (s !== null) load.textContent = `${k('loading')} ${Math.round(s * 100)} %`; },

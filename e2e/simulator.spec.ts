@@ -229,7 +229,7 @@ test.describe.configure({ timeout: 300_000 });
 
 type Station = 'shading' | 'mixer' | 'router' | 'laptop' | 'wall';
 interface Game {
-  s: { mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number; masterBlack: number } }> };
+  s: { studio: { chart: string; pattern?: string; mounted?: string }; mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number; masterBlack: number } }> };
   cam: { position: { clone(): Point; toArray(): number[] }; quaternion: { toArray(): number[] } };
   laptop: { root: { position: { x:number; y:number; z:number } } };
   regie: { screens: { shading: { position: { clone(): WorldPoint }; localToWorld(p: WorldPoint): WorldPoint } } };
@@ -252,13 +252,21 @@ async function play(page: Page, mission: string, address = `${base}simulator.htm
 }
 /** Waits until the camera stands. */
 async function calm(page: Page) {
-  let last = '';
-  await expect.poll(async () => {
-    const now = await page.evaluate(() => new Promise<string>((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
-      const c = window.game!.cam; done([...c.position.toArray(), ...c.quaternion.toArray()].map((v) => v.toFixed(2)).join());
-    }))));
-    const same = now === last; last = now; return same;
-  }).toBe(true);
+  // Compare two rendered poses two frames apart in the same animation loop.
+  // Polling over the protocol costs several extra frames on software renderers.
+  await page.evaluate(() => new Promise<void>((done, reject) => {
+    const poses: string[] = [];
+    const deadline = performance.now() + 90_000;
+    function observe() {
+      const c = window.game!.cam;
+      const pose = [...c.position.toArray(), ...c.quaternion.toArray()].map(v => v.toFixed(2)).join();
+      if (poses.length === 2 && poses.shift() === pose && poses[0] === pose) return done();
+      if (performance.now() > deadline) return reject(new Error('Camera pose did not settle'));
+      poses.push(pose);
+      requestAnimationFrame(observe);
+    }
+    requestAnimationFrame(observe);
+  }));
 }
 async function sit(page: Page, place: Station) { await page.evaluate((id) => window.game!.sit(id), place); await calm(page); }
 /** Points at a key of a device. The head follows the mouse a little, so the aim is taken more than once. */
@@ -326,6 +334,8 @@ test('Spiel: rechter Multiviewer zeigt echte PVW/PGM-Bilder, Kamera- und Lyrics-
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' }), page = await ctx.newPage(), errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   await play(page, 'mixer'); await sit(page, 'mixer');
+  // Four physical mixer key presses each require three camera settling passes.
+  test.setTimeout(720_000);
   // Read actual composed WebGL wall texture (960×540, top-down), not just the mixer state.
   const colors = () => page.evaluate(async () => {
     const feeds = (window.game! as unknown as { feeds: { read(id: string): Promise<Uint8Array> } }).feeds, d = await feeds.read('multi2');
@@ -689,7 +699,8 @@ test('Laptop can move physically on desk and show the actual picture monitor bes
   await state(page,g=>g.laptop.root.position.x).toBe(68);await expect(left).toBeDisabled();
   for(let n=0;n<4;n++)await right.click(); await calm(page);
   await state(page,g=>g.laptop.root.position.x).toBe(100);await expect(right).toBeDisabled();
-  await left.click();await left.click();await calm(page);
+  await page.getByRole('button',{name:'Laptop zurücksetzen'}).click();await calm(page);
+  await state(page,g=>g.laptop.root.position.x).toBe(84);
   const together=page.getByRole('button',{name:'Bild + Scopes'});
   await together.click();await calm(page);await expect(together).toHaveAttribute('aria-pressed','true');
   const bounds=await page.evaluate(()=>{
@@ -752,4 +763,183 @@ test('Seated head-look and physical laptop grip keep the Scopes iframe interacti
   const app=page.frames().find(f=>f.url().includes('index.html'))!;
   await expect(app.locator('[data-scope="hist"] .plead select').first()).toBeVisible();
   expect(errors).toEqual([]);await ctx.close();
+});
+
+
+test('Mission: Check gives concrete real RGB feedback without applying a correction', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1440,height:900},locale:'de-DE'}), page=await ctx.newPage();
+  const errors:string[]=[]; page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'white'); await sit(page,'shading');
+  const values=page.locator('.quest .val'); await expect(values).toContainText(/R [0-9.]+\s+G [0-9.]+\s+B [0-9.]+/);
+  const before=await page.evaluate(()=>JSON.stringify(window.game!.s.ccu));
+  await page.getByRole('button',{name:'Prüfen',exact:true}).click();
+  const feedback=page.locator('.quest-feedback'); await expect(feedback).toBeVisible(); await expect(feedback).toContainText('Noch nicht im Ziel');
+  await expect(feedback).toContainText(/Weiß R.*absenken/); await expect(feedback).toContainText(/Weiß B.*anheben/);
+  expect(await page.evaluate(()=>JSON.stringify(window.game!.s.ccu))).toBe(before);
+  await page.screenshot({path:join(SHOTS,'game-mission-review.png')});
+  expect(errors).toEqual([]);await ctx.close();
+});
+
+test('Mission: carry the chart to its red floor tape and set it down using E', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1200,height:800},locale:'de-DE'}), page=await ctx.newPage();
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'lineup');
+  const chartState=()=>page.evaluate(()=>{const g=window.game! as unknown as {s:{studio:{chart:string}};studio:{root:{getObjectByName(n:string):{visible:boolean;layers:{mask:number}}}}};const m=g.studio.root.getObjectByName('chart-floor-mark'),h=g.studio.root.getObjectByName('chart-home-mark');return {chart:g.s.studio.chart,marks:[m.visible,h.visible],layers:[m.layers.mask,h.layers.mask]};});
+  await expect.poll(chartState).toEqual({chart:'home',marks:[false,false],layers:[1,1]});
+  await page.evaluate(()=>window.game!.put(1420,266,0)); await page.keyboard.press('e');
+  await expect.poll(chartState).toEqual({chart:'carried',marks:[true,true],layers:[1,1]});
+  await page.evaluate(()=>window.game!.put(1005,-278,0));
+  await expect(page.locator('.g3 .act.on')).toContainText('Tafel auf die Marke stellen');
+  await page.screenshot({path:join(SHOTS,'game-chart-tape.png')});await page.keyboard.press('e');
+  await expect.poll(chartState).toEqual({chart:'mark',marks:[false,false],layers:[1,1]});
+  expect(errors).toEqual([]);await ctx.close();
+});
+
+test('Studio LED: original abstract background animates and VT remains a separate input', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1280,height:800},locale:'de-DE'}), page=await ctx.newPage();
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'lineup'); await sit(page,'router');
+  await state(page,g=>g.s.router.out.led).toBe('studioBg');
+  const background=()=>page.evaluate(async()=>{const g=window.game! as unknown as {feeds:{read(id:string):Promise<Uint8Array>}};const d=await g.feeds.read('studioBg');let checksum=0;for(let i=0;i<d.length;i+=40)checksum=(checksum+d[i]*(i%47+1))>>>0;return checksum;});
+  const first=await background();await expect.poll(background,{timeout:30_000}).not.toBe(first);
+  await press(page,'router/out:led');await press(page,'router/in:line1');
+  await state(page,g=>g.s.router.out.led).toBe('studioBg');await press(page,'router/take');
+  await state(page,g=>g.s.router.out.led).toBe('line1');
+  await press(page,'router/in:studioBg');await press(page,'router/take');await state(page,g=>g.s.router.out.led).toBe('studioBg');
+  expect(errors).toEqual([]);await ctx.close();
+});
+
+
+test('Mission: real laptop guidance requires selecting RGB Parade and dragging the chart ROI', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1440,height:900},locale:'de-DE'}), page=await ctx.newPage();
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'white');await sit(page,'shading');await page.locator('.places button').filter({hasText:'LZ Scopes'}).click();await calm(page);
+  const app=page.frames().find(f=>f.url().includes('index.html'))!;
+  const guide=app.locator('.sim-guide-text');await expect(guide).toContainText('RGB-Parade');
+  const button=app.locator('#sim-measure [data-measure="parade"]');await expect(button).toHaveClass(/sim-guide-active/);
+  const pt=await laptopPoint(page,'#sim-measure [data-measure="parade"]');await page.mouse.click(pt.x,pt.y);
+  await expect(button).not.toHaveClass(/sim-guide-active/);await expect(guide).toContainText('Kästchen');
+  const target=app.locator('.sim-roi-target');await expect(target).toBeVisible();
+  const r=await target.evaluate(el=>{const b=el.getBoundingClientRect();return {x0:b.left,y0:b.top,x1:b.right,y1:b.bottom}});
+  const map=async(x:number,y:number)=>page.evaluate(({x,y})=>{const frame=document.querySelector<HTMLIFrameElement>('.lap-app')!;const p=new DOMPoint(x,y,0,1).matrixTransform(new DOMMatrix(getComputedStyle(frame).transform));return {x:p.x/p.w,y:p.y/p.w}},{x,y});
+  const a=await map(r.x0,r.y0),b=await map(r.x1,r.y1);
+  expect(Math.hypot(b.x-a.x,b.y-a.y)).toBeGreaterThan(5);
+  await page.mouse.move(a.x,a.y);await page.mouse.down();await page.mouse.move(b.x,b.y,{steps:4});await page.mouse.up();
+  await expect(guide).toContainText('Bereich stimmen');await expect(target).toHaveCount(0);
+  await page.screenshot({path:join(SHOTS,'game-laptop-tutorial.png')});
+  const sk=await laptopPoint(page,'[data-guide-skip]');await page.mouse.click(sk.x,sk.y);await expect(guide).toBeHidden();
+  expect(errors).toEqual([]);await ctx.close();
+});
+
+
+test('Together view: true RCP drag and real Scopes click without changing seats', async ({ browser }) => {
+  const ctx=await browser.newContext({viewport:{width:1440,height:900},locale:'de-DE'}), page=await ctx.newPage();
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await play(page,'first');await sit(page,'shading');await page.getByRole('button',{name:'Bild + Scopes'}).click();await calm(page);
+  await state(page,g=>g.player.station).toBe('laptop');
+  const before=await page.evaluate(()=>window.game!.s.ccu.cam4.controls.iris), other=await otherCameras(page);
+  await rcpPull(page,'rcp/iris:cam4',-40);await state(page,g=>g.s.ccu.cam4.controls.iris).toBeGreaterThan(before);
+  expect(await otherCameras(page)).toBe(other);await state(page,g=>g.player.station).toBe('laptop');
+  const app=page.frames().find(f=>f.url().includes('index.html'))!;
+  const hist=await laptopPoint(page,'#sim-measure [data-measure="hist"]');
+  expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.tagName,hist)).toBe('IFRAME'); await page.mouse.click(hist.x,hist.y);
+  await expect(app.locator('[data-scope="hist"] .plead select').first()).toBeVisible();await state(page,g=>g.player.station).toBe('laptop');
+  await page.screenshot({path:join(SHOTS,'game-together-interactive.png')});expect(errors).toEqual([]);await ctx.close();
+});
+
+test('Free practice: take a grey card, exchange at the stand and return the colour chart', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 720 } });
+  const page = await ctx.newPage();
+  await page.goto(`${base}simulator.html?view=3d&probe`);
+  await page.waitForFunction(() => !!window.game, null, { timeout: 150_000 });
+  await page.evaluate(() => { window.game!.begin('free'); window.game!.stand(); });
+  await calm(page);
+  async function useAt(x: number, z: number) {
+    await page.evaluate(([x, z]) => window.game!.put(x, z, 0), [x, z]);
+    await page.keyboard.press('e');
+    return page.evaluate(() => {
+      const s = window.game!.s.studio;
+      return [s.chart, s.pattern, s.mounted ?? null];
+    });
+  }
+  expect(await useAt(1346, 292)).toEqual(['carried', 'grey', 'colour']);
+  expect(await useAt(1005, -278)).toEqual(['carried', 'colour', 'grey']);
+  expect(await useAt(1420, 285)).toEqual(['mark', 'grey', null]);
+  await ctx.close();
+});
+
+test('Concert hall: walk out and back, switch all four sources and cut to a live camera', async ({ browser }) => {
+  // The simulator caps each movement tick at 100 ms. Software WebGL can
+  // take several seconds per frame, especially when both rooms are visible.
+  test.setTimeout(540_000);
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
+  const page = await ctx.newPage(), errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(`${base}simulator.html?view=3d&probe`);
+  await page.waitForFunction(() => !!window.game, null, { timeout: 150_000 });
+  await expect(page.locator('[data-mission="hall"]')).toBeVisible();
+  await page.locator('[data-mission="free"]').click();
+  const production = page.locator('[data-production]');
+  await expect(production).toHaveAttribute('data-production', 'studio');
+  const pictures = () => page.evaluate(async () => {
+    const { feeds } = window.game! as unknown as { feeds: { read(id: string): Promise<Uint8Array> } };
+    const result: number[][] = [];
+    for (const id of ['cam1', 'cam2', 'cam3', 'cam4', 'multi2']) {
+      const frame = await feeds.read(id), samples: number[] = [];
+      for (let i = 0; i < frame.length; i += 1612) samples.push(frame[i], frame[i + 1], frame[i + 2]);
+      result.push(samples);
+    }
+    return result;
+  });
+  await calm(page);
+  const studio = await pictures(), original = await page.evaluate(() => window.game!.s.mixer.pgm);
+  await page.keyboard.press('e');
+  const face = (angle: number) => page.evaluate(a => {
+    const g = window.game!;
+    g.put(g.player.w.x, g.player.w.z, a);
+  }, angle);
+  await face(Math.PI / 2);
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('w');
+  await page.waitForFunction(() => window.game!.player.w.x < -780, null, { timeout: 180_000 });
+  await page.keyboard.up('w');
+  await page.keyboard.up('Shift');
+  await expect(production).toHaveAttribute('data-production', 'hall');
+  await face(.65);
+  await calm(page);
+  await page.screenshot({ path: join(SHOTS, 'game-hall.png') });
+  const hall = await pictures();
+  for (const [i, values] of hall.entries()) {
+    expect(Math.max(...values) - Math.min(...values)).toBeGreaterThan(35);
+    const difference = values.reduce((n, v, j) => n + Math.abs(v - studio[i][j]), 0) / values.length;
+    expect(difference, 'separate feed ' + i).toBeGreaterThan(4);
+  }
+  await face(Math.PI / 2);
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('s');
+  await page.waitForFunction(() => window.game!.player.w.x > -250, null, { timeout: 180_000 });
+  await page.keyboard.up('s');
+  await page.keyboard.up('Shift');
+  await expect(production).toHaveAttribute('data-production', 'hall');
+  await sit(page, 'mixer');
+  await page.keyboard.press('3');
+  await state(page, g => g.s.mixer.pvw).toBe('cam3');
+  await page.keyboard.press('Space');
+  await state(page, g => g.s.mixer.pgm).toBe('cam3');
+  await expect.poll(() => page.evaluate(() => {
+    const { venue } = window.game! as unknown as { venue: { cameras: { rigs: { cam3: { tally: { material: { color: { r: number } } } } } } } };
+    return venue.cameras.rigs.cam3.tally.material.color.r;
+  })).toBeGreaterThan(1);
+  await page.keyboard.press('b');
+  await expect(production).toHaveAttribute('data-production', 'studio');
+  await state(page, g => g.s.mixer.pgm).toBe(original);
+  await production.click();
+  await state(page, g => g.s.mixer.pgm).toBe('cam3');
+  await page.evaluate(() => window.game!.begin('first'));
+  await page.locator('.g3 .btn2.main').click();
+  await page.keyboard.press('b');
+  await expect(production).toBeHidden();
+  await expect(production).toHaveAttribute('data-production', 'studio');
+  expect(errors).toEqual([]);
+  await ctx.close();
 });

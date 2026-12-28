@@ -3,6 +3,17 @@
 import type { Messages } from '../types';
 
 export default {
+  'shmis.review.wait': 'No fresh reading yet. Check the source and chart, then wait briefly.',
+  'shmis.review.done': 'This task is complete.',
+  'shmis.review.live': 'Live production in progress – current picture quality {share} %. The final result follows after sign-off.',
+  'shmis.review.hold': 'The readings and conditions are correct. Hold them steady; the next step follows automatically.',
+  'shmis.review.notYet': 'Not in target yet',
+  'shmis.review.white': 'White',
+  'shmis.review.black': 'Black',
+  'shmis.review.down': 'Lower {control} in small steps (Δ {delta} percentage points from G)',
+  'shmis.review.up': 'Raise {control} in small steps (Δ {delta} percentage points from G)',
+  'shmis.review.irisOpen': 'Open the iris carefully.',
+  'shmis.review.irisClose': 'Close the iris carefully.',
   'shmis.noPicture': 'no picture',
   'shmis.white': 'White {is} → {to}',
   'shmis.black': 'Black {is} % → {to} %',

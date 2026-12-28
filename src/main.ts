@@ -2373,6 +2373,9 @@ let hudUntil = 0;
 
 /** A hand-drawn rectangle around a face: ask once whether that face should be tracked. */
 async function offerFaceTracking(s: Source, body: HTMLElement) {
+  // The simulator uses an exact chart rectangle, not face detection; its single-file laptop
+  // deliberately has no external model/wasm fetch route. Keep real ROI and normal-app face tools.
+  if (inSimulator()) return;
   const rect = s.roi;
   if (!rect) return;
   let face: [number, number, number, number] | null = null;
@@ -4323,7 +4326,7 @@ watchDevices(() => bridgeUrl().replace(/^ws/, 'http'), () => sources.map((x) => 
 requestAnimationFrame(frame);
 // Control API: the bridge forwards Companion/HTTP commands to this window.
 // On the laptop of the shading simulator the game takes that place (src/simFeed.ts).
-if (inSimulator()) attachSimulator({ state, visiblePanels: () => dock.openIdx(), measureControls: $('#sim-measure'), addSource, setLayout, execute, refresh: () => { renderSources(); renderPanels(); refreshHeads(); needClear = true; } });
+if (inSimulator()) attachSimulator({ state, contentRect, visiblePanels: () => dock.openIdx(), measureControls: $('#sim-measure'), addSource, setLayout, execute, refresh: () => { renderSources(); renderPanels(); refreshHeads(); needClear = true; } });
 else connectRemote(bridgeUrl, execute, controlState);
 // Auto-connect saved network sources (bridge must be running).
 sources.forEach((s) => { if (s.kind === 'stream' && s.url) s.connectStream(s.url, bridgeUrl()); });

@@ -4,12 +4,13 @@
 
 import { CanvasTexture, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, PointLight, SRGBColorSpace, SpotLight, Color, CylinderGeometry, type Object3D, type Texture } from 'three';
 import { CREW_AT, DESK, DESKS, FLOOR, ROOMS, SCREENS_AT, STATIONS, WINDOW, type Block, type GameState, type People, type Person, type RegiePart, type StationId, type V3 } from '../contract';
+import { practicals, strips } from './lighting';
 import { Kit, dice } from '../kit';
 
 const m4 = new Matrix4(), F = FLOOR, R = ROOMS.regie, P = ROOMS.passage, H = R.h;
 type FlatScreen = 'wallL' | 'wallR' | 'pvw' | 'pgm' | 'shading' | 'clock';
 export interface Regie extends RegiePart { /** the player sits down here, null = got up */ seat(at: StationId | null): void; readonly crew: Record<'director' | 'sound', Person>; readonly screens: Record<FlatScreen, Object3D> }
-export interface RegieOptions { people: People; env?: Texture | null; /** text on the sign over the wall and the door */ sign: { air: string; off: string } }
+export interface RegieOptions { people: People; studioOnAir?: () => boolean; env?: Texture | null; /** text on the sign over the wall and the door */ sign: { air: string; off: string } }
 
 /** Fronts of the machines in a rack: plates, keys, displays – drawn, not named after anybody. */
 function rackFront(seed: number): CanvasTexture {
@@ -26,9 +27,9 @@ function rackFront(seed: number): CanvasTexture {
   const t = new CanvasTexture(cv); t.colorSpace = SRGBColorSpace; t.anisotropy = 4; return t;
 }
 
-export function createRegie({ people, env = null, sign }: RegieOptions): Regie {
+export function createRegie({ people, env = null, sign, studioOnAir }: RegieOptions): Regie {
   const kit = new Kit(env, 0.4), root = kit.root, blocks: Block[] = [], bin: { dispose(): void }[] = [], block = (x0: number, x1: number, z0: number, z1: number, top: number) => blocks.push({ x: [x0, x1], z: [z0, z1], top });
-  kit.mat('carpet', 0x3b4048, 'carpet', 1); kit.mat('wall', 0x3c464d, 'plaster', 0.92); kit.mat('foam', 0x23272c, 'foam', 1); kit.mat('slat', 0x8a5e3c, 'wood', 0.6); kit.mat('slatback', 0x141210, 'plain', 1); kit.mat('ceiling', 0x202327, 'plaster', 1); kit.mat('top', 0x9c7350, 'wood', 0.42); kit.mat('desk', 0x24272b, 'plain', 0.55, 0.1);
+  kit.mat('carpet', 0x3b4048, 'carpet', 1); kit.mat('wall', 0x3c464d, 'plaster', 0.92); kit.mat('foam', 0x23272c, 'foam', 1); kit.mat('slat', 0x8a5e3c, 'wood', 0.6); kit.mat('slatback', 0x141210, 'plain', 1); kit.mat('ceiling', 0x202327, 'plaster', 1); kit.mat('top', 0x9c7350, 'wood', 0.42); kit.mat('shadingTop', 0x242a34, 'plain', 0.41, 0.14); kit.mat('desk', 0x24272b, 'plain', 0.55, 0.1);
   kit.mat('metal', 0x7d8289, 'plain', 0.35, 0.8); kit.mat('black', 0x111214, 'plain', 0.6); kit.mat('bezel', 0x17191c, 'plain', 0.35, 0.2); kit.mat('seat', 0x2c343b, 'fabric', 0.95); kit.mat('paper', 0xe9e6dc, 'plain', 0.9); kit.mat('mug', 0xc65a3c, 'plain', 0.3); kit.mat('mug2', 0x3f7f8f, 'plain', 0.3); kit.mat('cone', 0x2b2e33, 'plain', 0.8); kit.mat('frame', 0x54595f, 'plain', 0.5, 0.5); kit.mat('green', 0x47763c, 'plain', 0.8); kit.mat('pot', 0xc3bcae, 'plaster', 0.85);
   kit.glow('strip', 0xffd9ae, 1.6); kit.glow('lamp', 0xffdcb0, 2.4);
   const [X0, X1] = R.x, [Z0, Z1] = R.z, W = X1 - X0, D = Z1 - Z0, cz = (Z0 + Z1) / 2;
@@ -36,7 +37,12 @@ export function createRegie({ people, env = null, sign }: RegieOptions): Regie {
   kit.plane('carpet', W, D, m4.makeRotationX(-Math.PI / 2).setPosition(0, F, cz)).plane('carpet', P.x[1] - P.x[0], P.z[1] - P.z[0], m4.makeRotationX(-Math.PI / 2).setPosition(400, F, 250));
   kit.plane('ceiling', W, D, m4.makeRotationX(Math.PI / 2).setPosition(0, F + H, cz)).plane('ceiling', 140, 110, m4.makeRotationX(Math.PI / 2).setPosition(400, F + P.h, 250));
   // walls: front behind the monitors, back with slats, left behind the racks, right with window and door
-  kit.box('wall', W, H, 6, 0, F, Z0 - 3).box('foam', W, H - 40, 4, 0, F + 20, Z0 + 2).box('wall', W, H, 6, 0, F, Z1 + 3).box('wall', 6, H, D, X0 - 3, F, cz);
+  kit.box('wall', W, H, 6, 0, F, Z0 - 3).box('foam', W, H - 40, 4, 0, F + 20, Z0 + 2).box('wall', W, H, 6, 0, F, Z1 + 3);
+  // A second, continuously walkable exit between the racks and the sofa.
+  const [west0, west1] = ROOMS.gallery.z;
+  kit.box('wall', 6, H, west0 - Z0, X0 - 3, F, (west0 + Z0) / 2)
+    .box('wall', 6, H, Z1 - west1, X0 - 3, F, (west1 + Z1) / 2)
+    .box('wall', 6, H - ROOMS.gallery.h, west1 - west0, X0 - 3, F + ROOMS.gallery.h, (west0 + west1) / 2);
   kit.box('slatback', 420, H - 30, 2, -60, F + 14, Z1 - 1); for (let x = -268; x <= 148; x += 8) kit.box('slat', 4.4, H - 34, 4, x, F + 16, Z1 - 4);
   const east = (z0: number, z1: number, y: number, h: number, x = X1 + 3) => kit.box('wall', 6, h, z1 - z0, x, y, (z0 + z1) / 2), [w0, w1] = WINDOW.z, [y0, y1] = WINDOW.y, [d0, d1] = P.z;
   east(Z0, w0, F, H); east(w0, w1, F, y0 - F); east(w0, w1, y1, F + H - y1); east(w1, d0, F, H); east(d0, d1, F + P.h, H - P.h); east(d1, Z1, F, H);
@@ -48,7 +54,7 @@ export function createRegie({ people, env = null, sign }: RegieOptions): Regie {
   kit.box('black', 96, 212, 7, X1 + 52, F + 1, d1 - 6).bar('metal', 1.3, [X1 + 88, F + 98, d1 - 13], [X1 + 88, F + 124, d1 - 13]);
   block(X0, X1, Z0 - 10, Z0 + 12, 400); block(X0, X1, Z1 - 12, Z1 + 10, 400); block(X1 - 8, P.x[1] + 8, Z0, d0 + 4, 400); block(X1 - 8, P.x[1] + 8, d1 - 12, Z1 + 10, 400);
   // light: strips along the ceiling
-  for (const x of [-170, 170]) kit.box('black', 8, 5, 420, x, F + H - 7, 40).box('strip', 4.4, 1, 412, x, F + H - 8, 40);
+  for (const x of strips) kit.box('black', 8, 5, 420, x, F + H - 7, 40).box('strip', 4.4, 1, 412, x, F + H - 8, 40);
 
   // ---- monitor wall
   for (const n of ['wallL', 'wallR', 'pvw', 'pgm'] as const) { const s = SCREENS_AT[n]; kit.box('bezel', s.w + 4, s.h + 4, 5, s.p[0], s.p[1] - s.h / 2 - 2, s.p[2] - 3.4, { r: 0.8 }); }
@@ -57,9 +63,11 @@ export function createRegie({ people, env = null, sign }: RegieOptions): Regie {
 
   // ---- desks
   for (const [name, d] of Object.entries(DESKS)) {
-    const w = d.x[1] - d.x[0], dd = d.z[1] - d.z[0], x = (d.x[0] + d.x[1]) / 2, z = (d.z[0] + d.z[1]) / 2; kit.box('top', w, 4, dd, x, DESK - 4, z, { r: 1.2 }).box('desk', w - 8, 38, 3, x, DESK - 44, d.z[0] + 6);
+    const w = d.x[1] - d.x[0], dd = d.z[1] - d.z[0], x = (d.x[0] + d.x[1]) / 2, z = (d.z[0] + d.z[1]) / 2; kit.box(name === 'shading' ? 'shadingTop' : 'top', w, 4, dd, x, DESK - 4, z, { r: 1.2 }).box('desk', w - 8, 38, 3, x, DESK - 44, d.z[0] + 6);
     for (const s of [-1, 1]) kit.box('desk', 5, DESK - 4 - F, dd - 8, x + s * (w / 2 - 6), F, z, { r: 0.6 }); if (w > 380) for (const s of [-62, 62]) kit.box('desk', 5, DESK - 4 - F, dd - 14, s, F, z, { r: 0.6 });
-    kit.shade(w, dd, x, F, z, 0, 0.7); block(d.x[0], d.x[1], d.z[0], d.z[1], 78); void name;
+    // Thin satin edge from the original dark Blender desk; geometry and hit boxes unchanged.
+    if(name==='shading')kit.box('metal', w-4, .45, .55, x, DESK-1.6, d.z[1]-.5, {r:.15});
+    kit.shade(w, dd, x, F, z, 0, 0.7); block(d.x[0], d.x[1], d.z[0], d.z[1], 78);
   }
   // picture monitor of the shading place on its foot
   { const s = SCREENS_AT.shading; kit.box('bezel', s.w + 3.4, s.h + 3.4, 3.6, s.p[0], s.p[1] - s.h / 2 - 1.7, s.p[2] - 2.6, { r: 0.7, tilt: -s.pitch }).bar('metal', 1.6, [0, DESK, 56], [0, 12, 58.6]).box('black', 26, 1.6, 16, 0, DESK, 60, { r: 0.7 }); }
@@ -102,16 +110,18 @@ export function createRegie({ people, env = null, sign }: RegieOptions): Regie {
   const cc = document.createElement('canvas'), c = cc.getContext('2d')!; cc.width = 960; cc.height = 224; const ct = new CanvasTexture(cc); ct.colorSpace = SRGBColorSpace; const cm = new MeshBasicMaterial({ map: ct, toneMapped: false }); screens.clock.material = cm; bin.push(ct, cm);
   const dc = document.createElement('canvas'), dx = dc.getContext('2d')!; dc.width = 512; dc.height = 160; const dt3 = new CanvasTexture(dc); dt3.colorSpace = SRGBColorSpace; const dm = new MeshBasicMaterial({ map: dt3, toneMapped: false }), door = new Mesh(new PlaneGeometry(48, 15), dm); door.position.set(X1 - 1, F + P.h + 16, 250); door.rotation.y = -Math.PI / 2; root.add(door); bin.push(dt3, dm, door.geometry);
   let shown = '';
-  function signs(on: boolean) {
-    const now = new Date(), time = now.toTimeString().slice(0, 8), key = `${time}${on}`; if (key === shown) return; const flip = shown.slice(8) !== String(on); shown = key;
+  function signs(on: boolean, east: boolean) {
+    const now = new Date(), time = now.toTimeString().slice(0, 8), key = `${time}${on}:${east}`; if (key === shown) return; const flip = !shown.endsWith(':' + east); shown = key;
     c.fillStyle = '#060708'; c.fillRect(0, 0, 960, 224); c.textBaseline = 'middle'; c.textAlign = 'left'; c.font = "600 132px 'JetBrains Mono', ui-monospace, monospace"; c.fillStyle = '#ff5a3c'; c.fillText(time, 24, 118); c.fillStyle = on ? '#e2281a' : '#1c1f23'; c.beginPath(); c.roundRect(690, 38, 246, 148, 18); c.fill(); c.fillStyle = on ? '#fff' : '#6d747c'; c.textAlign = 'center'; c.font = "800 56px 'Public Sans', system-ui, sans-serif"; c.fillText(on ? sign.air : sign.off, 813, 116, 226); ct.needsUpdate = true;
-    if (flip) { dx.fillStyle = on ? '#e2281a' : '#17191c'; dx.fillRect(0, 0, 512, 160); dx.fillStyle = on ? '#fff' : '#5c636b'; dx.textAlign = 'center'; dx.textBaseline = 'middle'; dx.font = "800 92px 'Public Sans', system-ui, sans-serif"; dx.fillText(on ? sign.air : sign.off, 256, 86, 470); dt3.needsUpdate = true; }
+    if (flip) { dx.fillStyle = east ? '#e2281a' : '#17191c'; dx.fillRect(0, 0, 512, 160); dx.fillStyle = east ? '#fff' : '#5c636b'; dx.textAlign = 'center'; dx.textBaseline = 'middle'; dx.font = "800 92px 'Public Sans', system-ui, sans-serif"; dx.fillText(east ? sign.air : sign.off, 256, 86, 470); dt3.needsUpdate = true; }
   }
   // light: warm pools on the desks, the cool light of the monitors, red at the door while on air
   const spot = (from: V3, to: V3, e: number, col: number, angle: number, shadow = false) => { const l = new SpotLight(col, 0, 620, angle, 0.85, 1.6); l.intensity = e * 1e4; l.position.set(...(from as [number, number, number])); l.target.position.set(...(to as [number, number, number])); if (shadow) { l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.camera.near = 20; l.shadow.camera.far = 420; l.shadow.bias = -0.0008; l.shadow.normalBias = 1; l.shadow.autoUpdate = true; } root.add(l, l.target); return l; };
-  spot([0, 186, 30], [0, DESK, -110], 0.55, 0xffdfba, 0.85); spot([0, 188, 210], [0, DESK, 90], 0.7, 0xffdcb4, 0.8, true); const decor = [spot([-120, 186, 190], [-240, F, 60], 0.35, 0xffe6cc, 0.9), spot([200, 188, 160], [290, F, 250], 0.4, 0xffe0c0, 0.8)];
+  spot([0, 186, 30], [0, DESK, -110], 0.55, 0xffdfba, 0.85); spot([-55, 188, 210], [0, DESK, 90], 0.62, 0xb9d7f0, 0.8, true); const decor = [spot([100, 86, 190], [42, DESK, 105], .19, 0xffca98, .83), spot([-120, 186, 190], [-240, F, 60], 0.35, 0xffe6cc, 0.9), spot([200, 188, 160], [290, F, 250], 0.4, 0xffe0c0, 0.8)];
   const glow = new PointLight(0x9cc4ff, 9000, 520, 1.5); glow.position.set(0, 30, -215); root.add(glow); const red = new PointLight(0xff2a18, 0, 240, 1.8); red.position.set(X1 - 26, F + P.h + 8, 250); root.add(red); for (const l of [...decor, glow, red]) l.userData.decor = true;
 
+  const fixtures = env ? practicals(root) : null;
+  if (fixtures) bin.push(fixtures);
   // crew
   const crew = { director: people.spawn('director'), sound: people.spawn('sound') }; for (const w of ['director', 'sound'] as const) { const { p, yaw } = CREW_AT[w]; crew[w].root.position.set(p[0], p[1], p[2]); crew[w].root.rotation.y = yaw; crew[w].pose('sit'); root.add(crew[w].root); }
   let t = 0, blink = 0;
@@ -119,7 +129,7 @@ export function createRegie({ people, env = null, sign }: RegieOptions): Regie {
     root, blocks, touch: [], screens, crew, seat(at) { sits = at; },
     update(dt, s: Readonly<GameState>) {
       const k = 1 - Math.exp(-dt * 7); for (const n of ['front', 'back'] as const) { const on = sits && sits !== 'wall' && (sits === 'mixer') === (n === 'front') ? STATIONS[sits].body : null, g = seats[n]; g.position.x += ((on ? on.p[0] : rest[n][0]) - g.position.x) * k; g.position.z += ((on ? on.p[2] + 2 : rest[n][1]) - g.position.z) * k; g.rotation.y += ((on?.yaw ?? 0.35) - g.rotation.y) * k; }
-      t += dt; signs(s.studio.air); red.intensity = s.studio.air ? 2600 : 0;
+      t += dt; fixtures?.update(t); const east = studioOnAir?.() ?? s.studio.air; signs(s.studio.air, east); red.intensity = east ? 2600 : 0;
       if (t - blink > 0.09) { blink = t; for (let i = 0; i < N; i++) if (rate[i]) leds.setColorAt(i, tint.copy(base[i]).multiplyScalar(Math.sin(t * rate[i] * 3 + i * 7) > 0.1 ? 1 : 0.08)); leds.instanceColor!.needsUpdate = true; }
       // the director watches the wall, now and then the preview
       const d = Math.sin(t * 0.31) + Math.sin(t * 0.83); crew.director.lookAt(d > 0.7 ? [-98, 62, -292] : d > -0.4 ? [52, -24, -288] : [98, 62, -292]); crew.sound.lookAt(d > 0.2 ? [140, 0, -112] : [52, -24, -288]); crew.director.update(dt); crew.sound.update(dt);

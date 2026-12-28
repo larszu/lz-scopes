@@ -8,7 +8,7 @@ export type RouterKey = `out:${OutputId}` | `in:${InputId}` | 'take' | 'lock' | 
 
 /** The line to the transmitter starts locked: a slip there would take the show off the air. */
 export const newRouter = (): RouterState => ({
-  out: { scope: 'cam1', monitor: 'cam1', floor: 'pgm', led: 'line1', rec: 'pgm', tx: 'pgm' },
+  out: { scope: 'cam1', monitor: 'cam1', floor: 'pgm', led: 'studioBg', rec: 'pgm', tx: 'pgm' },
   locked: { tx: true }, ask: { out: 'scope', in: null }, names: {},
 });
 

@@ -1,7 +1,7 @@
 // The laptop of the shading simulator: its own memory, and the frame lies exactly on the screen.
 import { describe, expect, it } from 'vitest';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
-import { inSimulator, laptopMeasurementPanel, laptopStorage, stayHome } from '../src/simFeed';
+import { inSimulator, roiMatches, laptopMeasurementPanel, laptopStorage, stayHome } from '../src/simFeed';
 import { DEVICE_AT, DESKS, STATIONS } from '../src/simulator/contract';
 import { laptopView, laptopX, LAPTOP_MIN_X, LAPTOP_MAX_X, canMoveLaptop, seatedLook, HEAD_TURN_MAX, HEAD_PITCH_MAX } from '../src/simulator/laptop/layout';
 import { cssMatrix, screenMatrix } from '../src/simulator/laptop';
@@ -103,5 +103,17 @@ describe('seated head motion and laptop access', () => {
     expect(seatedLook(0,0,10000,10000)).toEqual({yaw:-HEAD_TURN_MAX,pitch:-HEAD_PITCH_MAX});
     expect(seatedLook(0,0,-10000,-10000)).toEqual({yaw:HEAD_TURN_MAX,pitch:HEAD_PITCH_MAX});
     expect(seatedLook(0,0,150,0).yaw).toBeCloseTo(-0.6);
+  });
+});
+
+
+describe('real ROI tutorial matches the selected area',()=>{
+  it('only accepts a matching actual pixel region, not a wrong or full-frame rectangle',()=>{
+    const target=[.2,.3,.4,.5];
+    expect(roiMatches([200,150,400,250],target,1000,500)).toBe(true);
+    expect(roiMatches([205,155,395,247],target,1000,500)).toBe(true);
+    expect(roiMatches([0,0,1000,500],target,1000,500)).toBe(false);
+    expect(roiMatches([400,250,600,350],target,1000,500)).toBe(false);
+    expect(roiMatches(null,target,1000,500)).toBe(false);
   });
 });

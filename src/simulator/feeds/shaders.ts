@@ -8,12 +8,21 @@ export const CCU = `
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D uScene; uniform vec2 uCode; // x = range, y = gamma of a filmed scene; x = 0: light as it is
-uniform mat3 uFilter; uniform vec3 uLight, uLift, uGain; uniform float uExp, uIris, uKnee, uNoise, uSeed, uCap; uniform vec2 uChroma, uSize;
+uniform mat3 uFilter; uniform vec3 uLight, uLift, uGain; uniform float uExp, uIris, uKnee, uNoise, uSeed, uCap, uTrainingBlur; uniform vec2 uChroma, uSize;
 const float KR = 0.2126, KB = 0.0722, KG = 0.7152;
 vec3 oetf(vec3 l) { return mix(1.099 * pow(max(l, 0.0), vec3(0.45)) - 0.099, 4.5 * l, step(l, vec3(0.018))); }
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main() {
   vec3 lin = texture2D(uScene, vUv).rgb;
+  // Low-graphics fallback lacks a depth texture; approximate a training defocus
+  // only for the affected camera. Normal CCU pictures still take one sample.
+  if (uTrainingBlur > 0.0) {
+    vec2 d = vec2(uTrainingBlur) / uSize;
+    lin *= 4.0;
+    lin += 2.0 * (texture2D(uScene,vUv+vec2(d.x,0.0)).rgb + texture2D(uScene,vUv-vec2(d.x,0.0)).rgb + texture2D(uScene,vUv+vec2(0.0,d.y)).rgb + texture2D(uScene,vUv-vec2(0.0,d.y)).rgb);
+    lin += texture2D(uScene,vUv+d).rgb + texture2D(uScene,vUv-d).rgb + texture2D(uScene,vUv+vec2(d.x,-d.y)).rgb + texture2D(uScene,vUv+vec2(-d.x,d.y)).rgb;
+    lin /= 16.0;
+  }
   if (uCode.x > 0.0) lin = uCode.x * pow(lin, vec3(uCode.y));
   lin = min(max(lin * uLight, 0.0) * uCap * uFilter, vec3(2.5));
   vec3 v = oetf(max(lin, 0.0) * uIris);

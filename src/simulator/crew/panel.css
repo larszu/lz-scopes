@@ -1,0 +1,13 @@
+.g3 .crew-practice{position:absolute;top:24px;right:28px;display:grid;justify-items:end;gap:6px;max-width:min(310px,calc(100% - 24px));pointer-events:auto;font:600 13px/1.35 var(--font,system-ui);z-index:1}.g3 .crew-content{display:grid;gap:10px;padding:12px;border-radius:12px;background:rgba(12,14,17,.92);color:#e7ebef;box-shadow:0 6px 20px #0007}.g3 .crew-content label{display:flex;align-items:center;gap:8px;justify-content:space-between}.g3 .crew-content input[type=range]{width:115px}.g3 .crew-content small{font-weight:400;color:#bec8d1}.g3 .crew-practice button,.g3 .crew-practice select{border:0;border-radius:8px;background:#282c32;color:#fff;min-height:44px;padding:8px 12px;font:inherit;cursor:pointer}.g3 .crew-actions{display:flex;gap:8px;flex-wrap:wrap}.g3.menu .crew-practice{display:none}@media(max-width:760px){.g3 .crew-practice{top:12px;right:12px}}
+
+.g3 .crew-content { max-height: calc(100dvh - 196px); overflow-y: auto; }
+.g3 .crew-practice button:disabled { color: #b7c1ce; cursor: default; }
+.g3 .crew-reply { background: #ffda7c; color: #241d0f; border-radius: 12px 0 12px 12px; padding: 10px 14px; font-size: 15px; }
+/* Keep the seated look controls clear when the production selector is present. */
+@media(min-width:640px){
+  .g3 .crew-practice:has([data-production]){grid-template-columns:auto auto}
+  .g3 .crew-practice:has([data-production]) .crew-content{grid-column:1 / -1}
+}
+@media(max-width:639px){
+  .g3 .crew-practice [data-production]{max-width:45vw;white-space:normal}
+}

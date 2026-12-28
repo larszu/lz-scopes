@@ -5,10 +5,11 @@
 
 import { FaceDetector, FilesetResolver } from '@mediapipe/tasks-vision';
 import type { Source } from './sources';
+import { freshPicture, isPeople, setTrackingMode, updatePeople } from './peopleTracking';
 
 type Box = [number, number, number, number];
 export interface Face {
-  id: number; box: Box; slot?: number;
+  id: number; box: Box; slot?: number; productionLabel?: string;
   raw?: Box; velocity?: [number, number]; missed?: number;
 }
 let nextId = 1;
@@ -181,10 +182,14 @@ export async function detectImage(img: TexImageSource, width: number, height: nu
 }
 
 /** One-off check: the face that lies inside a hand-drawn rectangle, if any. */
-export async function faceInRect(s: Source, rect: Box): Promise<Box | null> {
+export async function faceInRect(s: Source, rect: Box, unique = false): Promise<Box | null> {
   const boxes = await detect(s);
   let best: Box | null = null, bo = 0.4;
-  for (const b of boxes) { const o = overlap(b, rect); if (o > bo) { bo = o; best = b; } }
+  for (const b of boxes) {
+    const o = overlap(b, rect);
+    if (unique && best && o > 0.4) return null;
+    if (o > bo) { bo = o; best = b; }
+  }
   return best;
 }
 
@@ -193,29 +198,37 @@ let lastTs = 0;
 
 /** Call regularly (every ~100 ms) with all sources; updates faces of tracked ones. */
 export async function trackFaces(sources: Source[], onChange: () => void) {
-  const tracked = sources.filter((s) => s.faceTrack && s.ready);
-  if (!tracked.length || busy) return;
+  if (busy) return;
   busy = true;
   try {
     let error = '', changed = false;
-    for (const s of tracked) {
+    for (const s of sources) {
+      if (!s.faceTrack) continue;
+      const before = s.faces.length;
+      if (!freshPicture(s, performance.now())) {
+        if (before !== s.faces.length) changed = true;
+        continue;
+      }
       const prev = s.faces, width = s.width, height = s.height;
       try {
         const boxes = await detect(s);
         if (!s.faceTrack || !s.ready || prev !== s.faces || width !== s.width || height !== s.height) continue;
+        if (isPeople(s) && (s.frozen || s.status !== 'live')) continue;
         s.faces = matchFaces(prev, boxes);
+        const selected = [...(s.faceSel ?? [])].join();
+        updatePeople(s);
         const ids = new Set(s.faces.concat(missing.get(s.faces) ?? []).map(f => f.id));
         for (const id of s.faceSel ?? []) if (!ids.has(id)) s.faceSel.delete(id);
-        if (s.faces.map(f => f.id).join() !== prev.map(f => f.id).join()) changed = true;
+        if (selected !== [...(s.faceSel ?? [])].join() || s.faces.map(f => f.id).join() !== prev.map(f => f.id).join()) changed = true;
       } catch (e) {
         if (!s.faceTrack || !s.ready || prev !== s.faces || width !== s.width || height !== s.height) continue;
         console.warn('face tracking', e);
         error = e instanceof Error ? e.message : String(e);
-        s.faces = []; s.faceSel?.clear(); s.faceMode = 'off';
+        setTrackingMode(s, 'off');
         changed = true;
       }
     }
-    faceStatus.error = error;
+    if (sources.some(s => s.faceTrack) || error) faceStatus.error = error;
     if (changed) onChange();
   } finally { busy = false; }
 }

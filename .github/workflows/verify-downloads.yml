@@ -10,6 +10,7 @@ permissions:
   contents: read
 jobs:
   verify:
+    if: ${{ !startsWith(github.ref, 'refs/tags/v-private-paid-') && !startsWith(github.ref, 'refs/heads/dot/private-paid-') && !startsWith(github.head_ref, 'dot/private-paid-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:

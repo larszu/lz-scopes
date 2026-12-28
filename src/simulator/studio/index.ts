@@ -9,8 +9,10 @@ import {
 import { t as text } from '../../i18n';
 import { CAMS, CREW_AT, FLOOR, LAYER, ROOMS, SCREENS_AT, SHOTS, type Block, type CamId, type Hit, type Person, type People, type Rect, type Store, type StudioPart, type Touchable, type V3 } from '../contract';
 import { createCameraRig } from './cameraRig';
+import { createSlapstick } from '../crew/slapstick';
 import { Kit, dice } from '../kit';
 import { CHART_LIN, GREY_CARD } from '../scene';
+import { held, mounted, patterns, rackX, reflectance } from './charts';
 import { turnAt } from './act';
 
 const R = ROOMS.studio, va = new Vector3(), vb = new Vector3(), m4 = new Matrix4();
@@ -31,8 +33,9 @@ function outside(): CanvasTexture {
 
 export interface StudioOptions { people: People; store: Store; env?: Texture | null; light?: boolean }
 export interface Studio extends StudioPart {
+  readonly slapstick: ReturnType<typeof createSlapstick>;
   demandNear(x: number, z: number, yaw: number): Hit | null;
-  resetDemands(): void;
+  resetDemands(free?: boolean): void;
   bindViewfinder(id: CamId, material: MeshBasicMaterial): void;
   /** where the player holds the chart, and which way it faces */
   hold(p: V3, yaw: number): void;
@@ -99,7 +102,37 @@ export function createStudio({ people, store, env = null, light = false }: Studi
   const fg = new BufferGeometry(); fg.setAttribute('position', new BufferAttribute(new Float32Array(field.p), 3)); fg.setAttribute('color', new BufferAttribute(new Float32Array(field.c), 3)); const fields = new Mesh(fg, chartMat); fields.position.set(0, CHART.y, 1.15);
   const ck = new Kit(env, 0.4); ck.mat('board', 0x0c0d0e, 'plain', 0.9); ck.mat('steel', 0x777c82, 'plain', 0.4, 0.8); ck.box('board', cw + 5, ch + card + 6, 2, 0, CHART.y - ch / 2 - card - 4, 0, { r: 0.8 });
   const legs = new Kit(env, 0.4); legs.mat('steel', 0x777c82, 'plain', 0.4, 0.8); legs.bar('steel', 1.1, [0, 20, -2], [0, CHART.y, -2]); for (const a of [0.5, 2.6, 4.7]) legs.bar('steel', 0.9, [0, 34, -2], [Math.cos(a) * 34, 0, Math.sin(a) * 34 - 2]);
-  const legsRoot = legs.build({ into: new Group() }); chart.add(fields, ck.build({ into: new Group() }), legsRoot); extra.push(fg, chartMat);
+  const legsRoot = legs.build({ into: new Group() });
+  const board = ck.build({ into: new Group() });
+  chart.add(board, fields);
+  extra.push(fg, chartMat);
+  const boards = patterns.map(kind => {
+    const panel = kind === 'colour' ? chart : new Group();
+    panel.name = 'chart-' + kind;
+    if (panel !== chart) {
+      // Continuous grey and full-height bars avoid false black joints on the waveform.
+      field.p.length = field.c.length = 0;
+      const count = kind === 'grey' ? 1 : 6;
+      for (let i = 0; i < count; i++) {
+        const x = -cw / 2 + i * cw / count;
+        quad(x, -ch / 2, x + cw / count, ch / 2, reflectance(kind, i));
+      }
+      quad(-cw / 2, -ch / 2 - card - 1.5, cw / 2, -ch / 2 - 1.5, [GREY_CARD, GREY_CARD, GREY_CARD]);
+      const geometry = new BufferGeometry();
+      geometry.setAttribute('position', new BufferAttribute(new Float32Array(field.p), 3));
+      geometry.setAttribute('color', new BufferAttribute(new Float32Array(field.c), 3));
+      const patches = new Mesh(geometry, chartMat);
+      patches.position.copy(fields.position);
+      panel.add(board.clone(), patches);
+      extra.push(geometry);
+    }
+    return panel;
+  });
+  const [rx, , rz] = CREW_AT.chartHome.p;
+  kit.box('steel', 226, 4, 24, rx, F + 64, rz).box('body', 226, 8, 4, rx, F + 92, rz - 5);
+  for (const x of [-110, -37, 37, 110]) kit.box('steel', 3, 135, 8, rx + x, F, rz - 6);
+  block(rx - 113, rx + 113, rz - 12, rz + 12, 135);
+  kit.build();
 
   // light: E = light on a white surface at the seats
   const lamp = (from: V3, to: V3, angle: number, soft: number, shadow = false) => { const l = new SpotLight(0xffffff, 1, 0, angle, soft, 2); l.position.set(...(from as [number, number, number])); l.target.position.set(...(to as [number, number, number])); if (shadow) { l.castShadow = true; l.shadow.mapSize.set(2048, 2048); l.shadow.camera.near = 120; l.shadow.camera.far = 1100; l.shadow.bias = -0.0006; l.shadow.normalBias = 1.2; l.shadow.radius = 5; } root.add(l, l.target); return { l, full: Math.PI * va.set(...(from as [number, number, number])).distanceToSquared(vb.set(...(to as [number, number, number]))) }; };
@@ -124,7 +157,7 @@ export function createStudio({ people, store, env = null, light = false }: Studi
   // a touch of light in the air under the lamps
   const hazeMat = new MeshBasicMaterial({ color: 0x141618, blending: AdditiveBlending, transparent: true, depthWrite: false }); extra.push(hazeMat);
 
-  root.add(pane, ledMesh, floorMesh, chart); root.traverse((o) => { o.layers.set(LAYER.studio); });
+  root.add(pane, ledMesh, floorMesh, legsRoot, ...boards); root.traverse((o) => { o.layers.set(LAYER.studio); });
   // Two real red tape X marks on the player-visible floor. Excluded from the studio-camera
   // layer so a navigation cue cannot modify the measured chart/image pixels.
   const tapeGeo = new PlaneGeometry(66, 8), tapeMat = new MeshBasicMaterial({ color: 0xf04435, toneMapped: false });
@@ -135,7 +168,9 @@ export function createStudio({ people, store, env = null, light = false }: Studi
   }
   const chartMark = tape('chart-floor-mark', CREW_AT.chart.p), chartHomeMark = tape('chart-home-mark', CREW_AT.chartHome.p); extra.push(tapeGeo, tapeMat);
   let carried: { p: V3; yaw: number } | null = null;
-  root.add(cameras.root);
+  const slapstick = createSlapstick(ops);
+  extra.push(slapstick);
+  root.add(cameras.root, slapstick.accent);
   const chartTouch: Touchable = {
     id: 'chart', root: chart,
     pick(ray: Raycaster): Hit | null { const hit = ray.intersectObject(chart, true)[0]; return hit && store.s.studio.chart !== 'carried' ? { part: chartTouch, key: 'chart', dist: hit.distance } : null; },
@@ -148,10 +183,11 @@ export function createStudio({ people, store, env = null, light = false }: Studi
     return [(mx - hw + 1) / 2, (1 - my - hh) / 2, (mx + hw + 1) / 2, (1 - my + hh) / 2];
   };
   const pts = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
-  const onChart = (c: number, rr: number) => { const x = -cw / 2 + c * cell, y = CHART.y + ch / 2 - rr * (ch / 4); pts[0].set(x, y, 1.2); pts[1].set(x + cell, y, 1.2); pts[2].set(x, y - ch / 4, 1.2); pts[3].set(x + cell, y - ch / 4, 1.2); for (const p of pts) p.applyMatrix4(chart.matrixWorld); return pts; };
+  const standMatrix = () => boards[patterns.indexOf(mounted(store.s.studio) ?? 'colour')].matrixWorld;
+  const onChart = (c: number, rr: number) => { const x = -cw / 2 + c * cell, y = CHART.y + ch / 2 - rr * (ch / 4); pts[0].set(x, y, 1.2); pts[1].set(x + cell, y, 1.2); pts[2].set(x, y - ch / 4, 1.2); pts[3].set(x + cell, y - ch / 4, 1.2); for (const p of pts) p.applyMatrix4(standMatrix()); return pts; };
 
   const studio: Studio = {
-    root, blocks, touch: [chartTouch, ...cameras.touch], cams, demandNear, resetDemands, bindViewfinder, screens: { led: ledMesh, floor: floorMesh } as Partial<Record<'led' | 'floor', Object3D>>, crew,
+    root, blocks, slapstick, touch: [chartTouch, ...cameras.touch], cams, demandNear, resetDemands, bindViewfinder, screens: { led: ledMesh, floor: floorMesh } as Partial<Record<'led' | 'floor', Object3D>>, crew,
     hold(p, yaw) { carried = { p, yaw }; },
     area(id, a) {
       const camera = cams[id].camera as PerspectiveCamera, st = store.s.studio;
@@ -163,16 +199,32 @@ export function createStudio({ people, store, env = null, light = false }: Studi
         const sx = -vb.z, sz = vb.x; pts.forEach((p, i) => p.set(head.x + sx * (i & 1 ? 5 : -5) - vb.x * 8, head.y + (i & 2 ? 1 : 6), head.z + sz * (i & 1 ? 5 : -5) - vb.z * 8)); return rect(camera, pts, 0.9);
       }
       if (a === 'window') { pts.forEach((p, i) => p.set((i & 1 ? 1 : -1) * ww * 0.12, wy + (i & 2 ? wh * 0.55 : wh * 0.9), 0).applyMatrix4(WM)); return rect(camera, pts, 0.8); }
-      if (st.chart !== 'mark') return null;
-      if (a === 'card') { const y = CHART.y - ch / 2 - 1.5; pts[0].set(-cw / 2, y, 1.2); pts[1].set(cw / 2, y, 1.2); pts[2].set(-cw / 2, y - card, 1.2); pts[3].set(cw / 2, y - card, 1.2); for (const p of pts) p.applyMatrix4(chart.matrixWorld); return rect(camera, pts, 0.7); }
+      if (!mounted(st)) return null;
+      if (a === 'card') { const y = CHART.y - ch / 2 - 1.5; pts[0].set(-cw / 2, y, 1.2); pts[1].set(cw / 2, y, 1.2); pts[2].set(-cw / 2, y - card, 1.2); pts[3].set(cw / 2, y - card, 1.2); for (const p of pts) p.applyMatrix4(standMatrix()); return rect(camera, pts, 0.7); }
       const at = { white: [0, 3], grey: [3, 3], black: [5, 3] }[a as 'white' | 'grey' | 'black']; return rect(camera, onChart(at[0], at[1]), 0.6);
     },
     update(dt, s) {
       const st = s.studio, L3 = st.light, { key, fill, back } = st.lamps, day = st.daylight;
       set(rig.key, 0.78 * key, L3); set(rig.fill, 0.3 * fill, L3); set(rig.backL, 0.75 * back, L3); set(rig.backR, 0.75 * back, L3); set(rig.wood, 0.5 * fill, [L3[0] * 1.06, L3[1] * 0.98, L3[2] * 0.85]); set(rig.teal, 0.42 * fill, L3); set(rig.day, 0.3 * day, [0.86, 0.97, 1.12]); set(rig.floor, 0.12, [1, 1, 1]);
       glassMat.color.setRGB(2.6 * day, 2.75 * day, 3 * day); const c = 0.88 * key + 0.12 * fill; chartMat.color.setRGB(L3[0] * c, L3[1] * c, L3[2] * c);
-      const place = st.chart === 'carried' && carried ? carried : st.chart === 'mark' ? { p: CREW_AT.chart.p, yaw: CREW_AT.chart.yaw - Math.PI } : { p: CREW_AT.chartHome.p, yaw: CREW_AT.chartHome.yaw - 0.9 };
-      chartMark.visible = chartHomeMark.visible = st.chart === 'carried'; chart.position.set(...(place.p as [number, number, number])); chart.rotation.y = place.yaw; legsRoot.visible = st.chart !== 'carried'; chart.updateMatrixWorld(true);
+      const hand = held(st), stand = mounted(st);
+      chartMark.visible = !!hand;
+      chartHomeMark.visible = !!hand;
+      if (hand) chartHomeMark.position.x = rackX(hand);
+      legsRoot.position.set(...CREW_AT.chart.p);
+      legsRoot.visible = !!stand;
+      patterns.forEach((kind, i) => {
+        const panel = boards[i];
+        if (kind === hand && carried) {
+          panel.position.set(...carried.p);
+          panel.rotation.y = carried.yaw;
+        } else {
+          panel.position.fromArray(kind === stand ? CREW_AT.chart.p : CREW_AT.chartHome.p);
+          if (kind !== stand) panel.position.x = rackX(kind);
+          panel.rotation.y = 0;
+        }
+        panel.updateMatrixWorld(true);
+      });
       // the act
       const seated = st.act === 'talk' || st.act === 'end', turn = turnAt(st.t); crew.presenter.root.visible = crew.guest.root.visible = seated;
       if (seated) {

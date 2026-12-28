@@ -55,3 +55,36 @@ test('Crew practice: real focus fault, two-way command and recovered picture; or
   expect(await page.evaluate(()=>(window as any).game.crew.enabled)).toBe(false);
   expect(await page.evaluate(()=>(window as any).game.crew.incident)).toBeNull();await ctx.close();
 });
+
+test('Optional shoulder tap stays separate from intercom and resets on leaving free practice', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`${base}simulator.html?view=3d&probe`);
+    await page.waitForFunction(() => !!(window as any).game, null, { timeout: 150000 });
+    await page.locator('[data-mission="free"]').click();
+    const intercom = page.getByRole('button', { name: 'Intercom', exact: true });
+    await intercom.click();
+    const option = page.getByLabel('Slapstick im freien Üben');
+    await expect(option).not.toBeChecked();
+    await option.check();
+    await expect(page.getByLabel('Optionale Crew-Fehler')).not.toBeChecked();
+    await intercom.click();
+    await page.keyboard.press('e');
+    // Just behind the operator at the central pedestal, within arm's reach.
+    await page.evaluate(() => (window as any).game.put(1008, 234, 0));
+    await expect(page.getByRole('button', { name: /Schulterklaps bei Kamera 1/ })).toBeVisible({ timeout: 30000 });
+    await page.keyboard.press('g');
+    await expect(page.locator('.crew-reply')).toContainText('Filmklappe', { timeout: 30000 });
+    await expect(page.getByRole('button', { name: /Nächster Gag/ })).toBeDisabled();
+    await page.keyboard.press('g');
+    expect(await page.evaluate(() => (window as any).game.crew.incident)).toBeNull();
+    await page.evaluate(() => (window as any).game.begin('first'));
+    await expect(intercom).toBeHidden();
+    await expect(page.locator('.crew-reply')).toBeHidden();
+    expect(await page.evaluate(() => {
+      const gag = (window as any).game.studio.slapstick;
+      return [gag.enabled, gag.remaining, gag.reply, gag.accent.visible];
+    })).toEqual([false, 0, null, false]);
+  } finally { await ctx.close(); }
+});

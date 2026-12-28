@@ -167,6 +167,9 @@ export interface StudioState {
   lamps: { key: number; fill: number; back: number };
   /** where the chart is: at home, on its mark, or carried by the player */
   chart: 'home' | 'mark' | 'carried';
+  pattern?: 'colour' | 'grey' | 'steps';
+  /** Board left in the shot while bringing its replacement. */
+  mounted?: 'colour' | 'grey' | 'steps';
   /** what happens on the set: nobody, lining up, interview, applause at the end */
   act: 'empty' | 'lineup' | 'talk' | 'end';
   /** seconds since the act began (stands still in the pause) */
@@ -293,7 +296,9 @@ export interface LaptopPart extends Part {
   /** puts the layer into the perspective of the player's camera; call after the camera is set */
   place(camera: Camera, width: number, height: number): void;
   /** true = the pointer works in LZ Scopes (the player sits at the laptop) */
-  focus(on: boolean): void;
+  focus(on: boolean, freePractice?: boolean): void;
+  /** A local exercise in the laptop has exclusive control during free practice. */
+  readonly miniPlaying: boolean;
   /** Controller shortcut changes a visible measurement pane on the real scopes display. */
   measure(scope: LaptopMeasureScope): void;
   /** which scopes a mission opens and which part of the picture they measure */

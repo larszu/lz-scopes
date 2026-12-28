@@ -8,6 +8,7 @@ import { h } from '../ui/dom';
 import type { LaptopGuide, LaptopMeasureScope } from '../simFeed';
 import { dimDecor, plainLight } from './plain';
 import { CAMS, CREW_AT, DEVICE_AT, FLOOR, LAYER, STATIONS, plugOf, type AreaId, type Block, type CamId, type Footage, type Hit, type MissionCard, type MissionRun, type Speaker, type StationId, type Store, type Touchable, type V3 } from './contract';
+import { held as heldChart, mounted, patterns, put as putChart, rackX, take as takeChart } from './studio/charts';
 import { createDevices } from './devices';
 import { createCoffee } from './coffee';
 import * as mx from './devices/mixer';
@@ -52,7 +53,9 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     start: (id) => begin(id), go: () => { hud.close(); capture(); }, resume: () => { hud.close(); if (!station) capture(); }, menu: () => menu(), hint: () => hint(), review: () => review(), place: (id) => sit(id), stand: () => stand(), use: () => use(), laptopMove: (dir) => moveLaptop(dir), laptopTogether: () => toggleTogether(), resetLook: () => resetLook(),
     who: (f) => { saved.female = f; save(); body(); menu(); }, mute: (on) => { saved.muted = sound.muted = crewVoice.muted = on; save(); menu(); }, flat: () => opt.flat(),
   }, opt.appUrl);
-  const panel = crewPanel({enable: (on) => crew.enable(on), request: (id, correct) => crewRequest(id, correct), volume: v => { crewVoice.volume = v; }});
+  const panel = crewPanel({
+    slapstick: on => studio.slapstick.enable(on && crewMode, run?.id), tap: tapOperator,
+    enable: (on) => crew.enable(on), request: (id, correct) => crewRequest(id, correct), volume: v => { crewVoice.volume = v; }});
   panel.voice(crewVoice.available); crewVoice.onVoicesChanged(() => panel.voice(crewVoice.available));
   hud.el.append(panel.root);
   host.replaceChildren(hud.el); hud.loading(0.05);
@@ -105,7 +108,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   }
   function sit(id: StationId) {
     hud.tip(null); hover(null); // the control under the pointer stays behind
-    resetHands(); if (station === id) return; station = id; resetLook(); fly(id === 'wall' ? 0.8 : 0.6); regie.seat(id); document.exitPointerLock?.(); hud.seated(id); size(); updateLaptopLayout(); hud.prompt('E', null); hud.mark(null); sound.play('open'); laptop.focus(id === 'laptop'); hover(null);
+    resetHands(); if (station === id) return; station = id; resetLook(); fly(id === 'wall' ? 0.8 : 0.6); regie.seat(id); document.exitPointerLock?.(); hud.seated(id); size(); updateLaptopLayout(); hud.prompt('E', null); hud.mark(null); sound.play('open'); laptop.focus(id === 'laptop', crewMode); hover(null);
     const b = STATIONS[id].body; w = { ...walkerAt(b.p[0], b.p[2], b.yaw) };
   }
   function stand() {
@@ -118,14 +121,24 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   // ---------------------------------------------------------------- what can be used
   const seat = (id: StationId, what: string): Touchable => ({ id: `seat-${id}`, root: regie.root, station: id, pick: () => null, label: () => k('sit', { what: k(what) }), kind: () => 'use', down: () => sit(id), drag() {}, up() {}, step() {}, hover() {} });
   const cable: Touchable = { id: 'cable', root: studio.root, pick: () => null, label: (c) => k('cable', { cam: `CAM ${c.slice(3)}` }), kind: () => 'use', down(c) { if (busy) return; busy = { until: clock + 1.6, total: 1.6, text: cable.label(c), done: () => { s.ccu[c as CamId].dead = false; store.changed('ccu', c); sound.play('done'); } }; sound.play('open'); }, drag() {}, up() {}, step() {}, hover() {} };
-  const drop: Touchable = { id: 'drop', root: studio.root, pick: () => null, label: (x) => k(`chart.${x}`), kind: () => 'use', down(x) { s.studio.chart = x as 'mark' | 'home'; store.changed('studio', 'chart'); sound.play('key'); }, drag() {}, up() {}, step() {}, hover() {} };
-  const seats = { shading: seat('shading', 'seat'), mixer: seat('mixer', 'p.mixer') }, parts: Touchable[] = [...devices.touch, ...laptop.touch, ...studio.touch, coffee.touch];
+  const take: Touchable = { ...studio.touch[0], label: key => k('chart.' + key), down(key) {
+    const kind = patterns.find(x => x === key);
+    if (kind) { takeChart(s.studio, kind); store.changed('studio', 'chart'); sound.play('key'); }
+  } };
+  const drop: Touchable = { id: 'drop', root: studio.root, pick: () => null, label: (x) => k('chart.' + (x === 'mark' && mounted(s.studio) ? 'swap' : x)), kind: () => 'use', down(x) { putChart(s.studio, x === 'mark' ? 'mark' : 'home'); store.changed('studio', 'chart'); sound.play('key'); }, drag() {}, up() {}, step() {}, hover() {} };
+  const seats = { shading: seat('shading', 'seat'), mixer: seat('mixer', 'p.mixer') }, parts: Touchable[] = [...devices.touch, ...laptop.touch, ...studio.touch.slice(1), coffee.touch];
   /** The nearest thing within reach of a standing player; no need to aim at it exactly. */
   function nearby(): Hit | null {
     const best: { hit: Hit; d: number }[] = [], add = (part: Touchable, key: string, x: number, z: number, max: number) => { const d = Math.hypot(w.x - x, w.z - z); if (d < max && Math.cos(turnTo(yaw, Math.atan2(-(x - w.x), -(z - w.z)))) > (d < 60 ? -1 : 0.1)) best.push({ hit: { part, key, dist: d }, d }); };
-    if (s.studio.chart === 'carried') { add(drop, 'mark', CREW_AT.chart.p[0], CREW_AT.chart.p[2], 190); add(drop, 'home', CREW_AT.chartHome.p[0], CREW_AT.chartHome.p[2], 190); }
+    if (s.studio.chart === 'carried') { add(drop, 'mark', CREW_AT.chart.p[0], CREW_AT.chart.p[2], 190); add(drop, 'home', rackX(heldChart(s.studio) ?? 'colour'), CREW_AT.chartHome.p[2], 190); }
     else if (coffee.phase === 'carried') { const cup = coffee.nearby(); if (cup) add(coffee.touch, cup.key, cup.p[0], cup.p[2], 110); } // a held mug must be put down, not compete with the nearby chair
-    else { const cup = coffee.nearby(); if (cup) add(coffee.touch, cup.key, cup.p[0], cup.p[2], 110); const c = s.studio.chart === 'mark' ? CREW_AT.chart.p : CREW_AT.chartHome.p; add(studio.touch[0], 'chart', c[0], c[2], 120); for (const c2 of CAMS) if (s.ccu[c2].dead) add(cable, c2, plugOf(c2)[0], plugOf(c2)[2], 170); for (const id of ['shading', 'mixer'] as const) add(seats[id], id, STATIONS[id].body.p[0], STATIONS[id].body.p[2], 125); }
+    else { const cup = coffee.nearby(); if (cup) add(coffee.touch, cup.key, cup.p[0], cup.p[2], 110);
+      const stand = mounted(s.studio);
+      if (stand) add(take, stand, CREW_AT.chart.p[0], CREW_AT.chart.p[2], 120);
+      for (const kind of patterns) {
+        if (kind !== stand && (crewMode || kind === 'colour')) add(take, kind, rackX(kind), CREW_AT.chartHome.p[2], 120);
+      }
+      for (const c2 of CAMS) if (s.ccu[c2].dead) add(cable, c2, plugOf(c2)[0], plugOf(c2)[2], 170); for (const id of ['shading', 'mixer'] as const) add(seats[id], id, STATIONS[id].body.p[0], STATIONS[id].body.p[2], 125); }
     if (!best.length && s.studio.chart !== 'carried' && coffee.phase !== 'carried' && !busy) return studio.demandNear(w.x, w.z, yaw);
     return best.sort((a, b) => a.d - b.d)[0]?.hit ?? null;
   }
@@ -140,14 +153,28 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   function begin(id: string) {
     resetHands();
     sound.start(); resetCrew(); clearGuide(); steps = 0; const all = list(), i = now ? now.no : 0; if (id === 'again') id = now?.id ?? all[0].id; if (id === 'next') id = all[i]?.id ?? 'free';
-    studio.resetDemands();
+    studio.resetDemands(id === 'free');
     coffee.setEnabled(id === 'free');
     if (station) { laptop.focus(false); station = null; regie.seat(null); hud.seated(null); size(); } w = walkerAt(60, 262, 0.35); yaw = 0.35; pitch = -0.08; busy = null; hud.tip(null); hover(null);
     if (id === 'free') { crewMode = true; const seed = Number(new URLSearchParams(location.search).get('crewSeed')); crew = crewPractice(Number.isSafeInteger(seed) && seed > 0 && seed < 2147483647 ? seed : 1 + (Date.now() % 9973)); panel.show(true); now = null; run = freePractice(store, 1 + (Date.now() % 9973)); hud.close(); sit('rcp'); return; }
     now = all.find((c) => c.id === id)!; run = startMission(id, store); hud.live(null, null); hud.brief(now);
   }
   function review() { if (!run || hud.open) return; const result = run.review(); hud.feedback(result.message, result.ok); }
-  function resetCrew() { crewMode = false; crewPending = null; crew.reset(); crewVoice.stop(); panel.show(false); }
+  function resetCrew() { studio.slapstick.reset(); crewMode = false; crewPending = null; crew.reset(); crewVoice.stop(); panel.show(false); }
+  function carryingProp() { return s.studio.chart === 'carried' || coffee.phase === 'carried'; }
+  function canTap() {
+    return crewMode && run?.id === 'free' && !hud.open && !station && !busy && w.crouch < .2 && !carryingProp();
+  }
+  function tapOperator() {
+    if (canTap() && studio.slapstick.tap(me, yaw)) sound.start();
+  }
+  function animateTap(dt: number) {
+    const gag = studio.slapstick;
+    if (!gag.enabled) return;
+    const available = canTap();
+    if (gag.update(dt, available ? me : null, yaw, carryingProp())) sound.play('bar', .7);
+    panel.cue(available ? gag.nearby(me, yaw) : null, gag.remaining, gag.reply);
+  }
   function crewSay(text: string, speaker: Speaker = 'operator') { hud.say(k(`who.${speaker}`), text); sound.play('say'); crewVoice.say(text); }
   function crewRequest(id: CamId, correct: boolean) {
     if (!crewMode || hud.open || crewPending) return;
@@ -303,6 +330,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     if (e.repeat) return; keys.add(c);
     if (station && canMoveLaptop(station) && (c === 'ArrowLeft' || c === 'ArrowRight')) { moveLaptop(c === 'ArrowLeft' ? -1 : 1); return; }
     if (station && /^Key[WASD]$/.test(c)) { stand(); return; }
+    if (c === 'KeyG' && !station) tapOperator();
     if (c === 'KeyE') { if (station) stand(); else use(); } else if (c === 'KeyV' && !station) { third = !third; saved.third = third; save(); fly(0.3); } else if (c === 'KeyH') hint(); else if (c === 'KeyP') review(); else if (/^Digit[1-4]$/.test(c)) camKey(Number(c.slice(5)));
     else if (station === 'mixer' && c === 'Space') { s.mixer = mx.cut(s.mixer); store.changed('mixer', 'cut'); sound.play('key'); } else if (station === 'mixer' && c === 'Enter') { s.mixer = mx.auto(s.mixer); store.changed('mixer', 'auto'); sound.play('key'); }
   };
@@ -326,6 +354,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     }
     if (hit(0)) use(); if (hit(1)) stand(); if (hit(2)) hint(); if (hit(3)) { third = !third; fly(0.3); } if (hit(9)) hud.pause(now?.title ?? k('pause')); for (const [b, n] of [[12, 1], [15, 2], [13, 3], [14, 4]]) if (station && hit(b)) camKey(n);
     if (station) { shiftLook(z(g.axes[2]) * dt * 500, z(g.axes[3]) * dt * 500); const v = z(g.axes[1]); if (station !== 'mixer' && !coffee.outage && v) { pad.y += -v * dt * 50; const n = Math.trunc(pad.y); if (n) { pad.y -= n; const p = devices.touch.find((x) => x.id === 'rcp'); p?.step(`iris:${s.hand}`, n); } } return wish; }
+    if (hit(5)) tapOperator();
     if (hit(12) || hit(13)) adjustDemand(hit(12) ? 1 : -1);
     turn(z(g.axes[2]) * dt * 1100, z(g.axes[3]) * dt * 900); wish.side = z(g.axes[0]); wish.ahead = -z(g.axes[1]); wish.run = !!g.buttons[10]?.pressed || (g.buttons[7]?.value ?? 0) > 0.4; wish.crouch = !!g.buttons[4]?.pressed; return wish;
   }
@@ -385,10 +414,16 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   }
   const seen = new Set<Parameters<typeof feeds.texture>[0]>(); let last = 0;
   function frame(ms: number) {
-    const dt = Math.min(0.1, (ms - last) / 1000); last = ms; clock += dt; pace(dt); const stopped = !!hud.open && hud.open !== 'menu', pdt = stopped ? 0 : dt;
+    // The mini exercise needs no outer render, gamepad polling or mission ticks.
+    // Keep the frame timestamp current to avoid a time jump on return.
+    if (laptop.miniPlaying) { last = ms; return; }
+    const elapsed = Math.max(0, (ms - last) / 1000);
+    const dt = Math.min(0.1, elapsed); last = ms; clock += dt; pace(dt); const stopped = !!hud.open && hud.open !== 'menu', pdt = stopped ? 0 : dt;
     if (!stopped && s.studio) s.studio.t += dt; if (talking && clock > talking.until) { voices[talking.who]?.speaking(false); talking = null; }
-    move(pdt); regie.update(dt, s); studio.update(pdt, s);
-    if (crewMode && !stopped) crewTick(pdt);
+    move(pdt); animateTap(pdt); regie.update(dt, s); studio.update(pdt, s);
+    // Speech and caption lifetimes use real seconds, even on slow software renderers.
+    // Physics stays capped separately, and background tabs cannot skip an exercise.
+    if (crewMode && !stopped && !document.hidden) crewTick(Math.min(1, elapsed));
     for (const id of CAMS) {
       const lens = studio.cams[id].lens; lens.trainingFocusFault = crewMode && crew.incident?.cam === id;
       if (crewMode) lens.focus = crew.focus(id, lens.focus);

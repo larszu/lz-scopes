@@ -10,6 +10,7 @@ import { sway } from './act';
 import { createB4Models } from './b4';
 
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x));
+import { mounted } from './charts';
 const pivotDepth = 42, drum = 22.6, mount = 15;
 
 /** The virtual entrance pupil keeps its calibrated position. Pan/tilt work
@@ -18,6 +19,7 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
   const models = createB4Models(env), root = new Group(), blocks: Block[] = [];
   const crane = new Kit(env, .5), pos = new Vector3(), goal = new Vector3();
   const cams = {} as Record<CamId, StudioCam>;
+  let freePractice = false;
   const make = (id: CamId) => {
     const shot = SHOTS[id], [x, y, z] = shot.at, standing = id !== 'cam4';
     const yaw = Math.atan2(x - shot.to[0], z - shot.to[2]);
@@ -58,15 +60,15 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
       blocks.push({ x: [x - 120, x - 20], z: [z + 205, z + 336], top: 230 });
     }
 
-    let zoom: number = shot.mm, focus: number | null = null, lift = 0, height = 0;
+    let zoom: number | null = null, focus: number | null = null, lift = 0, height = 0;
     const to = new Vector3(...shot.to);
     const point = (x: number, y: number, z: number): V3 => {
       pos.set(x, y, z).applyMatrix4(body.matrixWorld);
       return [pos.x, pos.y, pos.z];
     };
-    const available = () => standing && store.s.view[id] === 'studio' && !store.s.ccu[id].dead && !store.s.ccu[id].cap && store.s.studio.chart !== 'mark';
+    const available = () => standing && store.s.view[id] === 'studio' && !store.s.ccu[id].dead && !store.s.ccu[id].cap && (freePractice || store.s.studio.chart !== 'mark');
     function reset(key?: string) {
-      if (!key || key === 'zoom') zoom = shot.mm;
+      if (!key || key === 'zoom') zoom = null;
       if (!key || key === 'focus') focus = null;
       if (!key || key === 'lift') lift = 0;
     }
@@ -74,7 +76,7 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
       id: 'cameraDemand', root: pedestal, pick: () => null, kind: () => 'turn',
       label(key) {
         const decimal = (n: number, precision: number) => n.toFixed(precision).replace('.', lang() === 'de' ? ',' : '.');
-        const value = key === 'zoom' ? t('shplay.demand.zoom', { mm: decimal(zoom, 1) })
+        const value = key === 'zoom' ? t('shplay.demand.zoom', { mm: decimal(zoom ?? lens.mm, 1) })
           : key === 'focus' ? t('shplay.demand.focus', { m: decimal((focus ?? lens.focus) / 100, 2) })
             : t('shplay.demand.lift', { cm: y - FLOOR + lift });
         return t('shplay.demand.adjust', { n: id.slice(3), value });
@@ -84,7 +86,7 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
         if (!available() || !Number.isFinite(n)) return;
         if (key === 'lift') lift = clamp(lift + n * 2, -14, 18);
         if (key === 'zoom') {
-          zoom = clamp(zoom * Math.pow(1.075, n), 8, 176);
+          zoom = clamp((zoom ?? lens.mm) * Math.pow(1.075, n), 8, 176);
           rocker.rotation.z = Math.sign(n) * .32;
         }
         if (key === 'focus' && !light) focus = clamp((focus ?? lens.focus) * Math.pow(1.1, n), 80, 5000);
@@ -103,20 +105,22 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
         return light && key === 'focus' ? null : { part: touch, key, dist };
       },
       update(dt: number, s: Readonly<GameState>, chartY: number, air: boolean) {
-        const st = s.studio, line = st.chart === 'mark', easing = 1 - Math.exp(-dt * 1.8);
+        const st = s.studio, line = !!mounted(st), easing = 1 - Math.exp(-dt * 1.8);
         const fast = 1 - Math.exp(-dt * 9);
-        height += ((line ? 0 : lift) - height) * fast;
+        const auto = line && !freePractice;
+        height += ((auto ? 0 : lift) - height) * fast;
         camera.position.set(x, y + height, z);
         goal.fromArray(shot.to);
-        let mm = zoom;
-        // Automatic chart alignment always wins over a prior manual setting.
+        let mm: number = shot.mm;
+        // Guided chart exercises always align automatically. In free practice
+        // the chart is up by default, so allow individual manual overrides.
         if (line) {
           goal.set(CREW_AT.chart.p[0], FLOOR + chartY - 5, CREW_AT.chart.p[2]);
           mm = CHIP_W * goal.distanceTo(camera.position) / 128;
         }
         to.lerp(goal, easing);
-        lens.mm += (mm - lens.mm) * (line || zoom === shot.mm ? easing : fast);
-        lens.focus = line || focus === null ? to.distanceTo(camera.position) - (line ? 0 : 6) : focus;
+        lens.mm += auto || zoom === null ? (mm - lens.mm) * easing : (zoom - lens.mm) * fast;
+        lens.focus = auto || focus === null ? to.distanceTo(camera.position) - (line ? 0 : 6) : focus;
         const [a, b] = standing ? sway(st.t, x) : [.02 * Math.sin(st.t * .11), 0];
         camera.lookAt(to);
         camera.rotateY(a * Math.min(1, 40 / lens.mm)); camera.rotateX(b * Math.min(1, 40 / lens.mm));
@@ -158,7 +162,10 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
       }
       return best;
     },
-    resetDemands() { for (const id of CAMS) rigs[id].reset(); },
+    resetDemands(free = false) {
+      freePractice = free;
+      for (const id of CAMS) rigs[id].reset();
+    },
     bindViewfinder(id: CamId, material: MeshBasicMaterial) {
       const panel = rigs[id].screen;
       panel.material.dispose(); panel.material = material;

@@ -74,6 +74,19 @@ describe('B4 studio cameras', () => {
       expect(c.lens.mm).toBeCloseTo(CHIP_W * c.lens.focus / 128);
     }
   });
+  it('allows deliberate overrides on the free practice chart and restores its exact framing', () => {
+    const { rig, s, tick } = fixture = setup();
+    s.studio.chart = 'mark'; rig.resetDemands(true); tick();
+    const [x, , z] = SHOTS.cam1.at, original = { ...rig.cams.cam1.lens };
+    const control = rig.demandNear(x + 75, z + 66, Math.PI / 2)!;
+    control.part.step(control.key, 3); tick();
+    expect(rig.cams.cam1.lens.mm).toBeGreaterThan(original.mm);
+    expect(rig.cams.cam1.lens.focus).toBeCloseTo(original.focus);
+    control.part.down(control.key); tick();
+    expect(rig.cams.cam1.lens.mm).toBeCloseTo(original.mm);
+    rig.resetDemands();
+    expect(rig.demandNear(x + 75, z + 66, Math.PI / 2)).toBeNull();
+  });
   it('protects the stand, keeps the commands in reach and ignores dead, remote and unsupported feeds', () => {
     const { rig, s } = fixture = setup(true);
     const [x, , z] = SHOTS.cam1.at;

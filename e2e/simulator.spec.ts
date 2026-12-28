@@ -229,7 +229,7 @@ test.describe.configure({ timeout: 300_000 });
 
 type Station = 'shading' | 'mixer' | 'router' | 'laptop' | 'wall';
 interface Game {
-  s: { mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number; masterBlack: number } }> };
+  s: { studio: { chart: string; pattern?: string; mounted?: string }; mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { controls: { iris: number; masterBlack: number } }> };
   cam: { position: { clone(): Point; toArray(): number[] }; quaternion: { toArray(): number[] } };
   laptop: { root: { position: { x:number; y:number; z:number } } };
   regie: { screens: { shading: { position: { clone(): WorldPoint }; localToWorld(p: WorldPoint): WorldPoint } } };
@@ -834,4 +834,25 @@ test('Together view: true RCP drag and real Scopes click without changing seats'
   expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.tagName,hist)).toBe('IFRAME'); await page.mouse.click(hist.x,hist.y);
   await expect(app.locator('[data-scope="hist"] .plead select').first()).toBeVisible();await state(page,g=>g.player.station).toBe('laptop');
   await page.screenshot({path:join(SHOTS,'game-together-interactive.png')});expect(errors).toEqual([]);await ctx.close();
+});
+
+test('Free practice: take a grey card, exchange at the stand and return the colour chart', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 720 } });
+  const page = await ctx.newPage();
+  await page.goto(`${base}simulator.html?view=3d&probe`);
+  await page.waitForFunction(() => !!window.game, null, { timeout: 150_000 });
+  await page.evaluate(() => { window.game!.begin('free'); window.game!.stand(); });
+  await calm(page);
+  async function useAt(x: number, z: number) {
+    await page.evaluate(([x, z]) => window.game!.put(x, z, 0), [x, z]);
+    await page.keyboard.press('e');
+    return page.evaluate(() => {
+      const s = window.game!.s.studio;
+      return [s.chart, s.pattern, s.mounted ?? null];
+    });
+  }
+  expect(await useAt(1346, 292)).toEqual(['carried', 'grey', 'colour']);
+  expect(await useAt(1005, -278)).toEqual(['carried', 'colour', 'grey']);
+  expect(await useAt(1420, 285)).toEqual(['mark', 'grey', null]);
+  await ctx.close();
 });

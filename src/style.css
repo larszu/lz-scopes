@@ -856,8 +856,8 @@ dialog.cameras .cam-row { gap: 8px; padding-block: 12px; }
 @media (pointer:coarse) { .sim-measure-tools .btn { min-height:44px; } }
 
 /* Embedded simulator only: these elements are added by simFeed, never to the ordinary app. */
-.sim-guide-text{color:#ffd27b;font-weight:650;font-size:12px;line-height:1.35;min-width:144px;max-width:330px;white-space:normal;flex:0 0 auto;}
-.sim-measure-tools .sim-guide-active{outline:2px solid #ffc46b;outline-offset:-2px;box-shadow:0 0 0 1px #ffc46b;animation:simGuidePulse 2.4s ease-in-out infinite;}
-@keyframes simGuidePulse{50%{box-shadow:0 0 8px 2px #ffc46baa;}}
+.sim-guide-text{color:var(--warn-text);font-weight:650;font-size:12px;line-height:1.35;min-width:144px;max-width:330px;white-space:normal;flex:0 0 auto;}
+.sim-measure-tools .sim-guide-active{outline:2px solid var(--warn-text);outline-offset:-2px;box-shadow:0 0 0 1px var(--warn-text);animation:simGuidePulse 2.4s ease-in-out infinite;}
+@keyframes simGuidePulse{50%{box-shadow:0 0 8px 2px color-mix(in srgb, var(--warn-text) 67%, transparent);}}
 @media(prefers-reduced-motion:reduce){.sim-measure-tools .sim-guide-active{animation:none;}}
-.sim-roi-target{position:absolute;pointer-events:none;z-index:5;border:2px dashed #ffc46b;border-radius:2px;box-sizing:border-box;box-shadow:0 0 4px #000;}
+.sim-roi-target{position:absolute;pointer-events:none;z-index:5;border:2px dashed var(--warn-text);border-radius:2px;box-sizing:border-box;box-shadow:0 0 4px #000;}

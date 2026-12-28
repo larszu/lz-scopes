@@ -7,6 +7,7 @@
 // preview. For FFmpeg sources it restarts the source process with the current outputs.
 // Segment numbers continue across restarts (segment_start_number).
 
+import { recordingAudio } from './record-audio.mjs';
 import { randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -213,9 +214,11 @@ export class StreamRecorder {
     if (this.recStart !== start) return;
     const segmentSeconds = Math.min(3600, Math.max(2, Math.round(Number(m.segment) || 300)));
     const media = this.o.media();
+    const audio = recordingAudio(m.audio, m.pair, media);
+    if (!audio) return this.error(bmsg('record.audioUnavailable', 'No stereo pair on the same input clock'));
     // FFV1 is not a QuickTime codec
     const cont = codec === 'ffv1' && mode === 'encode' ? 'mkv' : container;
-    const rate = estimateRate(mode, codec, media.width, media.height, media.fps);
+    const rate = estimateRate(mode, codec, media.width, media.height, media.fps) + (audio.clock ? Math.max(media.sampleRate || 48000, 48000) * 6 : 0);
     try { await ensureDir(target.dir); } catch (e) { return this.error(bmsg('record.mkdir', `Folder cannot be created: ${e.message}`, { reason: e.message })); }
     if (this.recStart !== start) return;
     const space = spaceProblem(freeBytes(target.dir), rate, segmentSeconds);
@@ -223,14 +226,15 @@ export class StreamRecorder {
     const now = Date.now();
     const sidecar = new Sidecar({
       requestedUtcMs: now, take: m.take,
+      ...(audio.clock ? { audio: { mode: audio.mode, channels: 2, pair: audio.pair + 1, clock: audio.clock, sampleRate: media.sampleRate ?? 48000, codec: 'pcm_s24le' } } : {}),
       source: { name: String(m.name ?? '').slice(0, 120), url: stripCredentials(this.o.url) },
       settings: cleanSettings(m.settings),
       latencyMs: Number.isFinite(Number(m.latencyMs)) ? Number(m.latencyMs) : null,
       video: { mode, codec: mode === 'copy' ? `copy (${media.codec ?? '?'})` : codec, encoder: encoder || null, hardware, container: cont,
-        width: media.width, height: media.height, fps: media.fps, ...(media.filter ? { deinterlace: media.filter } : {}), audio: !!media.audioMap, segmentSeconds },
+        width: media.width, height: media.height, fps: media.fps, ...(media.filter ? { deinterlace: media.filter } : {}), audio: !!audio.map, segmentSeconds },
     });
     this.rec = {
-      target, mode, codec, encoder, hardware, container: cont, segmentSeconds, rate, sidecar, note, segments: 0,
+      target, mode, codec, encoder, hardware, container: cont, segmentSeconds, rate, audio, sidecar, note, segments: 0,
       file: join(target.dir, `${target.base}.json`), started: now, bytes: 0, free: null, lastTcAt: 0,
     };
     await this.save(this.rec);
@@ -305,7 +309,9 @@ export class StreamRecorder {
     const listFile = this.platform === 'win32' ? join(r.target.dir, `${r.target.base}.segments.csv`) : null;
     const pattern = join(r.target.dir, `${escapePattern(r.target.base)}_%03d.${r.container}`);
     const args = [...segmentOutputArgs({
-      mode: r.mode, codec: r.codec, encoder: r.encoder, container: r.container, audioMap: media.audioMap, sourceCodec: media.codec,
+      mode: r.mode, codec: r.codec, encoder: r.encoder, container: r.container,
+      audioMap: r.audio.mode === 'auto' ? media.audioMap : r.audio.map, sourceCodec: media.codec,
+      stereoPair: r.audio.clock === 'FPTS/AUDI' ? 0 : r.audio.pair,
       width: media.width, height: media.height, fps: media.fps, filter: media.filter, avfoundation: /^device:avfoundation:/i.test(this.o.url), segmentSeconds: r.segmentSeconds,
       list: listFile ?? `pipe:${fd}`, pattern,
       metadata: { creation_time: new Date().toISOString(), comment: `lz-scopes take ${r.sidecar.data.take}`, title: r.sidecar.data.source.name },
@@ -387,7 +393,7 @@ export class StreamRecorder {
     return {
       type: 'record', state: 'recording', take: r.sidecar.data.take, root: r.target.root.name, file: r.target.base,
       mode: r.mode, codec: r.codec, encoder: r.encoder || null, hardware: r.hardware, container: r.container,
-      seconds: Math.round((Date.now() - r.started) / 1000), segments: r.segments, bytes: r.bytes, minutesLeft: left,
+      audio: r.audio.mode, pair: r.audio.pair, seconds: Math.round((Date.now() - r.started) / 1000), segments: r.segments, bytes: r.bytes, minutesLeft: left,
       ...(r.note ? { note: r.note.message, noteCode: r.note.code, noteParams: r.note.params } : {}),
       ...(left !== null && left < 10 ? { warn: 'record.diskLow', warnParams: { min: left } } : {}),
     };

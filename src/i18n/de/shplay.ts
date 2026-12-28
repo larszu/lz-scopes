@@ -3,6 +3,8 @@ import type en from '../en/shplay';
 import type { Translation } from '../types';
 
 export default {
+  'shplay.graphicsFull': 'Filmlicht einschalten',
+  'shplay.graphicsLight': 'Einfache Grafik verwenden',
   'shplay.review': 'Prüfen',
   'shplay.title': 'Shading-Simulator',
   'shplay.loading': 'Studio wird aufgebaut …',
@@ -20,6 +22,13 @@ export default {
   'shplay.hall.shade': 'Schließe an RCP 2 die Blende bis zur Markierung 0.',
   'shplay.hall.iris': 'Blende · {n} Schritte vom Sollwert',
   'shplay.hall.cut': 'Kamera {n} vorwählen und mit CUT auf Sendung nehmen.',
+  'shplay.hall.tx': 'TX auf PGM routen.',
+  'shplay.hall.fade': 'Blende ganz zurücknehmen und FTB ausschalten.',
+  'shplay.hall.source': 'CAM {n} prüfen – kein Signal oder CAP aktiv.',
+  'shplay.hall.retry': 'Falscher Schnitt. Ziel erneut vorwählen.',
+  'shplay.hall.missed': 'CAM {n} verpasst',
+  'shplay.hall.streak': 'Serie ×{n}',
+  'shplay.hall.round': 'Durchgang beendet – {good} von {total} richtig.',
   'shplay.hall.score': '{good} von {total} Schnitten · noch {seconds} s',
   'shplay.hall.hint': 'Am Bildmischer Kamera 1 bis 4 vorwählen, dann mit der Leertaste schneiden.',
   'shplay.hall.blocked': 'Lege zuerst die Tafel oder Tasse ab.',

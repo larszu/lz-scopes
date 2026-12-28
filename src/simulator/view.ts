@@ -34,12 +34,14 @@ export function switchView(v: SimView) {
 }
 
 /** Public Pages and touch devices start with exercises. A saved preference
- * cannot put them into a crash loop. Explicit 3D there uses the lighter renderer. */
+ * cannot put them into a crash loop. The public link only enables full optics by explicit desktop GPU opt-in. */
 export function launchMode(o: {
   requested: boolean; explicit: boolean; optedIn: boolean; publicWeb: boolean;
-  chip: ReturnType<typeof graphics>; compact: boolean;
+  chip: ReturnType<typeof graphics>; compact: boolean; quality?: string | null;
 }): '2d' | 'light' | 'full' {
   if (!o.requested || o.chip === 'none') return '2d';
+  if (o.explicit && o.chip === 'chip' && !o.compact && o.quality === 'full') return 'full';
+  if (o.explicit && o.quality === 'light') return 'light';
   if (o.publicWeb || o.compact) return o.explicit ? 'light' : '2d';
   if (o.chip === 'soft') return o.optedIn ? 'light' : '2d';
   return 'full';

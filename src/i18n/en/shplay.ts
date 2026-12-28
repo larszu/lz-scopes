@@ -2,6 +2,8 @@
 import type { Messages } from '../types';
 
 export default {
+  'shplay.graphicsFull': 'Enable cinematic lighting',
+  'shplay.graphicsLight': 'Use lightweight graphics',
   'shplay.review': 'Check',
   'shplay.title': 'Shading simulator',
   'shplay.loading': 'Setting up the studio …',
@@ -19,6 +21,13 @@ export default {
   'shplay.hall.shade': 'Close the iris on RCP 2 until the offset reaches 0.',
   'shplay.hall.iris': 'Iris · {n} steps from target',
   'shplay.hall.cut': 'Preview camera {n}, then take it to air with CUT.',
+  'shplay.hall.tx': 'Route TX to PGM.',
+  'shplay.hall.fade': 'Return the fader to zero and turn off FTB.',
+  'shplay.hall.source': 'Check CAM {n} – no signal or CAP on.',
+  'shplay.hall.retry': 'Wrong cut. Preview the target again.',
+  'shplay.hall.missed': 'Missed CAM {n}',
+  'shplay.hall.streak': 'Streak ×{n}',
+  'shplay.hall.round': 'Round complete – {good} of {total} correct.',
   'shplay.hall.score': '{good} of {total} cuts · {seconds} s remaining',
   'shplay.hall.hint': 'At the mixer, preview a camera with 1 to 4, then cut with the space bar.',
   'shplay.hall.blocked': 'Put down the chart or mug first.',

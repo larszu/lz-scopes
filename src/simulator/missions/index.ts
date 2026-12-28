@@ -7,6 +7,7 @@ import { DAY, MATRIX, NEUTRAL, REF_BLACK, renderCamera, type Bias } from '../cam
 import { CAMS, CREW_AT, plugOf, type AreaId, type CamId, type GameState, type MissionCard, type MissionEvent, type MissionRun, type MissionReview, type MissionView, type Objective, type SourceId, type Speaker, type StationId, type Store, type V3 } from '../contract';
 import { cut, newMixer, picture } from '../devices/mixer';
 import { newRouter } from '../devices/router';
+import { signalMission } from './signal';
 import { CHART_LIN, GREY_CARD } from '../scene';
 
 const k = (s: string, p?: Record<string, string | number>) => t(`shmis.${s}` as Key, { ...NUMBERS, ...p });
@@ -23,15 +24,16 @@ export const SKIN = [54, 70] as const;
 const NUMBERS = { w: Math.round(WHITE), b: CAPPED.toFixed(1), s0: SKIN[0], s1: SKIN[1] };
 
 type Scopes = readonly ('waveform' | 'parade' | 'vectorscope' | 'falsecolor' | 'histogram')[];
-interface Ctx { v: MissionView; s: GameState; /** seconds in this step */ t: number; mem: Record<string, number> }
-interface Step {
+export interface Ctx { v: MissionView; s: GameState; /** seconds in this step */ t: number; mem: Record<string, number> }
+export interface Step {
   id: string; where: StationId | V3 | ((c: Ctx) => StationId | V3 | null);
   /** 0 … 1, 1 = as it should be */ check(c: Ctx): number; /** seconds it has to stay so */ hold?: number;
+  cut?(c: Ctx, m: GameState['mixer']): void;
   detail?(c: Ctx): string; enter?(c: Ctx): void; tick?(c: Ctx, say: Say): void;
   who?: Speaker; hints?: number; look?: { scopes: Scopes; area: AreaId | null; cam: CamId };
 }
 type Say = (who: Speaker, key: string, p?: Record<string, string | number>, urgent?: boolean) => void;
-interface Mission { id: string; minutes: number; setup(s: GameState): void; steps: readonly Step[]; /** a live show instead of steps that wait */ live?: Live }
+export interface Mission { id: string; unlockAfter?: string; minutes: number; setup(s: GameState): void; steps: readonly Step[]; /** a live show instead of steps that wait */ live?: Live }
 interface Live { seconds: number; /** what happens when */ script: readonly { at: number; run(s: GameState, say: Say): void }[]; /** 0 … 1: how good the programme looks right now */ look(c: Ctx): number; goal: string }
 
 // ------------------------------------------------------------------ measuring
@@ -200,6 +202,7 @@ export const MISSIONS: readonly Mission[] = [
       ],
     },
   },
+  signalMission(fresh),
 ];
 const take = (s: GameState, cam: SourceId) => { s.mixer = cut({ ...s.mixer, pvw: cam, pos: 0, auto: false }); };
 /** Difference of the two cameras that are being matched. */
@@ -214,7 +217,7 @@ const bright4 = (c: Ctx) => (c.s.ccu.cam4.controls.iris >= NEUTRAL.iris - 48 ? 1
 export type Stars = 0 | 1 | 2 | 3;
 export type Results = Partial<Record<string, { stars: Stars; score: number }>>;
 export function cards(done: Results): MissionCard[] {
-  return MISSIONS.map((m, i) => ({ id: m.id, no: i + 1, title: k(`${m.id}.name`), brief: k(`${m.id}.brief`), minutes: m.minutes, stars: done[m.id]?.stars ?? 0, locked: i > 0 && !done[MISSIONS[i - 1].id]?.stars && !done[m.id]?.stars }));
+  return MISSIONS.map((m, i) => ({ id: m.id, no: i + 1, title: k(`${m.id}.name`), brief: k(`${m.id}.brief`), minutes: m.minutes, stars: done[m.id]?.stars ?? 0, locked: i > 0 && !done[MISSIONS[i - 1].id]?.stars && !done[m.id]?.stars && !(m.unlockAfter && done[m.unlockAfter]?.stars) }));
 }
 export function newGame(): GameState { const s = { ccu: {}, view: {} } as unknown as GameState; fresh(s); return s; }
 
@@ -225,15 +228,17 @@ export function startMission(id: string, store: Store): MissionRun {
     if (key.startsWith('call:')) { mem.want = Number(key.slice(5)); mem.since = time; key = `mixer.call${1 + (mem.want % 3)}`; }
     out.push({ kind: 'say', who, text: k(key, p), urgent });
   };
-  const begin = () => { const x = m.steps[n]; if (!x) return; inStep = held = given = 0; x.enter?.(ctx); out.push({ kind: 'step', id: x.id }); if (x.look) out.push({ kind: 'preset', ...x.look }); say(x.who ?? 'director', `${m.id}.${x.id}.say`); };
+  const begin = () => { const x = m.steps[n]; if (!x) return; inStep = held = given = now = 0; x.enter?.(ctx); out.push({ kind: 'step', id: x.id }); if (x.look) out.push({ kind: 'preset', ...x.look }); say(x.who ?? 'director', `${m.id}.${x.id}.say`); };
   function end(won: boolean) {
     over = true; const mins = time / 60, share = weight ? sum / weight : 0;
-    const stars: Stars = !won ? 0 : m.live ? (share >= 0.88 ? 3 : share >= 0.74 ? 2 : 1) : (Math.max(1, 3 - Math.max(0, hints - 1) - (mins > m.minutes ? 1 : 0) - ((mem.late ?? 0) > 2 ? 1 : 0)) as Stars);
+    const stars: Stars = !won ? 0 : m.live ? (share >= 0.88 ? 3 : share >= 0.74 ? 2 : 1) : (Math.max(1, 3 - Math.max(0, hints - 1) - (mins > m.minutes ? 1 : 0) - ((mem.late ?? 0) > 2 ? 1 : 0) - (mem.faults ?? 0)) as Stars);
     const clock = `${Math.floor(mins)}:${String(Math.floor(time % 60)).padStart(2, '0')}`, rows = m.live ? [{ text: k('row.audience'), value: `${Math.round(share * 100)} %`, ok: won }] : [{ text: k('row.time'), value: clock, ok: mins <= m.minutes }, { text: k('row.hints'), value: String(hints), ok: hints <= 1 }, ...(mem.late ? [{ text: k('row.late'), value: String(mem.late), ok: mem.late <= 2 }] : [])];
+    if (id === 'signal') rows.push({ text: k('signal.score'), value: String(mem.faults), ok: mem.faults === 0 });
     out.push({ kind: 'end', won, stars, score: m.live ? Math.round(share * 100) : Math.round(100 - 12 * (3 - stars) - Math.min(10, Math.max(0, mins - m.minutes) * 4)), rows, learn: k(`${m.id}.learn`) });
   }
   const run: MissionRun = {
     id,
+    cut(mixer) { if (!over && !fresh1) m.steps[n]?.cut?.(ctx, mixer); },
     review(): MissionReview {
       if (over) return { ok: false, message: k('review.done') };
       if (!ctx.v || fresh1) return { ok: false, message: k('review.wait') };

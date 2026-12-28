@@ -42,12 +42,15 @@ const calls: CamId[] = ['cam2', 'cam3', 'cam4', 'cam1', 'cam3', 'cam2', 'cam1', 
 export function concertPractice(): MissionRun & { readonly fault: CamId | null; correct(id: CamId): boolean; cut(m: GameState['mixer']): void } {
   let fault: CamId | null = 'cam2', shade = true, elapsed = 0, index = 0, good = 0;
   let cutTo: GameState['mixer']['pgm'] | null = null;
+  let lastHit = false, streak = 0, lastRound = '', roundHits = 0, advice = '';
+  const windowSeconds = () => Math.max(5, 8 - Math.floor(index / calls.length));
   let iris = NEUTRAL.iris + 38;
   const goal = () => fault ? t('shplay.hall.focus') : shade ? t('shplay.hall.shade')
     : t('shplay.hall.cut', { n: calls[index % calls.length].slice(3) });
   const detail = () => fault ? t('shplay.hall.intercom') : shade
     ? t('shplay.hall.iris', { n: iris - NEUTRAL.iris })
-    : t('shplay.hall.score', { good, total: index, seconds: Math.max(0, Math.ceil(8 - elapsed)) });
+    : [t('shplay.hall.score', { good, total: index, seconds: Math.max(0, Math.ceil(windowSeconds() - elapsed)) }),
+      advice || lastRound || (streak > 1 ? t('shplay.hall.streak', { n: streak }) : '')].filter(Boolean).join(' · ');
   return {
     id: 'hall',
     get fault() { return fault; },
@@ -67,18 +70,28 @@ export function concertPractice(): MissionRun & { readonly fault: CamId | null; 
       }
       const target = calls[index % calls.length], m = v.s.mixer;
       elapsed += v.dt;
-      const hit = cutTo === target && m.pgm === target && m.pos === 0 && m.ftb === 0 && v.s.router.out.tx === 'pgm'
-        && !v.s.ccu[target].dead && !v.s.ccu[target].cap;
+      const blocked = v.s.router.out.tx !== 'pgm' ? t('shplay.hall.tx')
+        : m.ftbOn || m.ftb !== 0 || m.pos !== 0 || m.auto ? t('shplay.hall.fade')
+        : v.s.ccu[target].dead || v.s.ccu[target].cap ? t('shplay.hall.source', { n: target.slice(3) }) : '';
+      const hit = !blocked && cutTo === target && m.pgm === target;
+      advice = blocked || (cutTo && !hit ? t('shplay.hall.retry') : '');
       cutTo = null;
-      if (!hit && elapsed < 8) return [];
-      if (hit && elapsed <= 8) good++;
+      if (!hit && elapsed < windowSeconds()) return [];
+      lastHit = hit && elapsed <= windowSeconds();
+      if (lastHit) { good++; roundHits++; streak++; } else streak = 0;
+      advice = lastHit ? '' : t('shplay.hall.missed', { n: target.slice(3) });
+      lastRound = '';
+      if ((index + 1) % calls.length === 0) {
+        lastRound = t('shplay.hall.round', { good: roundHits, total: calls.length });
+        roundHits = 0; advice = '';
+      }
       index++; elapsed = 0;
-      return [{ kind: 'say', who: 'director', text: goal() }];
+      return [{ kind: 'say', who: 'director', text: [lastRound || advice, goal()].filter(Boolean).join(' ') }];
     },
     objectives: () => [{ id: 'concert', text: goal(), detail: detail(), done: false,
-      progress: shade ? 0 : elapsed / 8, where: shade ? 'rcp' : 'mixer' }],
+      progress: shade ? 0 : elapsed / windowSeconds(), where: shade ? 'rcp' : 'mixer' }],
     hint: () => fault ? t('shplay.hall.intercom') : shade ? t('shplay.hall.shade') : t('shplay.hall.hint'),
-    review: () => ({ ok: !shade && good > 0, message: detail() }),
+    review: () => ({ ok: !shade && lastHit && !advice, message: detail() }),
     clock: () => null, audience: () => null,
   };
 }

@@ -30,3 +30,12 @@ it('keeps the web link safe after a saved 3D choice and limits touch GPU load', 
   expect(launchMode({ ...local, chip: 'soft', optedIn: false })).toBe('2d');
   expect(launchMode({ ...local, chip: 'soft', explicit: true })).toBe('light');
 });
+
+it('only enables cinematic Pages rendering on explicit desktop GPU requests', () => {
+  const page = { requested:true, explicit:true, optedIn:true, publicWeb:true, chip:'chip' as const, compact:false, quality:'full' };
+  expect(launchMode(page)).toBe('full');
+  expect(launchMode({...page,explicit:false})).toBe('2d');
+  expect(launchMode({...page,compact:true})).toBe('light');
+  expect(launchMode({...page,chip:'soft'})).toBe('light');
+  expect(launchMode({...page,publicWeb:false,quality:'light'})).toBe('light');
+});

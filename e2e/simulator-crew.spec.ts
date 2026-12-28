@@ -163,3 +163,53 @@ test('Crew cable stops the actual camera until the correct Intercom release, the
     expect(await page.evaluate(() => (window as any).game.crew.motion)).toBeNull();
   } finally { await ctx.close(); }
 });
+
+test('Intercom roles: partyline diagnosis, direct order with listen off and production isolation', async ({ browser }) => {
+  test.setTimeout(420_000);
+  const ctx = await browser.newContext({ viewport: { width: 1024, height: 720 }, locale: 'de-DE' });
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`${base}simulator.html?view=3d&probe`);
+    await page.waitForFunction(() => !!(window as any).game, null, { timeout: 150_000 });
+    await page.locator('[data-mission="hall"]').click();
+    await page.getByRole('button', { name: 'Intercom', exact: true }).click();
+    const channel = page.getByLabel('Kamera-Kanal');
+    const listen = page.getByLabel('Diesen Kanal hören');
+    const status = page.getByRole('button', { name: 'Status abfragen' });
+    const correct = page.getByRole('button', { name: 'Fokus korrigieren' });
+    const hold = page.getByRole('button', { name: 'Fahrt anhalten' });
+    const fault = () => page.evaluate(() => (window as any).game.run.fault);
+    const caption = await watchCaptions(page);
+    await channel.selectOption('all');
+    await expect(correct).toBeHidden();
+    await expect(hold).toBeHidden();
+    await status.click();
+    await caption('Kamera 2: Fokus stimmt noch nicht');
+    expect(await fault()).toBe('cam2');
+    await channel.selectOption('cam2');
+    await listen.uncheck();
+    await correct.click();
+    await caption('Kamera 2, Fokus bitte zurück');
+    await expect.poll(fault).toBeNull();
+    await expect(page.locator('.crew-radio-missed')).toContainText('Ruf verpasst · Kamera 2');
+    await channel.selectOption('all');
+    await expect(listen).toBeChecked();
+    await channel.selectOption('cam2');
+    await expect(listen).not.toBeChecked();
+    await listen.check();
+    await status.click();
+    await caption('Kamera 2: Bereit, Fokus normal');
+    await expect(page.locator('.crew-radio-missed')).toBeHidden();
+    await page.getByText('Letzte Funksprüche', { exact: true }).click();
+    await expect(page.locator('.crew-transcript')).not.toContainText('Fokus korrigiert');
+    await page.locator('[data-production="hall"]').click();
+    await expect(page.locator('.crew-transcript li')).toHaveCount(0);
+    await expect(channel).toHaveValue('cam1');
+    await page.getByLabel('Optionale Crew-Fehler').check();
+    await channel.selectOption('all');
+    await hold.click();
+    await expect(page.locator('.crew-radio-held')).toContainText('1, 2, 3');
+    await page.getByRole('button', { name: 'Fahrt freigeben' }).click();
+    await expect(page.locator('.crew-radio-held')).toBeHidden();
+  } finally { await ctx.close(); }
+});

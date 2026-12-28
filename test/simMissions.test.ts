@@ -4,7 +4,9 @@ import { applyChannel, channelPaint } from '../src/shading/model';
 import { MATRIX, NEUTRAL, RANGE, effectivePaint, exposure, knee, renderCamera, type ControlId } from '../src/simulator/camera';
 import { CAMS, type AreaId, type CamId, type GameState, type MissionEvent, type MissionRun, type MissionView, type StationId } from '../src/simulator/contract';
 import * as mx from '../src/simulator/devices/mixer';
-import { connect } from '../src/simulator/devices/router';
+import { connect, press, type RouterKey } from '../src/simulator/devices/router';
+import { plugOf } from '../src/simulator/contract';
+import { lang, setLang } from '../src/i18n';
 import { CAPPED, MISSIONS, SKIN, WHITE, cards, freePractice, newGame, startMission } from '../src/simulator/missions';
 import { CHART_LIN, GREY_CARD } from '../src/simulator/scene';
 
@@ -34,8 +36,26 @@ class Player {
   white(cam: CamId) { this.turn(cam, 'iris', () => Math.abs(level(this.s, cam, 'white')!.g - WHITE)); }
   face(cam: CamId) { this.turn(cam, 'iris', () => Math.abs((level(this.s, cam, 'skin')?.y ?? 62) - (SKIN[0] + SKIN[1]) / 2)); }
 }
+function patch(p: Player, ...keys: RouterKey[]) {
+  p.station = 'router';
+  for (const key of keys) p.s.router = press(p.s.router, key);
+}
+function shot(p: Player, cam: CamId) {
+  p.station = 'mixer';
+  if (p.s.mixer.pgm === cam) return;
+  p.s.mixer = mx.cut(mx.prepare(p.s.mixer, cam));
+  p.run.cut?.(p.s.mixer);
+}
 type Play = Record<string, (p: Player) => void>;
 const PLAY: Record<string, Play> = {
+  signal: {
+    preview: p => patch(p, 'out:monitor', 'in:pvw', 'take'),
+    master: p => patch(p, 'out:rec', 'in:clean', 'take'),
+    transmit: p => patch(p, 'out:tx', 'lock', 'in:pgm', 'take', 'lock'),
+    host: p => shot(p, 'cam2'),
+    cable: p => { p.station = null; p.s.ccu.cam3.dead = false; },
+    guest: p => shot(p, 'cam3'), pair: p => shot(p, 'cam1'), wide: p => shot(p, 'cam4'),
+  },
   first: { sit: (p) => { p.station = 'shading'; }, push: (p) => { p.s.router = connect(connect(p.s.router, 'monitor', 'cam2'), 'scope', 'cam2'); }, look: (p) => { p.station = 'laptop'; }, iris: (p) => p.white('cam2'), take: (p) => { p.s.studio.chart = 'carried'; }, away: (p) => { p.s.studio.chart = 'home'; } },
   lineup: { chart: (p) => { p.s.studio.chart = 'mark'; }, four: (p) => CAMS.forEach((c) => p.white(c)) },
   white: { one: (p) => p.neutral('cam1', 'card', 2), three: (p) => p.neutral('cam3', 'card', 2), level: (p) => { for (const c of ['cam1', 'cam3'] as const) { p.white(c); p.neutral(c, 'card', 2); } } },
@@ -98,4 +118,119 @@ describe('missions', () => {
   it('free practice goes on and every task can be solved', () => { const p = new Player(null); p.tick(0.2);
     for (let i = 0; i < 9; i++) { const c = `cam${/CAM (\d)/.exec(p.run.objectives()[0].text)![1]}` as CamId; for (let k = 0; k < 2; k++) { p.turn(c, 'masterBlack', () => Math.abs(level(p.s, c, 'black')!.g - 12.2)); p.white(c); p.neutral(c, 'card'); } p.tick(1.5); }
     expect(p.events.filter((e) => e.kind === 'step').length).toBe(9); });
+});
+
+describe('signal path and live cuts', () => {
+  function atMixer() {
+    const p = new Player('signal');
+    p.tick(.1);
+    for (const id of ['preview', 'master', 'transmit']) { PLAY.signal[id](p); p.tick(.2); }
+    expect(p.step).toBe('host');
+    p.station = 'mixer';
+    return p;
+  }
+  it('keeps existing saves and allows the bonus after the router or the finale', () => {
+    const old = ['first', 'lineup', 'white', 'black', 'match', 'mixer', 'router', 'window', 'live', 'finale'];
+    const result = { stars: 2 as const, score: 88 };
+    expect(cards({}).map(c => c.id)).toEqual([...old, 'signal']);
+    for (const id of ['router', 'finale']) {
+      const deck = cards({ [id]: result });
+      expect(deck.at(-1)).toMatchObject({ no: 11, id: 'signal', locked: false, stars: 0 });
+      expect(deck.find(c => c.id === id)?.stars).toBe(2);
+    }
+    expect(cards({ signal: result }).at(-1)).toMatchObject({ locked: false, stars: 2 });
+  });
+  it('requires TAKE, the actual signal path and the TX lock, and rechecks the recording', () => {
+    const p = new Player('signal'); p.tick(.2);
+    patch(p, 'out:monitor', 'in:pvw'); p.tick(.3);
+    expect(p.step).toBe('preview');
+    expect(p.run.review().message).toContain('TAKE');
+    expect(p.s.router.out.monitor).toBe('bars');
+    patch(p, 'take'); p.tick(.2);
+    PLAY.signal.master(p); p.tick(.2);
+    patch(p, 'out:tx', 'in:pgm', 'take'); p.tick(.2);
+    expect(p.s.router.out.tx).toBe('cam1');
+    expect(p.run.review().message).toContain('LOCK');
+    patch(p, 'lock', 'take'); p.tick(.2);
+    expect(p.step).toBe('transmit');
+    patch(p, 'lock'); p.tick(.2);
+    expect(p.step).toBe('host');
+    patch(p, 'out:rec', 'in:pgm', 'take'); p.tick(.1);
+    expect(p.run.objectives().find(o => !o.done)?.where).toBe('router');
+    expect(p.run.review().message).toContain('REC');
+    PLAY.signal.host(p); p.tick(1);
+    expect(p.step).toBe('host');
+    PLAY.signal.master(p); p.tick(1);
+    expect(p.step).toBe('host');
+  });
+  it('rejects a hot punch and AUTO, and allows a corrective cut with a score deduction', () => {
+    const p = atMixer();
+    p.s.mixer = mx.punch(p.s.mixer, 'cam2'); p.tick(1);
+    expect(p.step).toBe('host');
+    expect(p.run.review().message).toContain('CAM 1');
+    p.s.mixer = mx.auto(mx.prepare(mx.punch(p.s.mixer, 'cam1'), 'cam2')); p.tick(2);
+    expect(p.step).toBe('host');
+    expect(p.s.mixer.pvw).toBe('cam1');
+    p.s.mixer = mx.punch(p.s.mixer, 'cam1');
+    for (const id of ['host', 'cable', 'guest', 'pair', 'wide']) { PLAY.signal[id](p); p.tick(1); }
+    expect(p.end).toMatchObject({ won: true, stars: 2, score: 88 });
+    expect(p.end?.rows.at(-1)).toMatchObject({ value: '1', ok: false });
+  });
+  it('shows the real bus swap and cable fault, starts timing only at the mixer and never skips a missed shot', () => {
+    const p = atMixer();
+    p.s.mixer = mx.prepare(p.s.mixer, 'cam2'); p.tick(.1);
+    expect(p.run.review().message).toContain('CUT');
+    expect(p.s.mixer.pgm).toBe('cam1');
+    PLAY.signal.host(p); p.tick(.3);
+    expect(p.s.mixer).toMatchObject({ pgm: 'cam2', pvw: 'cam1' });
+    expect(p.run.review().ok).toBe(true);
+    p.tick(1);
+    expect(p.step).toBe('cable');
+    expect(p.s.ccu.cam3.dead).toBe(true);
+    expect(p.run.objectives().find(o => !o.done)?.where).toEqual(plugOf('cam3'));
+    p.tick(3); expect(p.step).toBe('cable');
+    PLAY.signal.cable(p); p.tick(30);
+    expect(p.step).toBe('guest');
+    const late = () => p.events.filter(e => e.kind === 'say' && e.urgent);
+    expect(late()).toHaveLength(0);
+    p.station = 'mixer'; p.tick(30);
+    expect(late()).toHaveLength(1);
+    expect(p.step).toBe('guest');
+    for (const id of ['guest', 'pair', 'wide']) { PLAY.signal[id](p); p.tick(1); }
+    expect(p.end?.stars).toBe(2);
+    expect(mx.tallies(p.s.mixer, p.s.router).cam4).toBe('air');
+    expect(mx.picture(p.s.mixer, 'clean')).toMatchObject({ a: 'cam4', key: 0, logo: 0 });
+    expect(mx.picture(p.s.mixer, 'pgm')).toMatchObject({ a: 'cam4', logo: 1 });
+  });
+  it('does not count a cut under black, with the wrong outgoing bus or an interrupted hold', () => {
+    const p = atMixer();
+    p.s.mixer = mx.fadeToBlack(p.s.mixer); p.tick(1.2);
+    PLAY.signal.host(p); p.tick(1);
+    expect(p.run.review().message).toContain('FTB');
+    p.s.mixer = mx.fadeToBlack(p.s.mixer); p.tick(1.2);
+    expect(p.step).toBe('host');
+    p.s.mixer = mx.punch(p.s.mixer, 'cam4');
+    PLAY.signal.host(p); p.tick(1);
+    expect(p.step).toBe('host');
+    p.s.mixer = mx.punch(p.s.mixer, 'cam1');
+    PLAY.signal.host(p); p.tick(.2);
+    p.s.ccu.cam2.cap = true; p.tick(.8);
+    expect(p.run.objectives().find(o => !o.done)?.where).toBe('rcp');
+    expect(p.step).toBe('host');
+  });
+  it.each(['de','en'] as const)('has translated goals, guidance and review in %s', language => {
+    const before = lang();
+    try {
+      setLang(language);
+      const p = new Player('signal'); p.tick(.1);
+      const all = [cards({}).at(-1)!.title, cards({}).at(-1)!.brief];
+      for (const x of p.run.objectives()) {
+        expect(p.step).toBe(x.id);
+        all.push(x.text, p.run.review().message, p.run.hint()!, p.run.hint()!);
+        PLAY.signal[x.id](p); p.tick(1);
+      }
+      all.push(...p.events.flatMap(e => e.kind === 'say' ? [e.text] : []), p.end!.learn);
+      for (const line of all) { expect(line).toBeTruthy(); expect(line).not.toMatch(/shmis\.|\{\w+\}/); }
+    } finally { setLang(before); }
+  });
 });

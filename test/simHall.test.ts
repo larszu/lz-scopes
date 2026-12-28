@@ -83,6 +83,23 @@ describe('Concert hall', () => {
     expect(task.review().ok).toBe(true);
   });
 
+  it('coaches the signal path, counts eight cuts and shortens the next round', () => {
+    const s = productions(newGame()).hall, task = concertPractice();
+    const tick = (dt = .1) => task.tick({ s, dt, player: { p: [0, 0, 0], room: 'regie', station: 'mixer', walking: false },
+      level: () => null, clipped: () => null });
+    task.correct('cam2'); s.ccu.cam2.controls.iris = NEUTRAL.iris; tick();
+    s.router.out.tx = 'bars'; tick(); expect(task.review().message).toContain('TX');
+    s.router.out.tx = 'pgm'; s.mixer.ftbOn = true; tick(); expect(task.review().message).toContain('FTB');
+    s.mixer.ftbOn = false;
+    for (const id of ['cam2','cam3','cam4','cam1','cam3','cam2','cam1','cam4'] as const) {
+      s.mixer = cut(prepare(s.mixer,id)); task.cut(s.mixer); tick();
+      expect(task.review().ok).toBe(true);
+    }
+    expect(task.review().message).toMatch(/8 (of|von) 8/);
+    expect(task.review().message).toContain('7 s');
+    tick(7.1); expect(task.review().ok).toBe(false);
+  });
+
   it('builds the real band, four isolated lenses and physical tally lights without a GPU', async () => {
     const context = {
       createRadialGradient: () => ({ addColorStop() {} }), setTransform() {}, fillRect() {}, fillText() {}, putImageData() {}, beginPath() {}, arc() {}, fill() {}, roundRect() {},
@@ -93,6 +110,7 @@ describe('Concert hall', () => {
     vi.spyOn(TextureLoader.prototype, 'load').mockImplementation(() => new Texture());
     const people = await createPeople(), s = productions(newGame()).hall;
     const regie = createRegie({ people, sign: { air: 'AIR', off: 'OFF' } });
+    const cast = vi.spyOn(people, 'spawn');
     const hall = createHall(people, { s, changed() {} }, null, false);
     try {
       const blocks = [...regie.blocks, ...hall.blocks];
@@ -111,6 +129,26 @@ describe('Concert hall', () => {
         const point = new Vector3(...shot.to).project(c);
         expect(Math.max(Math.abs(point.x), Math.abs(point.y))).toBeLessThan(.25);
         expect(point.z).toBeLessThan(1);
+      }
+      // Verify the live subjects in addition to the calibrated marks. Let
+      // the drummer finish sitting, then sample over ten seconds of stage movement.
+      const closeups = (['cam2', 'cam3'] as const).map(id => {
+        const role = id === 'cam2' ? 'presenter' : 'sound';
+        const person = cast.mock.results[cast.mock.calls.findIndex(([who]) => who === role)].value;
+        return { id, left: person.root.getObjectByName('Bip01 LEye')!, right: person.root.getObjectByName('Bip01 REye')! };
+      });
+      for (let i = 0; i < 128; i++) {
+        s.studio.t += .1; hall.update(.1, s); hall.root.updateMatrixWorld(true);
+        if (i < 20) continue;
+        for (const { id, left, right } of closeups) {
+          const { camera, lens } = hall.cameras.cams[id];
+          const eye = left.getWorldPosition(new Vector3()).lerp(right.getWorldPosition(new Vector3()), .5);
+          const image = eye.clone().project(camera);
+          expect(Math.abs((1 + image.x) / 2 - (id === 'cam2' ? .5 : .56))).toBeLessThan(.035);
+          expect(Math.abs((1 - image.y) / 2 - (id === 'cam2' ? .33 : .30))).toBeLessThan(.035);
+          expect(lens.focus).toBeCloseTo(-eye.applyMatrix4(camera.matrixWorldInverse).z, 4);
+          expect(Math.abs(lens.mm - HALL_SHOTS[id].mm)).toBeLessThan(3);
+        }
       }
       const rigs = hall.cameras.rigs;
       expect(rigs.cam1.tally.material.color.r).toBeGreaterThan(1);

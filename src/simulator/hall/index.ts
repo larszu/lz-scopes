@@ -1,9 +1,10 @@
 // Walkable concert floor. The stage, players and the cameras all live in
 // the same centimetre world. Only the four actual lenses see layer "hall".
 import {
-  AdditiveBlending, CanvasTexture, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial,
+  CanvasTexture, CylinderGeometry, Group, Mesh, MeshBasicMaterial,
   PlaneGeometry, SpotLight, SRGBColorSpace, Vector3, type Texture,
 } from 'three';
+import { haze, stageLight } from './atmosphere';
 import { t } from '../../i18n';
 import { CAMS, FLOOR, GALLERY_Z, LAYER, ROOMS, type Block, type GameState, type People, type Store } from '../contract';
 import { Kit } from '../kit';
@@ -149,6 +150,8 @@ export function createHall(people: People, store: Store, env: Texture | null, li
   });
   const cast = new Group();
   const singer = people.spawn('presenter'), keys = people.spawn('guest'), drums = people.spawn('sound');
+  cameras.rigs.cam2.framePerson(singer, 'close');
+  cameras.rigs.cam3.framePerson(drums, 'medium', .56);
   for (const [p, x, z] of [[singer, X, -705], [keys, X - 249, -826], [drums, X + 248, -857]] as const) {
     p.root.position.set(x, DECK, z); p.root.rotation.y = pi;
     p.pose(p === drums ? 'sit' : 'stand'); cast.add(p.root);
@@ -175,6 +178,7 @@ export function createHall(people: People, store: Store, env: Texture | null, li
   // Moving beams and real key, fill and back lighting, isolated from the studio camera pass.
   const lamps = [[-330, -358, -175, -716, 0xffcbb0], [308, -365, 187, -776, 0xb3dbff],
     [-430, -985, -220, -770, 0xef4b95], [420, -985, 226, -810, 0x22bfee]] as const;
+  const reflections = light ? null : stageLight(root);
   const shaft = new CylinderGeometry(7, 103, 1, 18, 1, true);
   const fixtures = new Kit(env, .4);
   fixtures.mat('black', 0x171b22, 'plain', .47, .31); fixtures.glow('eye', 0xe5f9ff, 2);
@@ -183,7 +187,7 @@ export function createHall(people: People, store: Store, env: Texture | null, li
   const beams = lamps.map(([x, z, u, v, color], i) => {
     const lamp = new SpotLight(color, 1, 1100, i < 2 ? .55 : .32, .68);
     lamp.position.set(x, 475, z); lamp.target.position.set(u, 120, v);
-    const beam = new Mesh(shaft, new MeshBasicMaterial({ color, transparent: true, opacity: .048, blending: AdditiveBlending, depthWrite: false, side: DoubleSide }));
+    const beam = new Mesh(shaft, haze(color));
     const fixture = head.clone();
     fixture.position.copy(lamp.position); root.add(fixture, lamp.target, beam);
     if (!light || i < 2) root.add(lamp);
@@ -221,8 +225,10 @@ export function createHall(people: People, store: Store, env: Texture | null, li
         target.set(X + (i ? 267 : 219), (i ? 89 : 93) + 19 * lift, -788);
         align(stick, drums.joint(i ? 'handL' : 'handR', wrist), target);
       });
+      reflections?.update(time,x-X);
       beams.forEach(({ lamp, fixture, beam, u, v }, i) => {
         const phase = time * .81 + i * 1.6;
+        beam.material.uniforms.phase.value = phase;
         lamp.target.position.set(u + Math.sin(phase) * (i < 2 ? 32 : 202), 87, v + 46 * Math.cos(phase));
         delta.subVectors(lamp.position, lamp.target.position);
         lamp.intensity = Math.PI * delta.lengthSq() * (i < 2 ? .96 + .28 * Math.sin(phase) : .93);
@@ -236,6 +242,7 @@ export function createHall(people: People, store: Store, env: Texture | null, li
       for (const p of [singer, keys, drums, ...ops.map(op => op.p)]) p.dispose();
       corridor.dispose(); cameras.dispose(); monitor.dispose(); props.dispose(); fixtures.dispose(); shaft.dispose();
       for (const b of beams) b.beam.material.dispose();
+      reflections?.dispose();
       led.material.dispose(); floor.material.dispose();
       room.dispose(); venue.removeFromParent();
     },

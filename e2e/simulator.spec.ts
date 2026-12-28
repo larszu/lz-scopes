@@ -229,7 +229,7 @@ test.describe.configure({ timeout: 300_000 });
 
 type Station = 'shading' | 'mixer' | 'router' | 'laptop' | 'wall';
 interface Game {
-  s: { studio: { chart: string; pattern?: string; mounted?: string }; mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; lock: Record<string, boolean> }; hand: string; ccu: Record<string, { cap: boolean; controls: { iris: number; masterBlack: number; blackR: number; blackB: number } }> };
+  s: { studio: { chart: string; pattern?: string; mounted?: string }; mixer: { pgm: string; pvw: string; pos: number; key: boolean }; router: { out: Record<string, string>; locked: Record<string, boolean> }; hand: string; ccu: Record<string, { dead: boolean; cap: boolean; controls: { iris: number; masterBlack: number; blackR: number; blackB: number } }> };
   cam: { position: { clone(): Point; toArray(): number[] }; quaternion: { toArray(): number[] } };
   laptop: { root: { position: { x:number; y:number; z:number } } };
   regie: { screens: { shading: { position: { clone(): WorldPoint }; localToWorld(p: WorldPoint): WorldPoint } } };
@@ -982,3 +982,37 @@ for (const locale of ['de-DE', 'en-US']) {
     await ctx.close();
   });
 }
+
+test('Signal path: route preview, protect TX, restore camera and cut the final three calls', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
+  const page = await ctx.newPage();
+  await play(page, 'signal');
+  await sit(page, 'router');
+  for (const key of ['out:monitor','in:pvw','take','out:rec','in:clean','take','out:tx','lock','in:pgm','take','lock']) {
+    await press(page, 'router/' + key);
+  }
+  await state(page, g => g.s.router.out.tx).toBe('pgm');
+  await state(page, g => g.s.router.locked.tx).toBe(true);
+  await sit(page, 'mixer');
+  const take = async (n: number) => {
+    await page.keyboard.press(String(n));
+    await state(page, g => g.s.mixer.pvw).toBe('cam' + n);
+    await page.keyboard.press('Space');
+    await state(page, g => g.s.mixer.pgm).toBe('cam' + n);
+  };
+  await take(2);
+  await state(page, g => g.s.ccu.cam3.dead).toBe(true);
+  await page.evaluate(() => { window.game!.stand(); window.game!.put(790,135,0); });
+  await calm(page); await page.keyboard.press('e');
+  await state(page, g => g.s.ccu.cam3.dead).toBe(false);
+  await sit(page, 'mixer');
+  for (const n of [3,1,4]) {
+    const current = page.locator('.quest-current b');
+    await expect(current).toContainText('CAM ' + n);
+    await take(n);
+  }
+  await state(page, g => g.hud.open).toBe('end');
+  await expect(page.getByRole('heading', { name: 'Geschafft!' })).toBeVisible();
+  await page.screenshot({path:join(SHOTS,'signal-result.png')});
+  await ctx.close();
+});

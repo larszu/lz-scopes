@@ -1,16 +1,18 @@
 import { BoxGeometry, CatmullRomCurve3, CylinderGeometry, Group, InstancedMesh, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Vector3, type Texture } from 'three';
 import { lang, t } from '../../i18n';
 import {
-  CAMS, CHIP_W, CREW_AT, FLOOR, LAYER, SHOTS, viewAngle, type Block, type CamId,
-  type GameState, type Hit, type PedestalMove, type Person, type Store, type StudioCam, type Touchable, type V3,
+  CAMS, CREW_AT, FLOOR, LAYER, SHOTS, viewAngle, type Block, type CamId,
+  type GameState, type Hit, type PedestalMove, type Person, type Store, type StudioCam, type V3,
 } from '../contract';
 import { tallies } from '../devices/mixer';
 import { Kit } from '../kit';
 import { sway } from './act';
+import { compose, eyeLine, focalForHeight, focalForWidth, shotHeight } from './optics';
+import { mounted } from './charts';
+import type { Demand } from './finder';
 import { createB4Models } from './b4';
 
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x));
-import { mounted } from './charts';
 const pivotDepth = 42, drum = 22.6, mount = 15;
 
 /** One lead for the currently moving rig. The cable guard stays on the floor
@@ -87,6 +89,8 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
   const crane = new Kit(env, .5), pos = new Vector3(), goal = new Vector3();
   const cams = {} as Record<CamId, StudioCam>;
   let freePractice = false, motion: PedestalMove | null = null;
+  const interview = (st: GameState['studio']) => st.act === 'talk' || st.act === 'end'
+    || (freePractice && st.act === 'lineup' && st.chart === 'home');
   const lead = createLead();
   root.add(lead.group);
   const make = (id: CamId) => {
@@ -144,6 +148,10 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
 
     let zoom: number | null = null, focus: number | null = null, lift = 0, height = 0;
     const to = new Vector3(...shot.to);
+    let subject: { eyes: ReturnType<typeof eyeLine>; framing: keyof typeof shotHeight; horizontal: number } | null = null;
+    camera.position.fromArray(shot.at);
+    let u = .5, v = .5, targetDepth = camera.position.distanceTo(to);
+    const heading = new Vector3();
     const point = (x: number, y: number, z: number): V3 => {
       pos.set(x, y, z).applyMatrix4(body.matrixWorld);
       return [pos.x, pos.y, pos.z];
@@ -154,7 +162,8 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
       if (!key || key === 'focus') focus = null;
       if (!key || key === 'lift') lift = 0;
     }
-    const touch: Touchable = {
+    const touch: Demand = {
+      optics: () => ({ id, lens: cams[id].lens, distance: targetDepth }),
       id: 'cameraDemand', root: pedestal, pick: () => null, kind: () => 'turn',
       label(key) {
         const decimal = (n: number, precision: number) => n.toFixed(precision).replace('.', lang() === 'de' ? ',' : '.');
@@ -171,13 +180,23 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
           zoom = clamp((zoom ?? lens.mm) * Math.pow(1.075, n), 8, 176);
           rocker.rotation.z = Math.sign(n) * .32;
         }
-        if (key === 'focus' && !light) focus = clamp((focus ?? lens.focus) * Math.pow(1.1, n), 80, 5000);
+        if (key === 'focus' && !light) {
+          // A full wheel detent can exceed the entire depth of field at
+          // 176 mm. Stop on the subject when crossing its focal plane.
+          const current = focus ?? lens.focus;
+          const next = current * Math.pow(1.1, n);
+          const crosses = (targetDepth > current && next >= targetDepth) || (targetDepth < current && next <= targetDepth);
+          focus = clamp(crosses ? targetDepth : next, 80, 5000);
+        }
       },
       drag() {}, up() {}, hover() {},
     };
 
     return {
       touch, screen, tally, reset,
+      framePerson(person: Person, framing: keyof typeof shotHeight, horizontal = .5) {
+        subject = { eyes: eyeLine(person), framing, horizontal };
+      },
       clear(px: number, pz: number) {
         // Envelope includes the full stroke, the operator and the player radius.
         const along = clamp((px - cx) * ax + (pz - cz) * az, 0, 128);
@@ -208,19 +227,41 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
         }
         goal.fromArray(shot.to);
         setup?.follow?.(id, st.t, goal);
-        let mm: number = shot.mm;
-        // Guided chart exercises always align automatically. In free practice
-        // the chart is up by default, so allow individual manual overrides.
+        let mm: number = shot.mm, horizontal = .5, vertical = .5;
+        // The calibrated chart owns the frame whenever mounted. Keep manual
+        // controls in free practice, even while the operator holds a shot.
+        const portrait = !line && (setup || interview(st)) ? subject : null;
         if (line) {
           goal.set(CREW_AT.chart.p[0], FLOOR + chartY - 5, CREW_AT.chart.p[2]);
-          mm = CHIP_W * goal.distanceTo(camera.position) / 128;
+          mm = focalForWidth(goal.distanceTo(camera.position), 128);
+        } else if (portrait) {
+          portrait.eyes(goal);
+          // Leave looking room across the interview axis. Ease to centre
+          // when both speakers turn back to the programme camera.
+          horizontal = st.act === 'end' ? .5 : portrait.horizontal;
+          const h = shotHeight[portrait.framing];
+          vertical = portrait.framing === 'close' ? .33 : .30;
+          mm = clamp(focalForHeight(goal.distanceTo(camera.position), h), 8, 176);
         }
-        to.lerp(goal, easing);
+        // Pan follows the performer faster than the zoom servo. A lingering
+        // lens makes small fore/aft head movements unobtrusive.
+        const followRate = portrait?.framing === 'medium' ? 3.25 : 5;
+        to.lerp(goal, portrait ? 1 - Math.exp(-dt * followRate) : easing);
         lens.mm += auto || zoom === null ? (mm - lens.mm) * easing : (zoom - lens.mm) * fast;
-        lens.focus = auto || focus === null ? to.distanceTo(camera.position) - (line ? 0 : 6) : focus;
+        u += (horizontal - u) * easing;
+        v += (vertical - v) * easing;
+        compose(camera, to, lens.mm, u, v);
         const [a, b] = standing ? sway(st.t, x) : [.02 * Math.sin(st.t * .11), 0];
-        camera.lookAt(to);
-        camera.rotateY(a * Math.min(1, 40 / lens.mm)); camera.rotateX(b * Math.min(1, 40 / lens.mm));
+        // Keep residual operator movement below 1% of the frame on telephoto.
+        const stability = portrait ? Math.min(1, 24 / lens.mm) : Math.min(1, 40 / lens.mm);
+        camera.rotateY(a * stability); camera.rotateX(b * stability);
+        if (portrait) {
+          // The depth buffer and the focal plane both use axial distance,
+          // not the longer diagonal to an off-centre face.
+          camera.getWorldDirection(heading);
+          targetDepth = Math.max(1, heading.dot(goal.sub(camera.position)));
+        } else targetDepth = to.distanceTo(camera.position) - (line ? 0 : 6);
+        lens.focus = auto || focus === null ? targetDepth : focus;
         const fov = viewAngle(lens.mm);
         if (Math.abs(fov - camera.fov) > 1e-4) { camera.fov = fov; camera.updateProjectionMatrix(); }
         camera.updateMatrixWorld();
@@ -254,7 +295,7 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
   // The program texture must never be sampled while rendering into a camera.
   for (const id of CAMS) rigs[id].screen.layers.set(LAYER.world);
   return {
-    root, cams, blocks, rigs,
+    root, cams, blocks, rigs, interview,
     touch: CAMS.slice(0, 3).map(id => rigs[id].touch),
     demandNear(x: number, z: number, yaw: number) {
       let best: Hit | null = null;

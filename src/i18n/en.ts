@@ -22,6 +22,7 @@ import scope from './en/scope';
 import shading from './en/shading';
 import shsim from './en/shsim';
 import shdev from './en/shdev';
+import shcrew from './en/shcrew';
 import shplay from './en/shplay';
 import shcoffee from './en/shcoffee';
 import shmis from './en/shmis';
@@ -85,6 +86,7 @@ export const en = {
   ...shading,
   ...shsim,
   ...shdev,
+  ...shcrew,
   ...shplay,
   ...shcoffee,
   ...shmis,

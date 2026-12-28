@@ -159,6 +159,8 @@ export function createStudio({ people, store, env = null, light = false }: Studi
   const crew = { presenter: people.spawn('presenter'), guest: people.spawn('guest'), floorManager: people.spawn('floorManager') }, ops = (['operator1', 'operator2', 'operator3'] as const).map((o, i) => { const p = people.spawn(o), id = CAMS[i], s = SHOTS[id], yaw = Math.atan2(s.at[0] - s.to[0], s.at[2] - s.to[2]); p.root.position.set(s.at[0] + Math.sin(yaw) * 112, F, s.at[2] + Math.cos(yaw) * 112); p.root.rotation.y = yaw; p.pose('stand'); root.add(p.root); return { p, id }; });
   for (const w of ['presenter', 'guest'] as const) { crew[w].root.position.set(SEAT[w].p[0], F + 1.6, SEAT[w].p[2]); crew[w].root.rotation.y = SEAT[w].yaw; root.add(crew[w].root); }
   { const { p, yaw } = CREW_AT.floorManager; crew.floorManager.root.position.set(p[0], p[1], p[2]); crew.floorManager.root.rotation.y = yaw; root.add(crew.floorManager.root); block(p[0] - 24, p[0] + 24, p[2] - 24, p[2] + 24, 180); }
+  cameras.rigs.cam2.framePerson(crew.presenter, 'close', .4);
+  cameras.rigs.cam3.framePerson(crew.guest, 'close', .6);
   const eyeOf = (w: 'presenter' | 'guest'): V3 => [SEAT[w].p[0], F + 118, SEAT[w].p[2]];
   // a touch of light in the air under the lamps
   const hazeMat = new MeshBasicMaterial({ color: 0x141618, blending: AdditiveBlending, transparent: true, depthWrite: false }); extra.push(hazeMat);
@@ -199,7 +201,7 @@ export function createStudio({ people, store, env = null, light = false }: Studi
       const camera = cams[id].camera as PerspectiveCamera, st = store.s.studio;
       if (store.s.view[id] !== 'studio') return null;
       if (a === 'skin') {
-        if (st.act !== 'talk' && st.act !== 'end') return null;
+        if (!cameras.interview(st)) return null;
         const who = SHOTS[id].frame === 'guest' ? 'guest' : 'presenter', head = (crew[who] as Person & { joint(n: 'head', o: Vector3): Vector3 }).joint('head', va); camera.getWorldDirection(vb).setY(0).normalize();
         // the cheeks: below the eyes, as wide as the face without its edges
         const sx = -vb.z, sz = vb.x; pts.forEach((p, i) => p.set(head.x + sx * (i & 1 ? 5 : -5) - vb.x * 8, head.y + (i & 2 ? 1 : 6), head.z + sz * (i & 1 ? 5 : -5) - vb.z * 8)); return rect(camera, pts, 0.9);
@@ -232,9 +234,9 @@ export function createStudio({ people, store, env = null, light = false }: Studi
         panel.updateMatrixWorld(true);
       });
       // the act
-      const seated = st.act === 'talk' || st.act === 'end', turn = turnAt(st.t); crew.presenter.root.visible = crew.guest.root.visible = seated;
+      const seated = cameras.interview(st), turn = turnAt(st.t); crew.presenter.root.visible = crew.guest.root.visible = seated;
       if (seated) {
-        const talk = st.act === 'talk', p = talk && (turn.who === 'p' || turn.who === 'greet'), g = talk && turn.who === 'g', c1 = SHOTS.cam1.at;
+        const talk = st.act !== 'end', p = talk && (turn.who === 'p' || turn.who === 'greet'), g = talk && turn.who === 'g', c1 = SHOTS.cam1.at;
         crew.presenter.pose(p ? 'talkSit' : 'listenSit'); crew.presenter.speaking(p); crew.presenter.lookAt(turn.who === 'greet' || !talk ? c1 : eyeOf('guest')); crew.guest.pose(g ? 'talkSit' : 'listenSit'); crew.guest.speaking(g); crew.guest.lookAt(talk ? eyeOf('presenter') : c1);
         crew.presenter.update(dt); crew.guest.update(dt);
       }

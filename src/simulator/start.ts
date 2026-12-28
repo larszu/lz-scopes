@@ -8,11 +8,11 @@ const host = document.getElementById('sim')!;
 const flat = () => import('./main');
 const explicit = new URLSearchParams(location.search).get('view') === '3d';
 const requested = wantedView() === '3d';
+const chip = requested ? graphics() : 'none', compact = matchMedia('(pointer: coarse)').matches;
 const mode = launchMode({
   requested, explicit, optedIn: asked3d(),
   publicWeb: !STANDALONE && location.hostname === 'larszu.github.io',
-  chip: requested ? graphics() : 'none',
-  compact: matchMedia('(pointer: coarse)').matches,
+  chip, compact, quality: new URLSearchParams(location.search).get('quality'),
 });
 
 if (mode === '2d') await flat();
@@ -26,7 +26,7 @@ else {
     leaving = true;
     console.warn('3D simulator unavailable, opening exercises', error);
     const u = new URL(location.href);
-    u.searchParams.set('view', '2d');
+    u.searchParams.set('view', '2d'); u.searchParams.delete('quality');
     location.replace(u.href);
   }
   host.addEventListener('webglcontextlost', e => {
@@ -34,7 +34,7 @@ else {
   }, true);
   try {
     const [{ startGame }, { openConcert, openFilm }, { appPage }] = await Promise.all([import('./game3d'), import('./line'), import('./laptop/page')]);
-    const game = await startGame(host, { app: STANDALONE ? { html: appPage } : { url: APP_URL }, appUrl: APP_URL, flat: () => switchView('2d'), footage: openFilm, concert: openConcert, light: mode === 'light', onFailure: recover });
+    const game = await startGame(host, { app: STANDALONE ? { html: appPage } : { url: APP_URL }, appUrl: APP_URL, flat: () => switchView('2d'), footage: openFilm, concert: openConcert, light: mode === 'light', qualitySwitch: chip === 'chip' && !compact, onFailure: recover });
     if (import.meta.env.DEV || new URLSearchParams(location.search).has('probe')) Object.assign(window, { game });
   } catch (e) { recover(e); }
 }

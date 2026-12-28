@@ -339,6 +339,8 @@ export interface MissionView {
 export interface MissionReview { ok: boolean; message: string }
 export interface MissionRun {
   readonly id: string;
+  /** Explicit mixer CUT after the two buses swapped, including between render ticks. */
+  cut?(m: MixerState): void;
   objectives(): readonly Objective[];
   tick(v: MissionView): readonly MissionEvent[];
   /** next hint; costs a star from the second one on; null = there is none left */

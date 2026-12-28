@@ -17,7 +17,7 @@ export interface Hud {
 }
 const stars = (n: number, big = false) => h('div', { class: big ? 'rate big' : 'rate', role: 'img', 'aria-label': t('shsim.starsLabel', { n }) }, [1, 2, 3].map((i) => h('i', { class: i <= n ? 'on' : '' }, '★')));
 
-export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: HudActions, appUrl: string): Hud {
+export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: HudActions, appUrl: string, quality?: 'full' | 'light'): Hud {
   const gTitle = h('small', null), gText = h('b', null), gVal = h('div', { class: 'val' }), gBar = h('i', null), gDots = h('div', { class: 'dots', 'aria-hidden': 'true' });
   const review = h('button', { type: 'button', class: 'quest-check', 'aria-keyshortcuts': 'P', title: 'P', onclick: () => on.review() }, k('review'));
   let hideFeedback = 0;
@@ -48,7 +48,13 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
       const nxt = cards.find((c) => !c.locked && !c.stars)?.id;
       screen('menu', k('title'), h('h1', null, k('title')), h('div', { class: 'cards' }, cards.map((c) => h('button', { type: 'button', class: c.id === nxt ? 'next' : '', disabled: c.locked, 'data-mission': c.id, onclick: () => on.start(c.id) }, h('span', null, `${c.no}  ${c.title}`), stars(c.stars))), h('button', { type: 'button', 'data-mission': 'free', onclick: () => on.start('free') }, h('span', null, k('free'))),
           h('button', { type: 'button', 'data-mission': 'hall', onclick: () => on.start('hall') }, h('span', null, k('hall.start')))),
-        h('div', { class: 'row' }, btn(k(female ? 'she' : 'he'), () => on.who(!female)), btn(k(muted ? 'soundOn' : 'soundOff'), () => on.mute(!muted)), ...LANGS.filter((l) => l !== lang()).map((l) => btn(LANG_NAMES[l], () => setLangPref(l as Lang))), btn(k('flat'), () => on.flat()), h('a', { class: 'btn2', href: appUrl }, 'LZ Scopes')), credit ? h('div', { class: 'credit' }, k('credit', { credit })) : null);
+        h('div', { class: 'row' }, btn(k(female ? 'she' : 'he'), () => on.who(!female)), btn(k(muted ? 'soundOn' : 'soundOff'), () => on.mute(!muted)), ...LANGS.filter((l) => l !== lang()).map((l) => btn(LANG_NAMES[l], () => setLangPref(l as Lang))), btn(k('flat'), () => on.flat()),
+          quality ? btn(k(quality === 'full' ? 'graphicsFull' : 'graphicsLight'), () => {
+            const url = new URL(location.href);
+            url.searchParams.set('view','3d'); url.searchParams.set('quality',quality);
+            url.searchParams.delete('film');
+            location.href = url.href;
+          }) : null, h('a', { class: 'btn2', href: appUrl }, 'LZ Scopes')), credit ? h('div', { class: 'credit' }, k('credit', { credit })) : null);
     },
     brief(c) { screen('brief', c.title, h('h2', null, c.title), h('p', null, c.brief), h('div', { class: 'row' }, btn(k('go'), () => on.go(), 'main'), btn(k('back'), () => on.menu())), c.no === 1 ? keys() : null); },
     pause(title) { screen('pause', k('pause'), h('h2', null, title), h('div', { class: 'row' }, btn(k('resume'), () => on.resume(), 'main'), btn(k('toMenu'), () => on.menu())), keys()); },

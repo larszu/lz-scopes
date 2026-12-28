@@ -202,11 +202,15 @@ describe.skipIf(!shippedFfmpeg)('muxed stereo recordings with the shipped FFmpeg
         }
         writers.audio(pcm, first + i * 1920, 8);
         writers.write(picture, first + i * 1920);
-        // Feed this offline fixture only as fast as the writer accepts data.
-        if (i % 6 === 5) {
-          const proc = writers.running.get('rec')?.proc;
-          for (let n = 0; n < 200 && proc?.stdin.writableLength > 8192 * 8; n++) await wait(10);
-          await wait(2);
+        // A simulated input can outrun FFmpeg startup. The kernel may buffer
+        // all 25 small video frames while the larger PCM pipe is already full.
+        // Pace both pipes, leaving headroom for the synchroniser's pending frame.
+        const proc = writers.running.get('rec')?.proc;
+        const deadline = Date.now() + 5000;
+        while (proc && (proc.stdin.writableLength > picture.length * 12 ||
+                        proc.stdio[3].writableLength > 1920 * 8 * 12)) {
+          if (Date.now() >= deadline) throw new Error('FFmpeg did not drain the test input pipes');
+          await wait(10);
         }
       }
       await rec.stop('user');

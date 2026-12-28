@@ -90,7 +90,7 @@ let k = 0;
 // Optional pacing for software-rendered CI. Keep stream timestamps, field motion
 // and declared cadence intact. Default playback (including stress tests) is real time.
 const interval = Math.max(40, Number(process.env.LZS_FAKE_FRAME_MS) || 40);
-const t0 = Date.now();
+let due = Date.now();
 const tick = () => {
   const t = k * 1920;
   if (ch) {
@@ -121,7 +121,15 @@ const tick = () => {
   }
   rec('FRAM', white.length && k % 25 === 0 ? white : frame);
   k++;
-  setTimeout(tick, Math.max(0, interval === 40 ? t0 + k * interval - Date.now() : interval));
+  // Never queue an unbounded train of 5.5 MB frames when the reader stalls.
+  // Resume at the live cadence instead of flooding the renderer with catch-up frames.
+  const schedule = () => {
+    const now = Date.now();
+    due = interval === 40 ? Math.max(now, due + interval) : now + interval;
+    setTimeout(tick, due - now);
+  };
+  if (process.stdout.writableNeedDrain) process.stdout.once('drain', schedule);
+  else schedule();
 };
 tick();
 process.stdout.on('error', () => process.exit(0));

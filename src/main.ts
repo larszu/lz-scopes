@@ -26,7 +26,7 @@ import { defaultScene, findScene, newId, sanitizeScenes, type OverlayScene } fro
 import { parseNdiMeta } from './ndiMeta';
 import { measureEdges, type Blanking, type Edges } from './blanking';
 import { connectRemote, shareToken } from './remote';
-import { setupTabletShare } from './tablet';
+import { setupTabletShare, tabletWorkspace } from './tablet';
 import { attach as attachSimulator, inSimulator } from './simFeed';
 import { qcReportHtml, qcSqlitePayload } from './qcreport';
 import { DEFAULT_ALARM, DEFAULT_QC, QC_LABELS, QC_TYPES, evaluate as evaluateQc, frameFingerprint, qcLog, toCsv, type AlarmSettings, type QcSettings, type QcType } from './qclog';
@@ -3372,22 +3372,28 @@ async function openSharedWorkspace() {
  */
 async function takeOverWorkspace() {
   if (!freshWindow || !shareToken()) return;
+  // A slow reply must not replace the operator's own work or a newly opened link.
+  const loading = new AbortController();
+  for (const event of ['pointerdown', 'keydown', 'hashchange', 'pagehide']) {
+    window.addEventListener(event, () => loading.abort(), { signal: loading.signal, capture: true });
+  }
   try {
-    const r = await fetch(`${bridgeUrl().replace(/^ws/, 'http')}/api/tablet/workspace`);
-    const enc = r.ok ? shareFromHash(((await r.json()) as { link?: string }).link ?? '') : null;
+    const enc = await tabletWorkspace(bridgeUrl().replace(/^ws/, 'http'), loading.signal);
     if (!enc) return;
     const fresh = [...sources];
-    const got = await openWorkspaceLink(enc);
+    const got = await openWorkspaceLink(enc, loading.signal);
     if (!got) return;
     // the test pattern of a fresh start goes, unless it is all there is
     if (sources.length > fresh.length) for (const s of fresh) if (!state.panels.some((p) => p.sourceId === s.id)) removeSource(s);
     alertHud(got.unnamed ? t('tablet.tookOverPart', { overlay: t('tablet.mode.overlay') }) : t('tablet.tookOver'));
   } catch { /* the computer does not answer: the window starts like any other */ }
+  finally { loading.abort(); }
 }
 
 /** Add the workspace of a link and switch to it; `unnamed` = some panel showed a source that a link cannot name (or that is unknown here). */
-async function openWorkspaceLink(enc: string): Promise<{ name: string; missing: number; unnamed: boolean } | null> {
+async function openWorkspaceLink(enc: string, signal?: AbortSignal): Promise<{ name: string; missing: number; unnamed: boolean } | null> {
   const got = await decodeWorkspace(enc);
+  if (signal?.aborted) return null;
   if (!got) { alertHud(t('main.ws.badLink')); return null; }
   const cfg = got.config as unknown as LayoutConfig;
   cfg.saved ||= new Date().toISOString();

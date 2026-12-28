@@ -2,14 +2,14 @@
 // the bridge end to end – the second listener really serves the page, the pairing code leads to
 // it, a paired tablet is counted, and switching off closes the listener again.
 import { connect } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 // @ts-expect-error plain JS module
 import { DEVICE_TIMEOUT_MS, MAX_CODE_TRIES, MODES, TabletShare, newCode, newToken, tabletInfo, tabletUrls } from '../server/tablet.mjs';
 // @ts-expect-error plain JS module
 import { TEXTS, tabletPage } from '../server/tabletPage.mjs';
 import { controlAccess } from '../server/control.mjs';
-import { deviceName } from '../src/tablet';
+import { deviceName, tabletWorkspace } from '../src/tablet';
 
 /** A share whose listener is a stub: no socket, but the same state machine. */
 const stubShare = (now = () => 1000) => {
@@ -258,6 +258,46 @@ describe('the page', () => {
   });
 });
 
+describe('first workspace on a paired second screen', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  it('retries a busy bridge once and reads the returned workspace', async () => {
+    vi.useFakeTimers();
+    const read = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ link: '#ws=Studio~jabc' }));
+    vi.stubGlobal('fetch', read);
+    const loading = tabletWorkspace('http://bridge', new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await loading).toBe('Studio~jabc');
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('http://bridge/api/tablet/workspace'));
+  });
+  it('gives up after the second busy reply and stops immediately if pairing is refused', async () => {
+    vi.useFakeTimers();
+    const read = vi.fn().mockResolvedValue(new Response(null, { status: 503 }));
+    vi.stubGlobal('fetch', read);
+    const signal = new AbortController().signal;
+    const loading = tabletWorkspace('http://bridge', signal);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await loading).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+    read.mockClear().mockResolvedValue(new Response(null, { status: 403 }));
+    expect(await tabletWorkspace('http://bridge', signal)).toBeNull();
+    expect(read).toHaveBeenCalledOnce();
+  });
+  it('leaves a local selection intact if the operator intervenes before the retry', async () => {
+    vi.useFakeTimers();
+    const read = vi.fn().mockResolvedValue(new Response(null, { status: 503 }));
+    vi.stubGlobal('fetch', read);
+    const controller = new AbortController();
+    const loading = tabletWorkspace('http://bridge', controller.signal);
+    await vi.advanceTimersByTimeAsync(100);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await loading).toBeNull();
+    expect(read).toHaveBeenCalledOnce();
+  });
+});
+
 // ---- the bridge end to end: the second listener really answers
 describe('bridge', () => {
   let bridge: { port: number; close: () => void } | null = null;
@@ -314,6 +354,22 @@ describe('bridge', () => {
     await fetch(`${shared}/api/tablet/ping?id=p1&bye&token=${share!.token}`);
     expect(((await api('/api/tablet')).body as unknown as { devices: unknown[] }).devices).toEqual([]);
   });
+
+  it('keeps waiting for a workspace while a software frame delays the main window beyond 4 s', async () => {
+    const app = new WebSocket(base.replace('http', 'ws') + '/control?role=app');
+    try {
+      await new Promise<void>((ok, fail) => { app.once('open', ok); app.once('error', fail); });
+      const link = '#ws=Studio~jabc';
+      app.on('message', data => {
+        const { type, id, command } = JSON.parse(data.toString());
+        if (type !== 'command' || command?.cmd !== 'workspace.link') return;
+        setTimeout(() => app.send(JSON.stringify({ type: 'result', id, ok: true, result: { link } })), 4250);
+      });
+      const result = await fetch(`http://127.0.0.1:${share!.port}/api/tablet/workspace`, { headers: { cookie: `lzs_share=${share!.token}` } });
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual({ ok: true, link });
+    } finally { app.close(); }
+  }, 25_000);
 
   it('hands out nothing but the page without the pairing token', async () => {
     const shared = `http://127.0.0.1:${share!.port}`;

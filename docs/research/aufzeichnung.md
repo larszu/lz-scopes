@@ -10,8 +10,8 @@ Quelle ──► ffmpeg der Quelle ──► Ausgang 1: Analysebild (rawvideo/H.
                                      └► Segmentliste (CSV) ──► Bridge: Begleitdatei (JSON)
 ```
 
-- **Ein Prozess, zwei Ausgänge** (`server/recorder.mjs`, `server/record.mjs`). DeckLink, V4L2 und AVFoundation lassen sich nicht zweimal öffnen, Netzwerkkameras sollen keine zweite Sitzung bekommen. Die Aufnahme ist deshalb ein weiterer Ausgang desselben ffmpeg, der auch das Analysebild liefert (`ffmpegArgs({ extra })` in `server/index.mjs`, bei DeckLink/NDI in `server/helper-input.mjs`).
-- **Start/Stopp = Neustart des ffmpeg.** ffmpeg kann einem laufenden Prozess keinen Ausgang hinzufügen. Der alte Prozess endet sauber (SIGINT bzw. Ende der Eingabe bei RTP-Eigenempfang und Helfern), damit der MOV-Index des letzten Segments geschrieben wird; der WebSocket bleibt offen, die Bilder laufen nach dem Neustart weiter. Die Segmentnummern laufen über Neustarts weiter (`-segment_start_number`).
+- **FFmpeg-Quellen** erhalten beim Aufnahmestart einen zweiten Ausgang im selben Prozess. Das vermeidet einen zweiten Zugriff auf die Kamera. FFmpeg startet dafür neu. Der WebSocket bleibt offen, die Segmentnummern laufen weiter.
+- **Native Helfer** für DeckLink, AJA und NDI liefern die Bilder einmal. Die Bridge gibt sie unabhängig an Vorschau, Recorder und Ringpuffer weiter. Der Recorder erhält auch bei reduzierter Vorschau die volle Bildrate.
 - **Segment-Muxer** mit `-reset_timestamps 1`, Container Matroska oder MOV. Jedes fertige Segment meldet ffmpeg als CSV-Zeile `datei,start,ende` auf `pipe:4` (POSIX; mit `-segment_list_size 0` hängt ffmpeg an und spült nach jeder Zeile, die Liste wird nicht neu geschrieben). Unter Windows schreibt ffmpeg die Liste in eine Datei, die Bridge liest sie alle 100 ms nach.
 - **Netzwerkquellen** `-map 0:v:0 -map 0:a:0? -c copy` (MOV: Ton als PCM, HEVC mit `hvc1`-Tag). Im RTP-Eigenempfang liest ffmpeg die Access Units als Matroska von stdin (`server/mkv.mjs`) und kopiert sie unverändert in die Datei.
 - **Unkomprimierte Quellen** in der vollen Quellauflösung (der Analyse-Ausgang skaliert für sich):
@@ -25,6 +25,27 @@ Quelle ──► ffmpeg der Quelle ──► Ausgang 1: Analysebild (rawvideo/H.
 
   Der HEVC-Encoder wird je ffmpeg einmal mit einer kurzen Testkodierung ausgewählt (`pickHevcEncoder`): ein gelisteter Hardware-Encoder kann ohne GPU oder Treiber trotzdem scheitern.
 - **Browser-Quellen** (`src/record/browser.ts`): MediaRecorder (WebM VP9/VP8 bzw. MP4), Teile je Segmentlänge über `ws://…/record-upload`. Der Testbild-Generator zeichnet in eine Canvas außerhalb des Dokuments; `canvas.captureStream()` liefert dafür keine Bilder (Chromium erfasst nur gemalte Canvas). Die Quelle füttert deshalb einen `MediaStreamTrackGenerator` Bild für Bild mit `VideoFrame`s.
+
+## Stereoton und Synchronität (#357)
+
+Vor dem Start auf der Quellenkarte den Ton wählen. Die Wahl gilt für diese Quelle und auch für „Alle aufnehmen“. Der Ringpuffer behält seine eigenen Einstellungen.
+
+| Auswahl | Was in der Datei landet |
+|---|---|
+| Automatisch | Bisheriges Verhalten, bei nativen Helfern nur Bild. Ein Netzwerkstream kann seine ursprüngliche Tonspur behalten. |
+| Ohne Ton | Nur Bild. |
+| Sendeton | Eingebettetes Stereopaar 1/2 der Quelle. |
+| Messton | An einer Bridge-Quelle das gewählte Kanalpaar vor dem Abhörmix. Bei Browserkamera und Bildschirm die Stereospur einer bereits aktiven Messquelle vom Typ Audiogerät. |
+
+Für DeckLink oder AJA den Ton der Quelle einschalten. Die Bridge liefert 24-bit-PCM in zwei Kanälen. Sie vergleicht Bildzeit `FPTS` und Paketzeit `AUDI` auf der 48-kHz-Uhr der Karte und schreibt nur vollständig mit Ton belegte Bilder. Bei 29,97 fps folgen die Samplegrenzen der kumulierten Bilddauer. Lücken, fehlende Zeitstempel und Formatwechsel stoppen die Aufnahme. Im JSON stehen unter `audio.alignment` erster Takt, Anzahl der Eingabebilder und Samples, größte Abweichung vom Bildraster in Takten und eventuell ausgelassene Schlussbilder. Diese Werte prüfen die Zeitbasis. Die Lippensynchronität im angelieferten Programm lässt sich daraus allein nicht ablesen.
+
+Bei FFmpeg-Eingängen übernimmt der Recorder die Zeitstempel der beiden Spuren aus demselben Prozess. Die explizite Stereowahl braucht eine gemeinsame Zeitbasis. NDI und getrennte ST-2110-Ströme liefern dem Recorder aktuell keine solche Spur. Ein separates Web-Audio-Gerät lässt sich nicht an eine SDI-Uhr koppeln. Bei Browserkameras versieht MediaRecorder die Spuren mit Zeitstempeln. Der physische Geräteversatz bleibt unbekannt und steht als `null` in der Begleitdatei.
+
+**Prüfung mit Blitz und Piep**
+
+Das A/V-Testsignal durch die gewünschte Strecke schicken und mindestens fünf Sekunden aufnehmen. Das fertige Segment über die Bridge als Videodatei mit Ton laden und „Audio Ident & A/V-Versatz“ öffnen. Ein positiver Wert bedeutet Ton vor Bild. Die Bildauflösung der Messung und die Eingangslatenzen berücksichtigen. Die gemeinsame Wiedergabe über `rec:` zeigt weiterhin nur Bilder.
+
+`test/recordAudio.test.ts` prüft die Helfer mit simuliertem DeckLink- und AJA-Signal. Der Test dekodiert außerdem zwei 5-s-Aufnahmen mit Blitz und Piep, misst den Versatz mit dem A/V-Messer aus #236 und prüft einen absichtlich um 80 ms verzögerten Ton. Die Tests ersetzen keine Messung mit einer realen Karte.
 
 ## Ringpuffer
 

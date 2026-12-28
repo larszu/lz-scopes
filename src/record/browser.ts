@@ -6,8 +6,9 @@
 export interface UploadTarget { bridge: string; root: string; take: string; name: string }
 
 /** First container/codec this browser records; '' = MediaRecorder missing. */
-export function pickMime(isSupported: (m: string) => boolean = (m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)): string {
-  for (const m of ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4;codecs=avc1', 'video/mp4']) if (isSupported(m)) return m;
+export function pickMime(isSupported: (m: string) => boolean = (m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m), stereo = false): string {
+  const candidates = stereo ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/mp4;codecs=avc1,mp4a.40.2'] : ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4;codecs=avc1', 'video/mp4'];
+  for (const m of candidates) if (isSupported(m)) return m;
   return '';
 }
 export const extOf = (mime: string) => (mime.startsWith('video/mp4') ? 'mp4' : 'webm');
@@ -24,8 +25,8 @@ export class BrowserRecorder {
   readonly parts: { file: string; utcMs: number }[] = [];
   onError: (msg: string) => void = () => {};
 
-  constructor(private stream: MediaStream, private target: UploadTarget, private segmentMs: number) {
-    this.mime = pickMime();
+  constructor(private stream: MediaStream, private target: UploadTarget, private segmentMs: number, stereo = false) {
+    this.mime = pickMime(undefined, stereo);
   }
 
   start() {
@@ -41,6 +42,7 @@ export class BrowserRecorder {
 
   /** New file: own socket, own MediaRecorder (each file starts with its own header). */
   private next() {
+    const rec = new MediaRecorder(this.stream, { mimeType: this.mime });
     const ws = new WebSocket(this.url());
     ws.binaryType = 'arraybuffer';
     // chunks must reach the file in order: one chain per file, waiting for the socket first
@@ -53,7 +55,7 @@ export class BrowserRecorder {
         if (m.type === 'record' && m.file && !this.parts.some((p) => p.file === m.file)) this.parts.push({ file: m.file, utcMs: Date.now() });
       } catch { /* ignore */ }
     };
-    const rec = new MediaRecorder(this.stream, { mimeType: this.mime });
+    rec.onerror = (e) => this.onError((e as ErrorEvent).error?.message || 'MediaRecorder');
     rec.ondataavailable = (e) => {
       if (!e.data.size) return;
       this.bytes += e.data.size;
@@ -61,15 +63,15 @@ export class BrowserRecorder {
       chain = chain.then(async () => { const buf = await blob.arrayBuffer(); if (ws.readyState === WebSocket.OPEN) ws.send(buf); });
     };
     rec.onstop = () => { chain = chain.then(() => new Promise((ok) => setTimeout(ok, 300))).then(() => ws.close()); };
-    rec.start(1000);
+    try { rec.start(1000); } catch (e) { ws.close(); throw e; }
     this.rec = rec; this.ws = ws;
   }
 
   private rotate() {
     if (this.stopped) return;
-    this.rec?.stop();
+    if (this.rec && this.rec.state !== 'inactive') this.rec.stop();
     this.part++;
-    this.next();
+    try { this.next(); } catch (e) { this.onError((e as Error).message); }
   }
 
   /** Companion file (JSON) through the current socket. */
@@ -84,6 +86,6 @@ export class BrowserRecorder {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     if (final) this.sidecar(final);
-    this.rec?.stop();
+    if (this.rec && this.rec.state !== 'inactive') this.rec.stop();
   }
 }

@@ -258,7 +258,8 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
   let lastInfo = null;
   const recorder = ctx.recorder?.({
     restart: () => writers.sync(),
-    media: () => ({ width: fmt?.width ?? 0, height: fmt?.height ?? 0, fps: rates.full, filter: fieldPlan.filter, codec: label, audioMap: null }),
+    media: () => ({ width: fmt?.width ?? 0, height: fmt?.height ?? 0, fps: rates.full, filter: fieldPlan.filter, codec: label, audioMap: null,
+      audioChannels: aud?.channels, helperClock: !!aud && !!fmt?.fps && /^(DeckLink|AJA)$/i.test(label) }),
   }) ?? null;
   const writers = new HelperWriters(recorder, ctx.ffmpeg, HELPER_INPUT_FLAGS);
   ws.on('message', (data, isBinary) => {
@@ -323,7 +324,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
   /** INFO.audio → packetizer (new one when the format changes), or null. */
   const audioFormat = (info) => {
     const a = info?.audio;
-    const ok = wantSound && a && a.format === 's32le' && [2, 8, 16, 32, 64].includes(Number(a.channels)) && Number(a.sampleRate) === 48000;
+    const ok = wantSound && a && a.format === 's32le' && [2, 6, 8, 16, 32, 64].includes(Number(a.channels)) && Number(a.sampleRate) === 48000;
     if (!ok) { aud = null; return null; }
     if (!aud || aud.channels !== Number(a.channels)) {
       const channels = Number(a.channels);
@@ -341,6 +342,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
     const data = payload.subarray(8);
     const n = Math.floor(data.length / (aud.channels * 4));
     if (!n) return;
+    writers.audio(data, t, aud.channels);
     const pk = aud.pk;
     let anchor = aud.expected === null || t - aud.lastAnchor >= 5 * 48000;
     if (aud.expected !== null && t !== aud.expected) {
@@ -363,7 +365,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
   // whole frames only (frames.mjs)
   const onOut = (chunk) => asm?.push(chunk);
   // INFO fields that change the ffmpeg command; a new mode name alone (p ↔ PsF) only updates the card
-  const ffKey = (i) => JSON.stringify([i.width, i.height, i.fpsNum, i.fpsDen, i.pixel, i.matrix, i.range, i.interlaced, i.fieldOrder, i.audio?.channels ?? 0]);
+  const ffKey = (i) => JSON.stringify([i.width, i.height, i.fpsNum, i.fpsDen, i.pixel, i.matrix, i.range, i.interlaced, i.fieldOrder, i.audio?.channels ?? 0, i.audio?.sampleRate, i.audio?.format]);
   const startFf = (info) => {
     stopFf();
     const f = helperFormat(info);
@@ -378,7 +380,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
     fieldPlan = interlacePlan(info.interlaced ? (info.fieldOrder === 'tff' || info.fieldOrder === 'bff' ? info.fieldOrder : defaultFieldOrder(f.height)) : null, fieldOpts);
     rates = scanRates(fieldPlan, f.fps, fpsLimit);
     // Never discard fields ahead of bwdif or shorten a recording by its preview cap.
-    writers.configure(f, fieldPlan.filter);
+    writers.configure(f, fieldPlan.filter, info.audio);
     const capOutput = fieldPlan.deinterlace;
     previewGate = capOutput && fpsLimit && fpsLimit < rates.full
       ? new FrameGate({ fps: rates.full, limit: fpsLimit, max: Infinity }) : null;
@@ -455,7 +457,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
     } else if (tag === 'AUDI') {
       onAudio(payload);
     } else if (tag === 'FPTS') {
-      if (payload.length === 8) nextPts = Number(payload.readBigInt64LE(0)) / 48000;
+      nextPts = payload.length === 8 ? Number(payload.readBigInt64LE(0)) / 48000 : NaN;
     } else if (tag === 'VANC') {
       // SDI ancillary packets (DeckLink, AJA; #160): forwarded as they are, decoded in the browser (src/vanc.ts)
       let v;
@@ -475,7 +477,7 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       if (status && (status.code === 'decklink.noSignal' || status.code === 'aja.noSignal')) status = '';
       if ((!ff && !pack) || !fmt) return;
       if (!fmt.variable && payload.length !== fmt.bytes) { status = bmsg('helper.frameSize', `Picture size does not match (${payload.length} instead of ${fmt.bytes} bytes)`, { got: payload.length, want: fmt.bytes }); return; }
-      writers.write(payload);
+      writers.write(payload, Math.round(nextPts * 48000));
       // newest picture wins: skip when ffmpeg is still busy with the previous ones
       const pts = nextPts; nextPts = NaN;
       if (pack) {
@@ -494,6 +496,9 @@ export function startHelperStream(ws, { bin, args, env, label, params, ctx, audi
       const m = helperText(payload);
       // DeckLink/AJA helper: pictures replaced by newer ones while the pipe was full, or dropped by the
       // card's AutoCirculate ring (aja.dropped) – counted, no status text
+      if (m.code === 'decklink.noSignal' || m.code === 'aja.noSignal' || m.code === 'aja.dropped' || m.code === 'aja.noAudio') {
+        if (writers.running.get('rec')?.sync) writers.fail('rec', 'audioSync');
+      }
       if (m.code === 'decklink.skipped' || m.code === 'aja.skipped' || m.code === 'aja.dropped') { helperDropped += Number(m.params?.n) || 0; return; }
       if (m.code === 'st2110.stats') {
         // ST 2110 receiver counters once a second (server/st2110/receiver.mjs): broken frames count as dropped

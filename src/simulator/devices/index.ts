@@ -204,6 +204,14 @@ export async function createDevices(store: Store, env: Texture | null = null): P
   place(cHouse.root, C);
   const classic = await loadClassicParts(); if (classic) trash.push(classic);
   const cKeys = new KeyBank(ck, env), cKnobs = new KnobBank(kd, env, classic), shows = CAMS.map((_, i) => new Display(11.9, 3.9, unit(i), -11.8, 30));
+  // The original tutorial console has a continuous camera legend on the front lip.
+  // Keep the four camera numbers legible from a low seat, even with a hand on the lever.
+  const legend = new Display(C.w - 2, 1.95, 0, 0, 32);
+  legend.root.name = 'rcp-front-tally';
+  legend.root.position.set(0, 1.55, C.d / 2);
+  legend.root.rotation.x = Math.PI / 2 - 0.13;
+  cHouse.root.add(legend.root);
+  trash.push(legend);
   const balances = CAMS.map((_, i) => {const d = new Display(3.35, 7.0, unit(i)+4.55, 12.6, 48); d.root.name = 'rcp-balance-readout'; return d;});
   cHouse.deck.add(cKeys.root, cKnobs.root, ...shows.map((d) => d.root), ...balances.map(d=>d.root));
   const rcp = new Device('rcp', cHouse.root, cHouse.deck, 'rcp', (key) => { cKeys.hover(key); cKnobs.hover(key); held.hover = key; });
@@ -297,6 +305,17 @@ export async function createDevices(store: Store, env: Texture | null = null): P
       c.font = font(1.25, 700); c.textAlign = 'left'; c.fillStyle = '#ffb648'; c.fillText(OUT_SHORT[r.ask.out], 0.7, h / 2 + 0.05);
       c.fillStyle = '#8d949b'; c.fillText('◀', w * 0.3, h / 2 + 0.05); c.fillStyle = '#3ddc7a'; c.fillText(SHORT[r.out[r.ask.out]], w * 0.37, h / 2 + 0.05);
       if (r.ask.in) { c.fillStyle = no ? '#ff4a3a' : '#eef1f4'; c.fillText(no ? (on ? 'LOCKED' : '') : `→ ${SHORT[r.ask.in]} ?`, w * 0.66, h / 2 + 0.05); }
+    });
+    legend.show(CAMS.map(id => air[id]).join('/') + s.hand, (c, w) => {
+      c.textAlign = 'center';
+      c.font = font(0.9, 700);
+      CAMS.forEach((id, i) => {
+        const x = w / 2 + unit(i);
+        c.fillStyle = s.hand === id ? '#fff' : '#c4ccd4';
+        c.fillText('CAM 0' + (i + 1), x, 0.6);
+        c.fillStyle = air[id] === 'air' ? '#ff5042' : air[id] === 'preview' ? '#59f39b' : '#242b32';
+        c.fillRect(x - 4.9, 1.24, 9.8, 0.48);
+      });
     });
     CAMS.forEach((cam, i) => {
       const u = s.ccu[cam], v = u.controls, mine = s.hand === cam;

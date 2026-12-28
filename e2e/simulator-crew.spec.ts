@@ -88,3 +88,50 @@ test('Optional shoulder tap stays separate from intercom and resets on leaving f
     })).toEqual([false, 0, null, false]);
   } finally { await ctx.close(); }
 });
+
+test('Crew cable stops the actual camera until the correct Intercom release, then resets', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`${base}simulator.html?view=3d&probe&crewSeed=23000`);
+    await page.waitForFunction(() => !!(window as any).game, null, { timeout: 150000 });
+    await page.locator('[data-mission="free"]').click();
+    await page.getByRole('button', { name: 'Intercom', exact: true }).click();
+    const release = page.getByRole('button', { name: 'Kabel lösen', exact: true });
+    const check = page.getByLabel('Optionale Crew-Fehler');
+    await expect(release).toBeHidden();
+    await check.check();
+    // Skip only the preceding focus exercise and idle interval. The movement,
+    // captions, requests, stop and recovery use the normal frame loop.
+    const { id, home } = await page.evaluate(() => {
+      const { crew, studio } = (window as any).game;
+      const focus = crew.incident ?? crew.tick(8);
+      crew.correct(focus.cam, 'focus');
+      crew.tick(60, () => false);
+      const id: string = crew.motion.cam;
+      return { id, home: studio.cams[id].camera.position.toArray() as number[] };
+    });
+    const displacement = () => page.evaluate(({ id, home }) => {
+      const { studio } = (window as any).game;
+      const p = studio.cams[id].camera.position;
+      return Math.hypot(p.x - home[0], p.z - home[2]);
+    }, { id, home });
+    const channel = page.getByLabel('Kamera-Kanal');
+    const caption = page.locator('.say.on');
+    await expect(caption).toContainText('Das Kabel hängt');
+    await expect.poll(displacement).toBeCloseTo(34);
+    await channel.selectOption('cam4');
+    await release.click();
+    await expect(caption).toContainText('Bereit, Fokus normal');
+    expect(await displacement()).toBeCloseTo(34);
+    await channel.selectOption(id);
+    await release.click();
+    await expect(caption).toContainText('bitte das Kabel lösen');
+    await expect(caption).toContainText('Kabel frei');
+    await expect.poll(displacement).toBeGreaterThan(45);
+    await expect.poll(displacement).toBeCloseTo(0);
+    await check.uncheck();
+    await expect(release).toBeHidden();
+    expect(await page.evaluate(() => (window as any).game.crew.motion)).toBeNull();
+  } finally { await ctx.close(); }
+});

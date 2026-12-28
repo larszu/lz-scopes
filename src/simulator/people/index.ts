@@ -3,7 +3,7 @@
 // scripts/simulator3d/people.py. All in centimetres; yaw 0 looks towards −z.
 
 import {
-  Bone, BufferAttribute, BufferGeometry, CanvasTexture, Group, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, SRGBColorSpace, Skeleton, SkinnedMesh, Sphere, TextureLoader, Vector2, Vector3, DoubleSide, type Texture,
+  Bone, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Group, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, SRGBColorSpace, Skeleton, SkinnedMesh, Sphere, TextureLoader, Vector2, Vector3, DoubleSide, FrontSide, type Texture,
 } from 'three';
 import type { People, Person, Pose, RoleId, V3 } from '../contract';
 import info from './assets/people.json';
@@ -65,7 +65,7 @@ class Figure implements Person {
   }
   private clip(name: string): Clip { return this.clips.get(name) ?? this.clips.get('idle_neutral_01')!; }
   private go(p: Pose, cut = false) {
-    const legs = p === 'stand' || p === 'carry' || p === 'operate' ? (this.speed > RUN_FROM ? 'run' : this.speed > 8 ? 'walk' : p) : p;
+    const legs = p === 'stand' || p === 'carry' || p === 'operate' ? (Math.abs(this.speed) > RUN_FROM ? 'run' : Math.abs(this.speed) > 8 ? 'walk' : p) : p;
     for (const [half, list] of [['lower', this.lower], ['upper', this.upper]] as const) {
       const from = half === 'upper' && p === 'carry' ? p : legs, name = POSES[from][half], walk = from === 'walk' || from === 'run', c = this.clip(name);
       if (list[0]?.clip === c) continue;
@@ -93,7 +93,7 @@ class Figure implements Person {
 
   update(dt: number) {
     this.t += dt;
-    const fade = dt / (this.speed > 8 ? 0.22 : 0.35);
+    const fade = dt / (Math.abs(this.speed) > 8 ? 0.22 : 0.35);
     for (const list of [this.lower, this.upper]) {
       list.forEach((l, i) => { l.weight = Math.max(0, Math.min(1, l.weight + (i ? -fade : fade))); l.time += dt * (l.walk ? stepRate(this.speed, l.clip.pace, this.leg) : 1); });
       for (let i = list.length - 1; i > 0; i--) if (list[i].weight <= 0) list.splice(i, 1);
@@ -212,6 +212,36 @@ class Figure implements Person {
 }
 export { Figure };
 
+// The short hair on the left operator mixes scalp normals with opposing
+// card normals. Light both sides as one volume, keeping local detail where
+// the authored normals follow the scalp. Longer hairstyles have other bounds.
+function smoothShortHair(g: BufferGeometry, material: number) {
+  const group = g.groups[material];
+  if (!group || !g.index) return;
+  const ids = new Set(g.index.array.subarray(group.start, group.start + group.count));
+  const position = g.getAttribute('position'), normal = g.getAttribute('normal').clone();
+  const bounds = new Box3(), radial = new Vector3(), strand = new Vector3();
+  const corners = new Map<string, number[]>();
+  for (const i of ids) {
+    bounds.expandByPoint(radial.fromBufferAttribute(position, i));
+    const key = radial.toArray().join('/');
+    if (!corners.has(key)) corners.set(key, []);
+    corners.get(key)!.push(i);
+  }
+  const center = bounds.getCenter(new Vector3()), sum = new Vector3();
+  for (const shared of corners.values()) {
+    radial.fromBufferAttribute(position, shared[0]).sub(center).normalize();
+    sum.copy(radial).multiplyScalar(shared.length);
+    for (const i of shared) {
+      strand.fromBufferAttribute(normal, i).normalize();
+      sum.addScaledVector(strand, strand.dot(radial));
+    }
+    sum.normalize();
+    for (const i of shared) normal.setXYZ(i, sum.x, sum.y, sum.z);
+  }
+  g.setAttribute('normal', normal);
+}
+
 export interface PeopleOptions { env?: Texture | null; /** clip names and speeds for the work bench */ }
 export async function createPeople({ env = null }: PeopleOptions = {}): Promise<Omit<People, 'spawn'> & { spawn(role: RoleId): Figure }> {
   const bin = await (await fetch(binUrl)).arrayBuffer(), clips: Record<string, Map<string, Clip>> = {}, geos = new Map<string, BufferGeometry>(), mats = new Map<string, MeshStandardMaterial[]>(), textures: Texture[] = [], blob = shadowBlob(), loader = new TextureLoader();
@@ -224,15 +254,26 @@ export async function createPeople({ env = null }: PeopleOptions = {}): Promise<
     for (let i = 0; i < n * 2; i++) uv[i] = p.uvLo[i % 2] + (uv16[i] / 65535) * p.uvSize[i % 2];
     g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(pos, 3)); g.setAttribute('normal', new BufferAttribute(new Int8Array(bin, p.normal, n * 3), 3, true)); g.setAttribute('uv', new BufferAttribute(uv, 2));
     g.setAttribute('skinIndex', new BufferAttribute(si, 4)); g.setAttribute('skinWeight', new BufferAttribute(new Uint8Array(bin, p.sw, n * 4), 4, true)); g.setIndex(new BufferAttribute(new Uint16Array(bin, p.index[0], p.index[1]), 1));
-    let at = 0; p.groups.forEach(([, c], i) => { g!.addGroup(at, c, i); at += c; }); geos.set(role, g); return g;
+    let at = 0; p.groups.forEach(([, c], i) => { g!.addGroup(at, c, i); at += c; });
+    if (role === 'operator3') smoothShortHair(g, p.groups.findIndex(([part]) => part === 'opacity'));
+    geos.set(role, g); return g;
   };
   const materials = (role: string) => {
     let m = mats.get(role); if (m) return m;
     m = DATA.people[role].groups.map(([part]) => {
       const name = part.replace(/_/g, '-'), hair = /opacity/.test(part), glass = /glasses/.test(part);
       if (glass) return new MeshStandardMaterial({ map: tex(role, `${name}-opacity-color`, true), transparent: true, depthWrite: false, side: DoubleSide, roughness: 0.15, metalness: 0.2, envMap: env, envMapIntensity: 0.5 });
-      return hair ? new MeshStandardMaterial({ map: tex(role, `${name}-color`, true), alphaTest: 0.22, alphaToCoverage: true, side: DoubleSide, roughness: 0.7, envMap: env, envMapIntensity: 0.5 })
-        : new MeshStandardMaterial({ map: tex(role, `${name}-color`, true), normalMap: tex(role, `${name}-normal`, false), roughness: part === 'head' ? 0.58 : 0.86, metalness: 0, envMap: env, envMapIntensity: 0.6 });
+      // Both operator meshes already carry a separately wound reverse face
+      // for every hair triangle. DoubleSide renders coincident cards twice.
+      if (hair) {
+        const cards = role === 'operator2' || role === 'operator3';
+        return new MeshStandardMaterial({
+          map: tex(role, `${name}-color`, true), alphaTest: cards ? 0.14 : 0.22, alphaToCoverage: true,
+          side: cards ? FrontSide : DoubleSide, roughness: cards ? 0.98 : 0.7,
+          envMap: env, envMapIntensity: cards ? 0.12 : 0.5,
+        });
+      }
+      return new MeshStandardMaterial({ map: tex(role, `${name}-color`, true), normalMap: tex(role, `${name}-normal`, false), roughness: part === 'head' ? 0.58 : 0.86, metalness: 0, envMap: env, envMapIntensity: 0.6 });
     });
     mats.set(role, m); return m;
   };

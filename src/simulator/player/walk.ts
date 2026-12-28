@@ -1,7 +1,7 @@
 // Shading simulator: walking and the camera behind the shoulder. Pure arithmetic, no three.js and no DOM
 // (test/simWalk.test.ts): nobody walks through a wall or a desk and the camera never ends up inside one.
 
-import { FLOOR, ROOMS, type Block, type RoomId, type V3 } from '../contract';
+import { FLOOR, GALLERY_Z, ROOMS, type Block, type RoomId, type V3 } from '../contract';
 
 export const RADIUS = 23, SPEED = { walk: 170, run: 400, crouch: 85 } as const;
 export interface Walker { x: number; z: number; vx: number; vz: number; /** direction the body faces */ yaw: number; crouch: number }
@@ -44,7 +44,22 @@ export function walk(w: Walker, wish: Wish, look: number, dt: number, blocks: re
   return { x, z, vx, vz, yaw, crouch: w.crouch + ((wish.crouch ? 1 : 0) - w.crouch) * (1 - Math.exp(-dt * 10)) };
 }
 
-export function roomAt(x: number): RoomId { return x < ROOMS.regie.x[1] + 4 ? 'regie' : x < ROOMS.studio.x[0] ? 'passage' : 'studio'; }
+export function roomAt(x: number): RoomId {
+  if (x < ROOMS.gallery.x[0]) return 'hall';
+  if (x < ROOMS.regie.x[0]) return 'gallery';
+  return x < ROOMS.regie.x[1] + 4 ? 'regie' : x < ROOMS.studio.x[0] ? 'passage' : 'studio';
+}
+
+/** The two passages have different centre lines. Aim through the next portal. */
+export function waypoint(x: number, destination: V3): V3 {
+  const here = roomAt(x), there = roomAt(destination[0]);
+  if (here === there) return destination;
+  if (here === 'gallery' && there === 'hall') return [-750, FLOOR, GALLERY_Z];
+  if (here === 'passage' && there === 'studio') return [500, FLOOR, 250];
+  if (here === 'hall' || here === 'gallery') return [-295, FLOOR, GALLERY_Z];
+  if (here === 'studio' || here === 'passage') return [300, FLOOR, 250];
+  return there === 'hall' || there === 'gallery' ? [-750, FLOOR, GALLERY_Z] : [500, FLOOR, 250];
+}
 /** Is a ball of radius r at this point inside a block, a wall or a ceiling? */
 export function blocked(x: number, y: number, z: number, blocks: readonly Block[], r: number): boolean {
   const h = ROOMS[roomAt(x)].h; if (y > FLOOR + h - r || y < FLOOR + r) return true;

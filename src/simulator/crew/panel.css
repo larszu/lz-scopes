@@ -3,3 +3,11 @@
 .g3 .crew-content { max-height: calc(100dvh - 196px); overflow-y: auto; }
 .g3 .crew-practice button:disabled { color: #b7c1ce; cursor: default; }
 .g3 .crew-reply { background: #ffda7c; color: #241d0f; border-radius: 12px 0 12px 12px; padding: 10px 14px; font-size: 15px; }
+/* Keep the seated look controls clear when the production selector is present. */
+@media(min-width:640px){
+  .g3 .crew-practice:has([data-production]){grid-template-columns:auto auto}
+  .g3 .crew-practice:has([data-production]) .crew-content{grid-column:1 / -1}
+}
+@media(max-width:639px){
+  .g3 .crew-practice [data-production]{max-width:45vw;white-space:normal}
+}

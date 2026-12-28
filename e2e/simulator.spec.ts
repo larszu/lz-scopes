@@ -856,3 +856,72 @@ test('Free practice: take a grey card, exchange at the stand and return the colo
   expect(await useAt(1420, 285)).toEqual(['mark', 'grey', null]);
   await ctx.close();
 });
+
+test('Concert hall: walk out and back, switch all four sources and cut to a live camera', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
+  const page = await ctx.newPage(), errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(`${base}simulator.html?view=3d&probe`);
+  await page.waitForFunction(() => !!window.game, null, { timeout: 150_000 });
+  await expect(page.locator('[data-mission="hall"]')).toBeVisible();
+  await page.locator('[data-mission="free"]').click();
+  const production = page.locator('[data-production]');
+  await expect(production).toHaveAttribute('data-production', 'studio');
+  const pictures = () => page.evaluate(async () => {
+    const { feeds } = window.game! as unknown as { feeds: { read(id: string): Promise<Uint8Array> } };
+    const result: number[][] = [];
+    for (const id of ['cam1', 'cam2', 'cam3', 'cam4', 'multi2']) {
+      const frame = await feeds.read(id), samples: number[] = [];
+      for (let i = 0; i < frame.length; i += 1612) samples.push(frame[i], frame[i + 1], frame[i + 2]);
+      result.push(samples);
+    }
+    return result;
+  });
+  await calm(page);
+  const studio = await pictures(), original = await page.evaluate(() => window.game!.s.mixer.pgm);
+  await page.keyboard.press('e');
+  const face = (angle: number) => page.evaluate(a => {
+    const g = window.game!;
+    g.put(g.player.w.x, g.player.w.z, a);
+  }, angle);
+  await face(Math.PI / 2);
+  await page.keyboard.down('w');
+  await page.waitForFunction(() => window.game!.player.w.x < -780, null, { timeout: 90_000 });
+  await page.keyboard.up('w');
+  await expect(production).toHaveAttribute('data-production', 'hall');
+  await face(.65);
+  await calm(page);
+  await page.screenshot({ path: join(SHOTS, 'game-hall.png') });
+  const hall = await pictures();
+  for (const [i, values] of hall.entries()) {
+    expect(Math.max(...values) - Math.min(...values)).toBeGreaterThan(35);
+    const difference = values.reduce((n, v, j) => n + Math.abs(v - studio[i][j]), 0) / values.length;
+    expect(difference, 'separate feed ' + i).toBeGreaterThan(4);
+  }
+  await face(Math.PI / 2);
+  await page.keyboard.down('s');
+  await page.waitForFunction(() => window.game!.player.w.x > -250, null, { timeout: 90_000 });
+  await page.keyboard.up('s');
+  await expect(production).toHaveAttribute('data-production', 'hall');
+  await sit(page, 'mixer');
+  await page.keyboard.press('3');
+  await state(page, g => g.s.mixer.pvw).toBe('cam3');
+  await page.keyboard.press('Space');
+  await state(page, g => g.s.mixer.pgm).toBe('cam3');
+  await expect.poll(() => page.evaluate(() => {
+    const { venue } = window.game! as unknown as { venue: { cameras: { rigs: { cam3: { tally: { material: { color: { r: number } } } } } } } };
+    return venue.cameras.rigs.cam3.tally.material.color.r;
+  })).toBeGreaterThan(1);
+  await page.keyboard.press('b');
+  await expect(production).toHaveAttribute('data-production', 'studio');
+  await state(page, g => g.s.mixer.pgm).toBe(original);
+  await production.click();
+  await state(page, g => g.s.mixer.pgm).toBe('cam3');
+  await page.evaluate(() => window.game!.begin('first'));
+  await page.locator('.g3 .btn2.main').click();
+  await page.keyboard.press('b');
+  await expect(production).toBeHidden();
+  await expect(production).toHaveAttribute('data-production', 'studio');
+  expect(errors).toEqual([]);
+  await ctx.close();
+});

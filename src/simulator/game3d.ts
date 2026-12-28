@@ -21,14 +21,16 @@ import { cards, freePractice, newGame, startMission, type Results, type Stars } 
 import { createPeople } from './people';
 import { laptopContact, type Side } from './people/grip';
 import { createHud } from './player/hud';
-import { crewPractice } from './crew/practice';
+import { crewPractice, type CrewRequest } from './crew/practice';
 import { crewPanel } from './crew/panel';
 import { localCrewVoice } from './crew/voice';
 import { createSound } from './player/sound';
-import { boom, lookDir, playerBodyView, roomAt, speedOf, turnTo, walk, walkerAt, type Wish } from './player/walk';
+import { boom, lookDir, playerBodyView, roomAt, speedOf, turnTo, walk, walkerAt, waypoint, type Wish } from './player/walk';
 import { createRegie } from './regie';
 import { PLATE_H, PLATE_W } from './scene';
 import { createStudio } from './studio';
+import { createHall } from './hall';
+import { concertPractice, productions, type Production } from './hall/production';
 
 const k = (s: string, p?: Record<string, string | number>) => t(`shplay.${s}` as Key, p);
 const SAVE = 'lz-scopes.simulator.game', EYES = 160;
@@ -47,32 +49,48 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   renderer.toneMapping = NeutralToneMapping; renderer.shadowMap.enabled = !opt.light; renderer.setClearColor(0x000000, 1); const SHARP = opt.light ? 0.6 : Math.min(devicePixelRatio, 1.5); renderer.setPixelRatio(SHARP);
   const scene = new Scene(), cam = new PerspectiveCamera(58, 1, 3, 3200), env = opt.light ? null : new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.background = new Color(0x020203); cam.layers.enable(LAYER.studio);
   const sound = createSound(); sound.muted = saved.muted; const s = newGame(), store: Store = { s, changed: (what, detail) => changed(what, detail) };
-  let crew = crewPractice(1), crewMode = false, crewPending: {id: CamId; correct: boolean; left: number} | null = null;
+  let crew = crewPractice(1), crewMode = false, crewPending: {id: CamId; action: CrewRequest; left: number} | null = null;
+  const replySeconds = 2.2;
   const crewVoice = localCrewVoice(lang); crewVoice.muted = saved.muted;
   const laptop = createLaptop({ app: opt.app, env }), hud = createHud(canvas, laptop.layer, {
     start: (id) => begin(id), go: () => { hud.close(); capture(); }, resume: () => { hud.close(); if (!station) capture(); }, menu: () => menu(), hint: () => hint(), review: () => review(), place: (id) => sit(id), stand: () => stand(), use: () => use(), laptopMove: (dir) => moveLaptop(dir), laptopTogether: () => toggleTogether(), resetLook: () => resetLook(),
     who: (f) => { saved.female = f; save(); body(); menu(); }, mute: (on) => { saved.muted = sound.muted = crewVoice.muted = on; save(); menu(); }, flat: () => opt.flat(),
   }, opt.appUrl);
   const panel = crewPanel({
-    slapstick: on => studio.slapstick.enable(on && crewMode, run?.id), tap: tapOperator,
-    enable: (on) => crew.enable(on), request: (id, correct) => crewRequest(id, correct), volume: v => { crewVoice.volume = v; }});
+    slapstick: on => studio.slapstick.enable(on && crewMode, studioRun?.id), tap: tapOperator,
+    enable(on) {
+      crew.enable(on && crewMode);
+      if (!crew.enabled) { crewPending = null; crewVoice.stop(); studio.movePedestal(null); }
+    },
+    request: crewRequest, volume: v => { crewVoice.volume = v; }});
   panel.voice(crewVoice.available); crewVoice.onVoicesChanged(() => panel.voice(crewVoice.available));
+  const sourceButton = h('button', { type: 'button', 'data-production': '', title: k('hall.change'), 'aria-keyshortcuts': 'B',
+    onclick: () => changeProduction(desk.active === 'hall' ? 'studio' : 'hall') });
+  panel.root.prepend(sourceButton);
   hud.el.append(panel.root);
   host.replaceChildren(hud.el); hud.loading(0.05);
 
   // ---------------------------------------------------------------- parts
   const people = await createPeople({ env }); hud.loading(0.45);
-  const regie = createRegie({ people, env, sign: { air: k('air'), off: k('off') } }), studio = createStudio({ people, store, env, light: opt.light }); hud.loading(0.7);
-  const devices = await createDevices(store, env), amb = new HemisphereLight(0xffffff, 0x8a8f98, opt.light ? 4.2 : 0.35); amb.layers.enable(LAYER.studio); scene.add(regie.root, studio.root, devices.root, laptop.root, amb); if (opt.light) { dimDecor(scene); scene.add(new HemisphereLight(0xdfe8f2, 0x6a625a, 2)); }
+  const desk = productions(s);
+  const localStore = (name: Production): Store => ({ get s() { return desk[name]; }, changed: store.changed });
+  const regie = createRegie({ people, env, studioOnAir: () => desk.studio.studio.air, sign: { air: k('air'), off: k('off') } }), studio = createStudio({ people, store: localStore('studio'), env, light: opt.light }); hud.loading(0.7);
+  const venue = createHall(people, localStore('hall'), env, !!opt.light);
+  scene.add(venue.corridor, venue.root); venue.root.visible = false;
+  const devices = await createDevices(store, env), amb = new HemisphereLight(0xffffff, 0x8a8f98, opt.light ? 4.2 : 0.35); amb.layers.enable(LAYER.studio); amb.layers.enable(LAYER.hall); scene.add(regie.root, studio.root, devices.root, laptop.root, amb); if (opt.light) { dimDecor(scene); scene.add(new HemisphereLight(0xdfe8f2, 0x6a625a, 2)); }
   const footage = await (opt.footage?.() ?? Promise.resolve(null)).catch(() => null); let concert: Concert | null = null;
   const hall: Concert = { w: PLATE_W, h: PLATE_H, frame: (at) => concert?.frame(at) ?? null }; // it arrives later, the show starts without it
   const feeds = createFeeds({ renderer, scene, cams: studio.cams, footage, concert: hall, light: opt.light }); hud.loading(0.9);
-  for (const id of CAMS) studio.bindViewfinder(id, screenMaterial(feeds.texture(id), 0.94));
+  for (const id of CAMS) {
+    studio.bindViewfinder(id, screenMaterial(feeds.texture(id), .94));
+    venue.cameras.bindViewfinder(id, screenMaterial(feeds.texture(id), .94));
+  }
   void opt.concert?.().then((c) => { concert = c; }).catch(() => undefined);
-  const blocks: readonly Block[] = [...regie.blocks, ...studio.blocks, ...devices.blocks, ...laptop.blocks];
+  const blocks: readonly Block[] = [...regie.blocks, ...studio.blocks, ...venue.blocks, ...devices.blocks, ...laptop.blocks];
   const show = (o: Object3D | undefined, level2: number) => { const m = screenMaterial(null, level2); if (o) (o as Mesh).material = m; return m; };
   for (const [n, id] of [['wallL', 'multi1'], ['wallR', 'multi2'], ['pvw', 'pvw'], ['pgm', 'pgm']] as const) show(regie.screens[n], 0.92).map = feeds.texture(id);
   const routed = { monitor: show(regie.screens.shading, 0.95), floor: show(studio.screens.floor, 0.95), led: show(studio.screens.led, 0.6) };
+  const stage = { floor: show(venue.floor, .95), led: show(venue.led, .65) };
   // Only the simulated shading desk is affected; never change feed routing or hardware.
   const normalMonitorColor = routed.monitor.color.clone();
   const coffee = createCoffee(on => { if (on) routed.monitor.color.setScalar(0); else routed.monitor.color.copy(normalMonitorColor); }, text => hud.toast(text));
@@ -82,7 +100,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
 
   // ---------------------------------------------------------------- player
   let me = people.spawn(saved.female ? 'playerF' : 'playerM'), w = walkerAt(40, 250, 0.4), yaw = 0.2, pitch = -0.08, third = saved.third, station: StationId | null = null, reach = 190, side = 1, stepped = 0, busy: { until: number; total: number; text: string; done: () => void } | null = null;
-  function body() { me.dispose(); me = people.spawn(saved.female ? 'playerF' : 'playerM'); scene.add(me.root); me.layers((1 << LAYER.world) | (1 << LAYER.studio)); }
+  function body() { me.dispose(); me = people.spawn(saved.female ? 'playerF' : 'playerM'); scene.add(me.root); me.layers((1 << LAYER.world) | (1 << LAYER.studio) | (1 << LAYER.hall)); }
   body();
   // from one view to the next the camera flies
   const from = { p: new Vector3(), q: new Quaternion(), fov: 58, at: 1, len: 0.6 }, goal = { p: new Vector3(), q: new Quaternion(), fov: 58 }, fly = (len = 0.65) => { from.p.copy(cam.position); from.q.copy(cam.quaternion); from.fov = cam.fov; from.at = 0; from.len = len; };
@@ -133,13 +151,13 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     if (s.studio.chart === 'carried') { add(drop, 'mark', CREW_AT.chart.p[0], CREW_AT.chart.p[2], 190); add(drop, 'home', rackX(heldChart(s.studio) ?? 'colour'), CREW_AT.chartHome.p[2], 190); }
     else if (coffee.phase === 'carried') { const cup = coffee.nearby(); if (cup) add(coffee.touch, cup.key, cup.p[0], cup.p[2], 110); } // a held mug must be put down, not compete with the nearby chair
     else { const cup = coffee.nearby(); if (cup) add(coffee.touch, cup.key, cup.p[0], cup.p[2], 110);
-      const stand = mounted(s.studio);
+      const stand = desk.active === 'studio' ? mounted(s.studio) : null;
       if (stand) add(take, stand, CREW_AT.chart.p[0], CREW_AT.chart.p[2], 120);
       for (const kind of patterns) {
-        if (kind !== stand && (crewMode || kind === 'colour')) add(take, kind, rackX(kind), CREW_AT.chartHome.p[2], 120);
+        if (desk.active === 'studio' && kind !== stand && (crewMode || kind === 'colour')) add(take, kind, rackX(kind), CREW_AT.chartHome.p[2], 120);
       }
       for (const c2 of CAMS) if (s.ccu[c2].dead) add(cable, c2, plugOf(c2)[0], plugOf(c2)[2], 170); for (const id of ['shading', 'mixer'] as const) add(seats[id], id, STATIONS[id].body.p[0], STATIONS[id].body.p[2], 125); }
-    if (!best.length && s.studio.chart !== 'carried' && coffee.phase !== 'carried' && !busy) return studio.demandNear(w.x, w.z, yaw);
+    if (!best.length && s.studio.chart !== 'carried' && coffee.phase !== 'carried' && !busy) return (desk.active === 'hall' ? venue.cameras : studio).demandNear(w.x, w.z, yaw);
     return best.sort((a, b) => a.d - b.d)[0]?.hit ?? null;
   }
   function use() { if (hud.open) return; sound.start(); if (station) return; const x = nearby(); if (x) { x.part.down(x.key); hud.prompt('E', null); } }
@@ -153,14 +171,44 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   function begin(id: string) {
     resetHands();
     sound.start(); resetCrew(); clearGuide(); steps = 0; const all = list(), i = now ? now.no : 0; if (id === 'again') id = now?.id ?? all[0].id; if (id === 'next') id = all[i]?.id ?? 'free';
+    const startHall = id === 'hall';
+    if (startHall) id = 'free';
     studio.resetDemands(id === 'free');
     coffee.setEnabled(id === 'free');
     if (station) { laptop.focus(false); station = null; regie.seat(null); hud.seated(null); size(); } w = walkerAt(60, 262, 0.35); yaw = 0.35; pitch = -0.08; busy = null; hud.tip(null); hover(null);
-    if (id === 'free') { crewMode = true; const seed = Number(new URLSearchParams(location.search).get('crewSeed')); crew = crewPractice(Number.isSafeInteger(seed) && seed > 0 && seed < 2147483647 ? seed : 1 + (Date.now() % 9973)); panel.show(true); now = null; run = freePractice(store, 1 + (Date.now() % 9973)); hud.close(); sit('rcp'); return; }
+    if (id === 'free') { crewMode = true; const seed = Number(new URLSearchParams(location.search).get('crewSeed')); crew = crewPractice(Number.isSafeInteger(seed) && seed > 0 && seed < 2147483647 ? seed : 1 + (Date.now() % 9973)); panel.show(true); now = null; run = freePractice(store, 1 + (Date.now() % 9973)); studioRun = run;
+      hud.close(); sit('rcp');
+      if (startHall) changeProduction('hall'); else hud.toast(k('hall.go'));
+      return;
+    }
     now = all.find((c) => c.id === id)!; run = startMission(id, store); hud.live(null, null); hud.brief(now);
   }
   function review() { if (!run || hud.open) return; const result = run.review(); hud.feedback(result.message, result.ok); }
-  function resetCrew() { studio.slapstick.reset(); crewMode = false; crewPending = null; crew.reset(); crewVoice.stop(); panel.show(false); }
+  let studioRun: MissionRun | null = null, concertRun = concertPractice();
+  function routeProduction() {
+    const live = desk.active === 'hall';
+    panel.studioControls(!live);
+    feeds.selectProduction(desk.active, live ? venue.cameras.cams : studio.cams);
+    // Inactive confidence screens stay dark rather than relabelling another show's pictures.
+    studio.showViewfinders(!live); venue.cameras.showViewfinders(live); venue.onAir(live);
+    for (const m of [routed.floor, routed.led]) m.color.setScalar(live ? 0 : m === routed.floor ? .95 : .6);
+    for (const m of [stage.floor, stage.led]) m.color.setScalar(!live ? 0 : m === stage.floor ? .95 : .65);
+    sourceButton.textContent = 'B · ' + k(live ? 'hall.switchStudio' : 'hall.switchHall');
+    sourceButton.setAttribute('data-production', desk.active);
+  }
+  function changeProduction(name: Production) {
+    if (!crewMode || !studioRun || hud.open || busy || name === desk.active) return;
+    if (s.studio.chart === 'carried' || coffee.phase === 'carried') { hud.toast(k('hall.blocked')); return; }
+    resetHands(); hover(null); hud.tip(null); crewPending = null; crewVoice.stop();
+    desk.select(name);
+    run = name === 'hall' ? concertRun : studioRun;
+    routeProduction(); hud.toast(k(name === 'hall' ? 'hall.name' : 'hall.studio'));
+  }
+  function resetCrew() {
+    crewMode = false; crewPending = null; crew.reset(); studio.movePedestal(null); studio.slapstick.reset(); crewVoice.stop(); panel.show(false);
+    desk.reset(); studioRun = null; concertRun = concertPractice(); venue.cameras.resetDemands(true);
+    routeProduction();
+  }
   function carryingProp() { return s.studio.chart === 'carried' || coffee.phase === 'carried'; }
   function canTap() {
     return crewMode && run?.id === 'free' && !hud.open && !station && !busy && w.crouch < .2 && !carryingProp();
@@ -170,32 +218,37 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   }
   function animateTap(dt: number) {
     const gag = studio.slapstick;
-    if (!gag.enabled) return;
+    if (!gag.enabled || desk.active === 'hall') return;
     const available = canTap();
     if (gag.update(dt, available ? me : null, yaw, carryingProp())) sound.play('bar', .7);
     panel.cue(available ? gag.nearby(me, yaw) : null, gag.remaining, gag.reply);
   }
   function crewSay(text: string, speaker: Speaker = 'operator') { hud.say(k(`who.${speaker}`), text); sound.play('say'); crewVoice.say(text); }
-  function crewRequest(id: CamId, correct: boolean) {
+  function crewRequest(id: CamId, action: CrewRequest) {
     if (!crewMode || hud.open || crewPending) return;
+    if (action === 'cable' && (!crew.enabled || desk.active === 'hall')) return;
     sound.start(); const n = CAMS.indexOf(id) + 1;
-    crewSay(k(correct ? 'crew.request' : 'crew.ask', { n }), 'you');
-    crewPending = { id, correct, left: 2.2 };
+    crewSay(k(action === 'focus' ? 'crew.request' : action === 'cable' ? 'crew.releaseRequest' : 'crew.ask', { n }), 'you');
+    crewPending = { id, action, left: replySeconds };
   }
-  function crewTick(dt: number) {
-    const incident = crewPending ? null : crew.tick(dt);
-    if (incident) crewSay(k('crew.fault', { n: CAMS.indexOf(incident.cam) + 1 }));
-    // The operator listens first, then confirms and makes the actual lens correction.
+  function crewTick(dt: number, physics: number) {
+    const live = desk.active === 'hall';
+    const incident = crewPending || live ? null : crew.tick(dt, id => studio.routeClear(id, w.x, w.z), physics);
+    if (incident) crewSay(k(incident.kind === 'cable' ? 'crew.snag' : 'crew.fault', { n: CAMS.indexOf(incident.cam) + 1 }));
+    // A status request, a different channel or the wrong remedy cannot clear a fault.
     if (crewPending && (crewPending.left -= dt) <= 0) {
-      const {id,correct} = crewPending; crewPending = null;
-      const n = CAMS.indexOf(id) + 1, ongoing = crew.incident?.cam === id;
-      if (correct && crew.correct(id)) crewSay(k('crew.fixed', { n }));
-      else crewSay(k(ongoing ? 'crew.faultStatus' : 'crew.ready', { n }));
+      const { id, action } = crewPending; crewPending = null;
+      const n = CAMS.indexOf(id) + 1, ongoing = live ? (concertRun.fault === id ? 'focus' : null) : crew.incident?.cam === id ? crew.incident.kind : null;
+      if (live ? action === 'focus' && concertRun.correct(id) : crew.correct(id, action)) crewSay(k(action === 'cable' ? 'crew.released' : 'crew.fixed', { n }));
+      else crewSay(k(ongoing === 'cable' ? 'crew.snagStatus' : ongoing === 'focus' ? 'crew.faultStatus' : 'crew.ready', { n }));
     }
   }
   function hint() { const x = run?.hint(); if (x) { hud.say(k('hint') + ':', x); sound.play('say'); } }
   const voices: Partial<Record<Speaker, { speaking(on: boolean): void }>> = { director: regie.crew.director, sound: regie.crew.sound, floorManager: studio.crew.floorManager }; let talking: { who: Speaker; until: number } | null = null;
-  function changed(what: string, detail?: string) { if (what === 'router' && detail === 'take') sound.play('key'); }
+  function changed(what: string, detail?: string) {
+    if (what === 'router' && detail === 'take') sound.play('key');
+    if (what === 'mixer' && (detail === 'cut' || detail === 'fn:cut') && desk.active === 'hall') concertRun.cut(s.mixer);
+  }
   const view = { level: (c: CamId, a: AreaId) => { const p = feeds.pixels(c), r = p && studio.area(c, a); return r ? level(p, r) : null; }, clipped: (c: CamId) => { const p = feeds.pixels(c); return p ? clipped(p) : null; } };
   function mission(dt: number) {
     if (!run) return; const r = run;
@@ -210,7 +263,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
       }
       else { const c = now!, old = saved.done[c.id]; if (e.won) saved.done[c.id] = { stars: Math.max(old?.stars ?? 0, e.stars) as Stars, score: Math.max(old?.score ?? 0, e.score) }; save(); clearGuide(); sound.play(e.won ? 'won' : 'lost'); if (e.won) sound.play('clap'); run = null; document.exitPointerLock?.(); hud.end(e, c.title, c.no < list().length); hud.mark(null); return; }
     }
-    updateGuide(); hud.objectives(now ? `${now.no}  ${now.title}` : k('free'), r.objectives()); hud.live(r.clock(), r.audience());
+    updateGuide(); hud.objectives(now ? `${now.no}  ${now.title}` : k(desk.active === 'hall' ? 'hall.start' : 'free'), r.objectives()); hud.live(r.clock(), r.audience());
   }
   let steps = 0;
 
@@ -331,6 +384,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     if (station && canMoveLaptop(station) && (c === 'ArrowLeft' || c === 'ArrowRight')) { moveLaptop(c === 'ArrowLeft' ? -1 : 1); return; }
     if (station && /^Key[WASD]$/.test(c)) { stand(); return; }
     if (c === 'KeyG' && !station) tapOperator();
+    if (c === 'KeyB' && crewMode) { changeProduction(desk.active === 'hall' ? 'studio' : 'hall'); return; }
     if (c === 'KeyE') { if (station) stand(); else use(); } else if (c === 'KeyV' && !station) { third = !third; saved.third = third; save(); fly(0.3); } else if (c === 'KeyH') hint(); else if (c === 'KeyP') review(); else if (/^Digit[1-4]$/.test(c)) camKey(Number(c.slice(5)));
     else if (station === 'mixer' && c === 'Space') { s.mixer = mx.cut(s.mixer); store.changed('mixer', 'cut'); sound.play('key'); } else if (station === 'mixer' && c === 'Enter') { s.mixer = mx.auto(s.mixer); store.changed('mixer', 'auto'); sound.play('key'); }
   };
@@ -360,11 +414,16 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   }
 
   // ---------------------------------------------------------------- every frame
-  let holdingCoffee = false;
+  let holdingCoffee = false, lastRoom = roomAt(w.x);
   function move(dt: number) {
     const p = gamepad(dt), down = (a: string, b: string) => (keys.has(a) || keys.has(b) ? 1 : 0), free = !station && !hud.open && !busy;
     const wish: Wish = free ? { side: p.side + down('KeyD', 'KeyD') - down('KeyA', 'KeyA') + (stick?.dx ?? 0), ahead: p.ahead + down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown') - (stick?.dy ?? 0), run: p.run || keys.has('ShiftLeft') || keys.has('ShiftRight'), crouch: p.crouch || keys.has('KeyC') } : { side: 0, ahead: 0, run: false, crouch: false };
     if (!station) w = walk(w, wish, yaw, dt, blocks, !third);
+    const location = roomAt(w.x);
+    if (location !== lastRoom) {
+      lastRoom = location;
+      if (location === 'hall' || location === 'studio') changeProduction(location);
+    }
     if (free) yaw += (down('ArrowLeft', 'ArrowLeft') - down('ArrowRight', 'ArrowRight')) * dt * 2.2;
     if (free && noLock && Math.abs(mouse.x) > 0.86) yaw -= Math.sign(mouse.x) * dt * 1.6;
     const v = speedOf(w); me.root.position.set(w.x, FLOOR, w.z); me.root.rotation.y = w.yaw;
@@ -401,7 +460,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     const o = run?.objectives().find((x) => !x.done), to = o?.where ? (typeof o.where === 'string' ? STATIONS[o.where].body.p : o.where) : null;
     if (to && !station && !hud.open) {
       // through the door first when the goal is next door
-      const here = roomAt(w.x), there = roomAt(to[0]), p: V3 = here !== there && here !== 'passage' ? [400, FLOOR, 250] : to, far = Math.hypot(to[0] - w.x, to[2] - w.z); va.set(p[0], FLOOR + 175, p[2]).project(cam); const W = canvas.clientWidth, H = canvas.clientHeight, behind = va.z > 1;
+      const p: V3 = waypoint(w.x, to), far = Math.hypot(to[0] - w.x, to[2] - w.z); va.set(p[0], FLOOR + 175, p[2]).project(cam); const W = canvas.clientWidth, H = canvas.clientHeight, behind = va.z > 1;
       let x = va.x, y = va.y; if (behind) { x = -x; y = -1; } const m = Math.max(Math.abs(x) / 0.92, Math.abs(y) / 0.8, 1); x /= m; y /= m; hud.mark(far > 90 ? { x: ((x + 1) / 2) * W, y: ((1 - y) / 2) * H, m: far / 100 } : null);
     } else hud.mark(null);
     if (!station) hud.map(w.x, w.z, yaw, blocks, to ? [to[0], to[2]] : null);
@@ -420,18 +479,34 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     const elapsed = Math.max(0, (ms - last) / 1000);
     const dt = Math.min(0.1, elapsed); last = ms; clock += dt; pace(dt); const stopped = !!hud.open && hud.open !== 'menu', pdt = stopped ? 0 : dt;
     if (!stopped && s.studio) s.studio.t += dt; if (talking && clock > talking.until) { voices[talking.who]?.speaking(false); talking = null; }
-    move(pdt); animateTap(pdt); regie.update(dt, s); studio.update(pdt, s);
+    move(pdt); animateTap(pdt); regie.update(dt, s);
+    const concertLive = desk.active === 'hall', inWestWing = w.x < -165;
+    if (inWestWing) cam.layers.enable(LAYER.hall); else cam.layers.disable(LAYER.hall);
+    venue.root.visible = concertLive || inWestWing;
+    if (venue.root.visible) {
+      if (!concertLive) desk.hall.studio.t += pdt;
+      venue.update(pdt, desk.hall);
+    }
+    studio.root.visible = !concertLive || w.x > -330;
     // Speech and caption lifetimes use real seconds, even on slow software renderers.
     // Physics stays capped separately, and background tabs cannot skip an exercise.
-    if (crewMode && !stopped && !document.hidden) crewTick(Math.min(1, elapsed));
+    if (crewMode && !stopped && !document.hidden) crewTick(Math.min(1, elapsed), pdt);
+    const dolly = crewMode ? crew.motion : null;
+    const releasing = !concertLive && dolly?.caught && crewPending?.action === 'cable' && crewPending.id === dolly.cam;
+    studio.movePedestal(releasing ? { ...dolly, release: 1 - crewPending!.left / replySeconds } : dolly);
+    if (studio.root.visible) studio.update(pdt, desk.studio);
     for (const id of CAMS) {
-      const lens = studio.cams[id].lens; lens.trainingFocusFault = crewMode && crew.incident?.cam === id;
-      if (crewMode) lens.focus = crew.focus(id, lens.focus);
+      const lens = (concertLive ? venue.cameras.cams : studio.cams)[id].lens;
+      const fault = concertLive && concertRun.fault === id;
+      lens.trainingFocusFault = crewMode && (fault || (!concertLive && crew.incident?.kind === 'focus' && crew.incident.cam === id));
+      if (crewMode && (!concertLive || fault)) lens.focus = fault ? lens.focus * .3 : crew.focus(id, lens.focus);
     }
     devices.update(dt, s); laptop.update(dt, s);
     animateHands(pdt); // read the moving control matrices after the current frame's animation
     seen.clear(); for (const x of ['pgm', 'pvw', s.router.out.monitor, s.router.out.floor, s.router.out.led] as const) seen.add(x); routed.monitor.map = feeds.texture(s.router.out.monitor); routed.floor.map = feeds.texture(s.router.out.floor); routed.led.map = feeds.texture(s.router.out.led);
-    feeds.watch(run ? CAMS : []); scene.updateMatrixWorld(); feeds.update(clock, s, seen as never); if (!stopped) mission(dt);
+    stage.floor.map = routed.floor.map; stage.led.map = routed.led.map;
+    feeds.watch(run && !concertLive ? CAMS : []); scene.updateMatrixWorld(); feeds.update(clock, s, seen as never);
+    if (!stopped && !(concertLive && document.hidden)) mission(concertLive ? Math.min(1, elapsed) : dt);
     eye(dt); signs(); const g = gripProjection(); hud.gripAt(g.x, g.y, !!gripDrag || (canMoveLaptop(station) && !hud.open && g.on)); laptop.place(cam, canvas.clientWidth, canvas.clientHeight); renderer.render(scene, cam);
   }
   function size() { const W = canvas.clientWidth || innerWidth, H = canvas.clientHeight || innerHeight; renderer.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); }
@@ -444,5 +519,5 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
       opt.onFailure(error);
     }
   });
-  return { s, store, hud, cam, feeds, studio, regie, devices, laptop, coffee, get crew() { return crew; }, begin, sit, stand, use, camKey, get run() { return run; }, get player() { return { w, yaw, pitch, third, station, me, arm, travelling: from.at < 1 }; }, put(x: number, z: number, y = 0, p = -0.08) { w = walkerAt(x, z, y); yaw = y; pitch = p; }, setThird(on: boolean) { third = on; }, blocks, info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
+  return { s, store, hud, cam, feeds, studio, venue, get production() { return desk.active; }, regie, devices, laptop, coffee, get crew() { return crew; }, begin, sit, stand, use, camKey, get run() { return run; }, get player() { return { w, yaw, pitch, third, station, me, arm, travelling: from.at < 1 }; }, put(x: number, z: number, y = 0, p = -0.08) { w = walkerAt(x, z, y); yaw = y; pitch = p; }, setThird(on: boolean) { third = on; }, blocks, info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }) };
 }

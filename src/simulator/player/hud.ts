@@ -46,7 +46,8 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
     el, laptopGrip, get open() { return open; },
     menu(cards, female, muted, credit) {
       const nxt = cards.find((c) => !c.locked && !c.stars)?.id;
-      screen('menu', k('title'), h('h1', null, k('title')), h('div', { class: 'cards' }, cards.map((c) => h('button', { type: 'button', class: c.id === nxt ? 'next' : '', disabled: c.locked, 'data-mission': c.id, onclick: () => on.start(c.id) }, h('span', null, `${c.no}  ${c.title}`), stars(c.stars))), h('button', { type: 'button', 'data-mission': 'free', onclick: () => on.start('free') }, h('span', null, k('free')))),
+      screen('menu', k('title'), h('h1', null, k('title')), h('div', { class: 'cards' }, cards.map((c) => h('button', { type: 'button', class: c.id === nxt ? 'next' : '', disabled: c.locked, 'data-mission': c.id, onclick: () => on.start(c.id) }, h('span', null, `${c.no}  ${c.title}`), stars(c.stars))), h('button', { type: 'button', 'data-mission': 'free', onclick: () => on.start('free') }, h('span', null, k('free'))),
+          h('button', { type: 'button', 'data-mission': 'hall', onclick: () => on.start('hall') }, h('span', null, k('hall.start')))),
         h('div', { class: 'row' }, btn(k(female ? 'she' : 'he'), () => on.who(!female)), btn(k(muted ? 'soundOn' : 'soundOff'), () => on.mute(!muted)), ...LANGS.filter((l) => l !== lang()).map((l) => btn(LANG_NAMES[l], () => setLangPref(l as Lang))), btn(k('flat'), () => on.flat()), h('a', { class: 'btn2', href: appUrl }, 'LZ Scopes')), credit ? h('div', { class: 'credit' }, k('credit', { credit })) : null);
     },
     brief(c) { screen('brief', c.title, h('h2', null, c.title), h('p', null, c.brief), h('div', { class: 'row' }, btn(k('go'), () => on.go(), 'main'), btn(k('back'), () => on.menu())), c.no === 1 ? keys() : null); },

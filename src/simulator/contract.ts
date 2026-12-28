@@ -33,11 +33,14 @@ export interface Spot { p: V3; yaw: number }
 
 /** Inside of the walls. `h` = height of the ceiling above FLOOR. */
 export const ROOMS = {
+  hall: { x: [-2250, -710], z: [-1180, 620], h: 720 },
+  gallery: { x: [-710, -330], z: [92, 242], h: 232 },
   regie: { x: [-330, 330], z: [-300, 330], h: 270 },
   passage: { x: [330, 470], z: [195, 305], h: 225 },
   studio: { x: [470, 1670], z: [-750, 450], h: 600 },
 } as const;
 export type RoomId = keyof typeof ROOMS;
+export const GALLERY_Z = (ROOMS.gallery.z[0] + ROOMS.gallery.z[1]) / 2;
 /** Glass between control room and studio: a plane box from x = 330 to x = 470, open to look through. */
 export const WINDOW = { z: [-190, 60], y: [FLOOR + 95, FLOOR + 215] } as const;
 
@@ -101,6 +104,8 @@ export const CREW_AT = {
 
 export const CAMS = ['cam1', 'cam2', 'cam3', 'cam4'] as const;
 export type CamId = (typeof CAMS)[number];
+/** Distance behind the calibrated mark, in cm. CAM 4 stays on its crane. */
+export interface PedestalMove { cam: Exclude<CamId, 'cam4'>; cm: number; caught: boolean; /** Intercom release progress (0–1) */ release?: number }
 /** What each studio camera is there for: place, what it frames, focal length on a 2/3 inch chip (9.59 mm wide). */
 export const SHOTS = {
   /** both of them, from the middle */
@@ -225,8 +230,8 @@ export interface Part {
   dispose(): void;
 }
 
-/** three.js layers. The studio cameras draw STUDIO only, the player's view draws both. */
-export const LAYER = { world: 0, studio: 1, /** seen by the studio cameras but not by the player and the other way round */ playerOnly: 2 } as const;
+/** three.js layers. Each production sees just its own stage. The player can see both. */
+export const LAYER = { world: 0, studio: 1, hall: 3, /** seen by the studio cameras but not by the player and the other way round */ playerOnly: 2 } as const;
 
 /** Studio camera: where it stands and what it frames, set by the studio, read by the feeds. */
 export interface StudioCam { id: CamId; camera: Camera; /** focal length in mm and distance in cm of what is in focus, now */ lens: { mm: number; focus: number; /** Optional crew focus fault, rendered with a simple blur in software-only view. */ trainingFocusFault?: boolean } }
@@ -271,7 +276,7 @@ export interface Person {
   readonly root: Group;
   /** height of the eyes above the feet, standing */
   readonly eyes: number;
-  /** cross-fades to a pose; walking speed in cm/s sets the pace of the legs so that the feet do not slide */
+  /** cross-fades to a pose; signed walking speed in cm/s allows an operator to step backwards */
   pose(p: Pose, speed?: number): void;
   /** turns head and eyes to a point in the world, null = straight on */
   lookAt(p: V3 | null): void;

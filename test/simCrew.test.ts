@@ -25,3 +25,73 @@ describe('local-only crew speech selection',()=>{
     expect(chooseLocalVoice([remote,local,english],'en')).toBe(english);
   });
 });
+
+describe('optional cable incidents', () => {
+  function next(seed: number) {
+    const crew = crewPractice(seed);
+    crew.enable(true);
+    const first = crew.tick(8)!;
+    expect(first.kind).toBe('focus');
+    expect(crew.correct(first.cam, 'cable')).toBe(false);
+    expect(crew.correct(first.cam, 'focus')).toBe(true);
+    return crew;
+  }
+
+  it('uses the seed for the delay and staffed pedestal, never the crane', () => {
+    const choices = new Set<string>();
+    for (let seed = 1; seed <= 25; seed++) {
+      const a = next(seed), b = next(seed);
+      let at = 0;
+      while (!a.incident && at < 56) {
+        expect(a.tick(.5)).toEqual(b.tick(.5));
+        expect(a.motion).toEqual(b.motion);
+        at += .5;
+      }
+      expect(at).toBeGreaterThanOrEqual(35);
+      expect(at).toBeLessThanOrEqual(55);
+      expect(a.incident?.kind).toBe('cable');
+      choices.add(a.incident!.cam);
+    }
+    expect([...choices].sort()).toEqual(['cam1', 'cam2', 'cam3']);
+  });
+
+  it('yields to the player, stops until released on the right channel and returns without any focus change', () => {
+    const crew = next(23000);
+    expect(crew.tick(60, () => false)).toBeNull();
+    expect(crew.motion?.cm).toBe(0);
+    crew.tick(1);
+    expect(crew.motion?.cm).toBeCloseTo(17);
+    const snag = crew.tick(1)!;
+    expect(snag.kind).toBe('cable');
+    expect(crew.motion).toEqual({ cam: snag.cam, cm: 34, caught: true });
+    expect(crew.focus(snag.cam, 480)).toBe(480);
+    expect(crew.correct(snag.cam, 'status')).toBe(false);
+    expect(crew.correct(snag.cam, 'focus')).toBe(false);
+    expect(crew.correct('cam4', 'cable')).toBe(false);
+    expect(crew.tick(200)).toBeNull();
+    expect(crew.motion?.cm).toBe(34);
+    expect(crew.correct(snag.cam, 'cable')).toBe(true);
+    expect(crew.motion?.caught).toBe(false);
+    crew.tick(1, () => false);
+    expect(crew.motion?.cm).toBe(34);
+    expect(crew.tick(100, () => true, 1)).toBeNull();
+    expect(crew.motion?.cm).toBe(58);
+    crew.tick(4);
+    expect(crew.motion).toBeNull();
+    expect(crew.tick(55)?.kind).toBe('focus');
+  });
+
+  it('limits physical movement on a slow renderer and cancels outstanding events on disable', () => {
+    const crew = next(2);
+    crew.tick(55, () => true, .1);
+    expect(crew.motion!.cm).toBeGreaterThan(0);
+    expect(crew.motion!.cm).toBeLessThan(1);
+    expect(crew.incident).toBeNull();
+    crew.tick(2);
+    expect(crew.incident?.kind).toBe('cable');
+    crew.enable(false);
+    expect(crew.incident).toBeNull();
+    expect(crew.motion).toBeNull();
+    expect(crew.tick(900)).toBeNull();
+  });
+});

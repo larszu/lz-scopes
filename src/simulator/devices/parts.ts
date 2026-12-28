@@ -147,7 +147,7 @@ export class KnobBank {
         void main() {
           float r = length(vP), a = (atan(vP.x, vP.y) / 6.2831853) * (360.0 / 270.0) + 0.5;
           if (a < -0.01 || a > 1.01) discard;
-          float n = floor(a * 26.0 + 0.5), f = n / 26.0, dot1 = smoothstep(0.42, 0.26, abs(a * 26.0 - n)) * smoothstep(0.13, 0.08, abs(r - 0.84));
+          float n = floor(a * 26.0 + 0.5), f = n / 26.0, dot1 = (1.0 - smoothstep(0.26, 0.44, abs(a * 26.0 - n))) * (1.0 - smoothstep(0.08, 0.13, abs(r - 0.84)));
           float lo = min(vLed.x, vLed.y) - 0.012, hi = max(vLed.x, vLed.y) + 0.012, on = step(lo, f) * step(f, hi);
           vec3 c = mix(vec3(0.045, 0.05, 0.055), mix(vec3(0.75, 0.8, 0.86), vec3(1.0), vLed.w), on);
           c = mix(c, on > 0.5 ? vec3(1.0, 0.72, 0.28) : vec3(0.5, 0.2, 0.015), vLed.z);
@@ -159,14 +159,14 @@ export class KnobBank {
     defs.forEach((def, i) => {
       this.at.set(def.id, { i, def, now: def.centre, goal: def.centre, need: 0, hover: 0 });
       m4.makeScale(def.r, 1, def.r).setPosition(def.x, 0, def.z); this.cap.setColorAt(i, tint.set(def.tint)); this.body.setMatrixAt(i, m4);
-      m4.makeScale(def.r * 3.35, 1, def.r * 3.35).setPosition(def.x, 0.03, def.z); this.ring.setMatrixAt(i, m4);
+      m4.makeScale(def.r * 3.35, 1, def.r * 3.35).setPosition(def.x, 0.065, def.z); this.ring.setMatrixAt(i, m4);
     });
     this.root.add(this.ring, this.body, this.cap, this.mark);
     this.update(1, true);
     for (const m of this.root.children as InstancedMesh[]) m.computeBoundingSphere();
     if (classic) {
       defs.forEach((def, i) => { const m = classic.knob(def.id.split(':')[0]); if (m) { m.scale.set(def.r, 1, def.r); this.historic.set(i, m); this.root.add(m); } });
-      if (this.historic.size === n) { this.body.visible = this.cap.visible = this.mark.visible = false; this.update(1, true); }
+      if (this.historic.size === n) { this.body.visible = this.cap.visible = false; this.update(1, true); }
       else { for (const m of this.historic.values()) m.removeFromParent(); this.historic.clear(); }
     }
   }
@@ -192,7 +192,7 @@ export class KnobBank {
         const historic = this.historic.get(k.i); if (historic) { historic.position.set(x, 0, z); historic.rotation.y = a; }
         this.body.setMatrixAt(k.i, m4.compose(v3.set(x, 0, z), q4, ONE).scale(v3.set(r, 1, r)));
         this.cap.setMatrixAt(k.i, m4.compose(v3.set(x, KNOB_H + 0.02, z), q4, ONE).scale(v3.set(r, 1, r)));
-        this.mark.setMatrixAt(k.i, m4.compose(v3.set(x - Math.sin(a) * r * 0.42, KNOB_H + 0.12, z - Math.cos(a) * r * 0.42), q4, ONE).scale(v3.set(1, 1, r)));
+        this.mark.setMatrixAt(k.i, m4.compose(v3.set(x - Math.sin(a) * r * 0.42, (historic ? 1.41 : KNOB_H + 0.12), z - Math.cos(a) * r * 0.42), q4, ONE).scale(v3.set(1, 1, r)));
         for (const m of [this.body, this.cap, this.mark]) m.instanceMatrix.needsUpdate = true;
       }
       const l = this.led, c = k.def.centre;

@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { LOD, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3 } from 'three';
-import { CAMS, CHIP_W, CREW_AT, FLOOR, LAYER, SHOTS, viewAngle } from '../src/simulator/contract';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Group, InstancedMesh, LOD, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3 } from 'three';
+import { type Person, CAMS, CHIP_W, CREW_AT, FLOOR, LAYER, SHOTS, viewAngle } from '../src/simulator/contract';
 import { newGame } from '../src/simulator/missions';
 import { blocked, pushOut } from '../src/simulator/player/walk';
 import { createCameraRig } from '../src/simulator/studio/cameraRig';
@@ -124,5 +124,72 @@ describe('B4 studio cameras', () => {
     expect(far.calls).toBeLessThan(16);
     const first = (id: string) => rig.root.getObjectByName(id)!.getObjectByName('paint') as Mesh;
     expect(first('cam1').geometry).toBe(first('cam2').geometry);
+  });
+});
+
+describe('staffed dolly in free practice', () => {
+  it.each(['cam1', 'cam2', 'cam3'] as const)('moves %s, its lens, viewfinder, hands, collision and demand together', id => {
+    const { rig, s } = fixture = setup();
+    const base = rig.root.getObjectByName(id)!;
+    const lens = rig.cams[id].camera, shot = SHOTS[id];
+    const axis = new Vector3().fromArray(shot.at).sub(new Vector3().fromArray(shot.to)).setY(0).normalize();
+    const origin = base.position.clone(), camera = lens.position.clone();
+    const shadow = rig.blocks.find(b => Math.abs((b.x[0] + b.x[1]) / 2 - origin.x) < 1e-4)!;
+    const operator = rig.blocks.find(b => Math.abs((b.x[0] + b.x[1]) / 2 - origin.x - axis.x * 70) < 1e-4)!;
+    const controls = structuredClone(s.ccu);
+    const root = new Group();
+    const person = { root, pose: vi.fn(), reach: vi.fn(), lookAt: vi.fn(), update: vi.fn() };
+    function frame(cm: number, release = 0) {
+      rig.movePedestal({ cam: id, cm, caught: cm === 34, release });
+      rig.update(.1, s, 104);
+      rig.rigs[id].operator(person as unknown as Person, .1);
+      rig.root.updateMatrixWorld(true);
+    }
+    frame(34); // a scripted exercise cannot accidentally move the cameras
+    expect(base.position.distanceTo(origin)).toBe(0);
+    expect(rig.root.getObjectByName('pedestal-cable')!.visible).toBe(false);
+    expect(rig.routeClear(id, origin.x, origin.z)).toBe(false);
+    expect(rig.routeClear(id, origin.x + 300, origin.z)).toBe(true);
+    const screen = rig.rigs[id].screen.getWorldPosition(new Vector3());
+    const pos = new Vector3(...CREW_AT.presenter.p);
+    const before = pos.clone().project(lens);
+    rig.resetDemands(true);
+    for (let cm = 2; cm <= 34; cm += 2) frame(cm);
+    expect(person.pose).toHaveBeenLastCalledWith('walk', -20);
+    const expected = origin.clone().addScaledVector(axis, 34);
+    expect(base.position.distanceTo(expected)).toBeCloseTo(0);
+    expect(lens.position.distanceTo(camera.addScaledVector(axis, 34))).toBeCloseTo(0);
+    expect(pos.project(lens).distanceTo(before)).toBeGreaterThan(.001);
+    expect(rig.rigs[id].screen.getWorldPosition(new Vector3()).distanceTo(screen)).toBeGreaterThan(30);
+    expect(root.position.distanceTo(expected.clone().addScaledVector(axis, 70))).toBeCloseTo(0);
+    expect(person.reach).toHaveBeenCalledWith('l', expect.any(Array));
+    expect(person.reach).toHaveBeenCalledWith('r', expect.any(Array));
+    for (const [bounds, centre] of [[shadow, base.position], [operator, root.position]] as const) {
+      expect((bounds.x[0] + bounds.x[1]) / 2).toBeCloseTo(centre.x);
+      expect((bounds.z[0] + bounds.z[1]) / 2).toBeCloseTo(centre.z);
+    }
+    const behind = base.position.clone().addScaledVector(axis, 98);
+    expect(rig.demandNear(behind.x, behind.z, Math.atan2(axis.x, axis.z))?.part.root).toBe(base);
+    expect(rig.root.getObjectByName('pedestal-cable')!.visible).toBe(true);
+    frame(34);
+    expect(person.pose).toHaveBeenLastCalledWith('stand', 0);
+    const grip = person.reach.mock.calls.at(-2)![1] as number[];
+    frame(34, .5);
+    const hand = new Vector3().fromArray(person.reach.mock.calls.at(-2)![1]);
+    const lead = rig.root.getObjectByName('pedestal-cable')!.children[1] as InstancedMesh;
+    const segment = new Matrix4();
+    lead.getMatrixAt(6, segment);
+    const cable = new Vector3(0, -.5, 0).applyMatrix4(segment).applyMatrix4(lead.matrixWorld);
+    expect(hand.distanceTo(cable)).toBeLessThan(.2);
+    expect(hand.distanceTo(new Vector3().fromArray(grip))).toBeGreaterThan(10);
+    frame(32);
+    expect(person.pose).toHaveBeenLastCalledWith('walk', 20);
+    rig.resetDemands(false);
+    frame(10);
+    expect(lens.position.toArray()).toEqual(shot.at);
+    expect(base.position.distanceTo(origin)).toBe(0);
+    expect(rig.root.getObjectByName('pedestal-cable')!.visible).toBe(false);
+    expect(s.ccu).toEqual(controls);
+    expect(rig.cams.cam4.camera.position.toArray()).toEqual(SHOTS.cam4.at);
   });
 });

@@ -104,11 +104,12 @@
 /* Keep the top of the panel clear on short displays. The active instruction
    and measured values stay visible even when the progress details are hidden. */
 @media(max-height:560px),(max-width:760px){
-  .g3.seated .quest{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;left:8px;top:6px;max-width:min(65vw,400px);padding:4px 6px}
-  .g3.seated .quest b{font-size:13px;overflow-wrap:anywhere}
-  .g3.seated .quest small,.g3.seated .quest .dots,.g3.seated .quest .bar,.g3.seated .look-hint{display:none}
-  .g3.seated .quest .val{font-size:12px;margin:0}
-  .g3.seated .quest-check{margin:0;min-height:44px;padding:6px 9px}
-  .g3.seated .quest-feedback{grid-column:1/-1;margin:0}
+  .g3:not(.menu) .quest{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;left:8px;top:6px;max-width:min(65vw,400px);padding:4px 6px}
+  .g3:not(.menu) .quest b{font-size:13px;overflow-wrap:anywhere}
+  .g3:not(.menu) .quest small,.g3:not(.menu) .quest .dots,.g3.seated .look-hint{display:none}
+  .g3:not(.menu) .quest .val{font-size:12px;margin:0}
+  .g3:not(.menu) .quest-check{margin:0;min-height:44px;padding:6px 9px}
+  .g3:not(.menu) .quest-feedback{grid-column:1/-1;margin:0}
+  .g3:not(.menu) .quest .bar{margin-top:3px;height:3px}
   .g3.seated .look-reset{top:60px;right:12px}
 }

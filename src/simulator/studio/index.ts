@@ -34,8 +34,11 @@ function outside(): CanvasTexture {
 export interface StudioOptions { people: People; store: Store; env?: Texture | null; light?: boolean }
 export interface Studio extends StudioPart {
   readonly slapstick: ReturnType<typeof createSlapstick>;
+  movePedestal: ReturnType<typeof createCameraRig>['movePedestal'];
+  routeClear: ReturnType<typeof createCameraRig>['routeClear'];
   demandNear(x: number, z: number, yaw: number): Hit | null;
   resetDemands(free?: boolean): void;
+  showViewfinders(on: boolean): void;
   bindViewfinder(id: CamId, material: MeshBasicMaterial): void;
   /** where the player holds the chart, and which way it faces */
   hold(p: V3, yaw: number): void;
@@ -144,13 +147,16 @@ export function createStudio({ people, store, env = null, light = false }: Studi
   const set = (x: { l: SpotLight; full: number }, e: number, c: readonly [number, number, number]) => { x.l.intensity = x.full * e; x.l.color.setRGB(c[0], c[1], c[2]); };
 
   // cameras
-  const cameras = createCameraRig(env, store, light), { cams, demandNear, resetDemands, bindViewfinder } = cameras;
+  const cameras = createCameraRig(env, store, light), { cams, demandNear, resetDemands, bindViewfinder, showViewfinders } = cameras;
   blocks.push(...cameras.blocks);
-  for (const { root: stand } of cameras.touch) kit.shade(74, 74, stand.position.x, F, stand.position.z);
-  kit.build();
+  for (const { root: stand } of cameras.touch) {
+    const shadow = kit.shade(74, 74, 0, 0, 0).build({ into: new Group(), cast: false });
+    shadow.traverse(o => { o.layers.set(LAYER.studio); if (o instanceof Mesh) extra.push(o.geometry); });
+    stand.add(shadow);
+  }
 
   // people
-  const crew = { presenter: people.spawn('presenter'), guest: people.spawn('guest'), floorManager: people.spawn('floorManager') }, ops = (['operator1', 'operator2', 'operator3'] as const).map((o, i) => { const p = people.spawn(o), id = CAMS[i], s = SHOTS[id], yaw = Math.atan2(s.at[0] - s.to[0], s.at[2] - s.to[2]); p.root.position.set(s.at[0] + Math.sin(yaw) * 112, F, s.at[2] + Math.cos(yaw) * 112); p.root.rotation.y = yaw; p.pose('stand'); root.add(p.root); block(p.root.position.x - 24, p.root.position.x + 24, p.root.position.z - 24, p.root.position.z + 24, 180); return { p, id }; });
+  const crew = { presenter: people.spawn('presenter'), guest: people.spawn('guest'), floorManager: people.spawn('floorManager') }, ops = (['operator1', 'operator2', 'operator3'] as const).map((o, i) => { const p = people.spawn(o), id = CAMS[i], s = SHOTS[id], yaw = Math.atan2(s.at[0] - s.to[0], s.at[2] - s.to[2]); p.root.position.set(s.at[0] + Math.sin(yaw) * 112, F, s.at[2] + Math.cos(yaw) * 112); p.root.rotation.y = yaw; p.pose('stand'); root.add(p.root); return { p, id }; });
   for (const w of ['presenter', 'guest'] as const) { crew[w].root.position.set(SEAT[w].p[0], F + 1.6, SEAT[w].p[2]); crew[w].root.rotation.y = SEAT[w].yaw; root.add(crew[w].root); }
   { const { p, yaw } = CREW_AT.floorManager; crew.floorManager.root.position.set(p[0], p[1], p[2]); crew.floorManager.root.rotation.y = yaw; root.add(crew.floorManager.root); block(p[0] - 24, p[0] + 24, p[2] - 24, p[2] + 24, 180); }
   const eyeOf = (w: 'presenter' | 'guest'): V3 => [SEAT[w].p[0], F + 118, SEAT[w].p[2]];
@@ -187,7 +193,7 @@ export function createStudio({ people, store, env = null, light = false }: Studi
   const onChart = (c: number, rr: number) => { const x = -cw / 2 + c * cell, y = CHART.y + ch / 2 - rr * (ch / 4); pts[0].set(x, y, 1.2); pts[1].set(x + cell, y, 1.2); pts[2].set(x, y - ch / 4, 1.2); pts[3].set(x + cell, y - ch / 4, 1.2); for (const p of pts) p.applyMatrix4(standMatrix()); return pts; };
 
   const studio: Studio = {
-    root, blocks, slapstick, touch: [chartTouch, ...cameras.touch], cams, demandNear, resetDemands, bindViewfinder, screens: { led: ledMesh, floor: floorMesh } as Partial<Record<'led' | 'floor', Object3D>>, crew,
+    root, blocks, slapstick, movePedestal: cameras.movePedestal, routeClear: cameras.routeClear, touch: [chartTouch, ...cameras.touch], cams, demandNear, resetDemands, bindViewfinder, showViewfinders, screens: { led: ledMesh, floor: floorMesh } as Partial<Record<'led' | 'floor', Object3D>>, crew,
     hold(p, yaw) { carried = { p, yaw }; },
     area(id, a) {
       const camera = cams[id].camera as PerspectiveCamera, st = store.s.studio;

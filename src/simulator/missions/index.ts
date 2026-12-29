@@ -89,9 +89,9 @@ export const MISSIONS: readonly Mission[] = [
   {
     id: 'first', minutes: 4, setup(s) { fresh(s); lineup(s); s.ccu.cam2.controls.iris = 112; },
     steps: [
-      { id: 'sit', where: 'shading', who: 'director', check: (c) => seats(c, 'shading', 'rcp') },
+      { id: 'sit', where: 'shading', who: 'director', check: (c) => c.v.player.together ? 1 : seats(c, 'shading', 'rcp') },
       { id: 'push', where: 'rcp', who: 'director', check: (c) => is(c.s.router.out.scope === 'cam2' && c.s.router.out.monitor === 'cam2') },
-      { id: 'look', where: 'laptop', who: 'director', check: (c) => seats(c, 'laptop'), look: { scopes: ['waveform'], area: null, cam: 'cam2' } },
+      { id: 'look', where: 'laptop', who: 'director', check: (c) => c.v.player.together ? 0 : seats(c, 'laptop'), look: { scopes: ['waveform'], area: null, cam: 'cam2' } },
       { id: 'iris', where: 'rcp', who: 'director', hold: 1, check: (c) => bright(c, 'cam2', 'white', WHITE, 2), detail: (c) => k('white', { is: pct(c.v.level('cam2', 'white')?.g ?? 0), to: pct(WHITE) }) },
       { id: 'take', where: at, who: 'floorManager', check: (c) => is(c.s.studio.chart !== 'mark') },
       { id: 'away', where: home, who: 'floorManager', check: (c) => is(c.s.studio.chart === 'home') },

@@ -6,6 +6,7 @@ export default {
   'shplay.graphicsFull': 'Filmlicht einschalten',
   'shplay.graphicsLight': 'Einfache Grafik verwenden',
   'shplay.review': 'Prüfen',
+  'shplay.missions': 'Missionen',
   'shplay.title': 'Shading-Simulator',
   'shplay.loading': 'Studio wird aufgebaut …',
   'shplay.air': 'ON AIR',

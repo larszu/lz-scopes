@@ -184,9 +184,14 @@ export function attach(app: AppHooks) {
   });
   // Escape closes what is open in the app first; with nothing open the player gets up
   window.addEventListener('keydown', (e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    const stand = e.code === 'KeyE' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+    if ((e.key !== 'Escape' && !stand) || e.defaultPrevented) return;
+    if (stand && e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]')) return;
     if (e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); }
-    else if (!document.querySelector('dialog[open], [popover]:popover-open')) tell({ lz: 'leave' });
+    else if (!document.querySelector('dialog[open], [popover]:popover-open')) {
+      if (stand) { e.preventDefault(); e.stopImmediatePropagation(); }
+      tell({ lz: 'leave' });
+    }
   }, true);
   window.addEventListener('pointerdown', () => tell({ lz: 'touched' }), true);
   tell({ lz: 'ready' });

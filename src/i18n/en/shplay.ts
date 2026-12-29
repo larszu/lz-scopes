@@ -5,6 +5,7 @@ export default {
   'shplay.graphicsFull': 'Enable cinematic lighting',
   'shplay.graphicsLight': 'Use lightweight graphics',
   'shplay.review': 'Check',
+  'shplay.missions': 'Missions',
   'shplay.title': 'Shading simulator',
   'shplay.loading': 'Setting up the studio …',
   'shplay.air': 'ON AIR',

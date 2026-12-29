@@ -46,8 +46,22 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
     el, laptopGrip, get open() { return open; },
     menu(cards, female, muted, credit) {
       const nxt = cards.find((c) => !c.locked && !c.stars)?.id;
-      screen('menu', k('title'), h('h1', null, k('title')), h('div', { class: 'cards' }, cards.map((c) => h('button', { type: 'button', class: c.id === nxt ? 'next' : '', disabled: c.locked, 'data-mission': c.id, onclick: () => on.start(c.id) }, h('span', null, `${c.no}  ${c.title}`), stars(c.stars))), h('button', { type: 'button', 'data-mission': 'free', onclick: () => on.start('free') }, h('span', null, k('free'))),
-          h('button', { type: 'button', 'data-mission': 'hall', onclick: () => on.start('hall') }, h('span', null, k('hall.start')))),
+      const finished = cards.filter(c => c.stars > 0).length;
+      const quick = (id: 'free' | 'hall', title: string) => h('button', {
+        type: 'button', 'data-mission': id, onclick: () => on.start(id),
+      }, h('span', null, title), h('span', { 'aria-hidden': 'true' }, '↗'));
+      screen('menu', k('title'),
+        h('div', { class: 'studio-banner' }, h('span', null, 'LZ SCOPES'), h('span', null, k('lapTogether'))),
+        h('h1', null, k('title')),
+        h('div', { class: 'quick-play' }, quick('free', k('free')), quick('hall', k('hall.start'))),
+        h('div', { class: 'mission-summary' }, k('missions'),
+          h('progress', { max: cards.length, value: finished, 'aria-label': k('missions') }),
+          h('span', null, `${finished} / ${cards.length}`)),
+        h('div', { class: 'cards' }, cards.map(c => h('button', {
+          type: 'button', class: c.id === nxt ? 'next' : '', disabled: c.locked,
+          'data-mission': c.id, onclick: () => on.start(c.id),
+        }, h('div', { class: 'mission-meta' }, h('b', null, String(c.no).padStart(2, '0')),
+          h('small', null, `${c.minutes} min`), stars(c.stars)), h('span', null, c.title)))),
         h('div', { class: 'row' }, btn(k(female ? 'she' : 'he'), () => on.who(!female)), btn(k(muted ? 'soundOn' : 'soundOff'), () => on.mute(!muted)), ...LANGS.filter((l) => l !== lang()).map((l) => btn(LANG_NAMES[l], () => setLangPref(l as Lang))),
           quality ? btn(k(quality === 'full' ? 'graphicsFull' : 'graphicsLight'), () => {
             const url = new URL(location.href);
@@ -88,8 +102,10 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
       mc.save(); mc.translate(w / 2, hh / 2); mc.rotate(-yaw); mc.fillStyle = '#fff'; mc.beginPath(); mc.moveTo(0, -14); mc.lineTo(9, 10); mc.lineTo(0, 5); mc.lineTo(-9, 10); mc.fill(); mc.restore();
     },
     toast(text) { toast.textContent = text; toast.classList.add('on'); clearTimeout(toastTimer); toastTimer = window.setTimeout(() => toast.classList.remove('on'), 1500); },
-    seated(at) { el.classList.toggle('seated', !!at); el.classList.toggle('at-laptop', at === 'laptop'); el.classList.toggle('rcp-dock', at === 'shading' || at === 'rcp'); places.hidden = !at; el.classList.toggle('can-place-laptop', canMoveLaptop(at)); lapLayout.hidden = !canMoveLaptop(at); lookHint.hidden = !at; resetLook.hidden = true; if (!at) laptopGrip.hidden = true; if (at) places.replaceChildren(...(placeIds.includes(at) ? placeIds.map((p) => h('button', { type: 'button', 'aria-pressed': String(p === at), onclick: () => on.place(p) }, k(`p.${p}`))) : []), h('button', { type: 'button', onclick: () => on.stand() }, k('stand'))); },
-    laptopLayout(x, together) { el.classList.toggle('lap-together', together); (lapLeft as HTMLButtonElement).disabled = x <= LAPTOP_MIN_X; (lapRight as HTMLButtonElement).disabled = x >= LAPTOP_MAX_X; lapTogether.setAttribute('aria-pressed', String(together)); },
+    seated(at) { el.classList.toggle('seated', !!at); el.classList.toggle('at-laptop', at === 'laptop'); el.classList.toggle('rcp-dock', at === 'shading' || at === 'rcp'); places.hidden = !at; el.classList.toggle('can-place-laptop', canMoveLaptop(at)); lapLayout.hidden = !canMoveLaptop(at); lookHint.hidden = !at; resetLook.hidden = true; if (!at) laptopGrip.hidden = true; if (at) places.replaceChildren(...(placeIds.includes(at) ? placeIds.map((p) => h('button', { type: 'button', 'data-place': p, 'aria-pressed': String(p === at), onclick: () => on.place(p) }, h('span', { class: 'station-name' }, k(`p.${p}`)))) : []), h('button', { type: 'button', onclick: () => on.stand() }, k('stand'))); },
+    laptopLayout(x, together) { el.classList.toggle('lap-together', together); (lapLeft as HTMLButtonElement).disabled = x <= LAPTOP_MIN_X; (lapRight as HTMLButtonElement).disabled = x >= LAPTOP_MAX_X; lapTogether.setAttribute('aria-pressed', String(together));
+      const laptopButton = places.querySelector('[data-place="laptop"]');
+      laptopButton?.setAttribute('aria-pressed', String(!together && el.classList.contains('at-laptop'))); },
     gripAt(x, y, show) { laptopGrip.hidden = !show; if (show) laptopGrip.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`; },
     looked(on) { resetLook.hidden = !on; },
     loading(s) { load.classList.toggle('off', s === null); if (s !== null) load.textContent = `${k('loading')} ${Math.round(s * 100)} %`; },

@@ -103,7 +103,7 @@ export function createLaptop({ app, env = null }: LaptopOptions): LaptopPart {
       if (frame.style.visibility !== vis) frame.style.visibility = vis;
       if (css && css !== last) { frame.style.transform = css; last = css; }
     },
-    focus(on) { sitting = on; frame.tabIndex = on ? 0 : -1; if (on) frame.focus({ preventScroll: true }); else if (document.activeElement === frame) frame.blur(); },
+    focus(on, takeKeyboard = true) { sitting = on; frame.tabIndex = on ? 0 : -1; if (on && takeKeyboard) frame.focus({ preventScroll: true }); else if (document.activeElement === frame) frame.blur(); },
     measure(scope: LaptopMeasureScope) { if (state === 'ready' && sitting) send({ lz: 'measure', scope }); },
     guide(p) { guideWant = p; if(state==='ready')send({lz:'guide',guide:p}); },
     preset({ scopes, area = null }) {

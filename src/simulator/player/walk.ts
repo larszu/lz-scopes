@@ -15,9 +15,11 @@ export function pushOut(x: number, z: number, blocks: readonly Block[], r = RADI
   for (let k = 0; k < 4; k++) {
     let hit = false;
     for (const b of blocks) {
-      if (b.top < 12) continue;
+      if (b.top < 12 || x <= b.x[0] - r || x >= b.x[1] + r || z <= b.z[0] - r || z >= b.z[1] + r) continue;
       const nx = Math.max(b.x[0], Math.min(b.x[1], x)), nz = Math.max(b.z[0], Math.min(b.z[1], z)), dx = x - nx, dz = z - nz, d = Math.hypot(dx, dz);
-      if (d >= r - 1e-6) continue;
+      // The sweep must start outside even for a sub-pixel overlap. Otherwise
+      // the entry time would be negative and the next step could pass through.
+      if (d >= r) continue;
       hit = true;
       if (d > 1e-6) { x = nx + (dx / d) * r; z = nz + (dz / d) * r; continue; }
       // the middle is inside: the nearest side is the way out
@@ -30,18 +32,98 @@ export function pushOut(x: number, z: number, blocks: readonly Block[], r = RADI
 }
 
 export interface Wish { /** −1 … 1: right and ahead, seen from the camera */ side: number; ahead: number; run: boolean; crouch: boolean }
+// Sweep the centre against each rectangle expanded by the player's radius.
+// Flat faces meet quarter-circles, so a clear doorway stays its actual width.
+function firstContact(x: number, z: number, dx: number, dz: number, blocks: readonly Block[]) {
+  const length2 = dx * dx + dz * dz;
+  if (length2 < 1e-20) return null;
+  const minX = Math.min(x, x + dx) - RADIUS, maxX = Math.max(x, x + dx) + RADIUS;
+  const minZ = Math.min(z, z + dz) - RADIUS, maxZ = Math.max(z, z + dz) + RADIUS;
+  let time = 1, nx = 0, nz = 0;
+  for (const b of blocks) {
+    if (b.top < 12 || b.x[0] > maxX || b.x[1] < minX || b.z[0] > maxZ || b.z[1] < minZ) continue;
+    if (dx) {
+      const wall = dx > 0 ? b.x[0] - RADIUS : b.x[1] + RADIUS;
+      const t = (wall - x) / dx, here = z + t * dz;
+      if (t >= -1e-9 && t <= time && here >= b.z[0] && here <= b.z[1]) {
+        time = Math.max(0, t); nx = -Math.sign(dx); nz = 0;
+        continue;
+      }
+    }
+    if (dz) {
+      const wall = dz > 0 ? b.z[0] - RADIUS : b.z[1] + RADIUS;
+      const t = (wall - z) / dz, here = x + t * dx;
+      if (t >= -1e-9 && t <= time && here >= b.x[0] && here <= b.x[1]) {
+        time = Math.max(0, t); nx = 0; nz = -Math.sign(dz);
+        continue;
+      }
+    }
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+      const px = x - b.x[i], pz = z - b.z[j];
+      const approach = -(px * dx + pz * dz);
+      if (approach <= 0) continue;
+      const cross = px * dz - pz * dx;
+      const disc = RADIUS * RADIUS * length2 - cross * cross;
+      if (disc <= 1e-12 * length2) continue; // tangential motion is free
+      const t = (approach - Math.sqrt(disc)) / length2;
+      if (t < -1e-8 || t > time) continue;
+      const ax = px + t * dx, az = pz + t * dz;
+      if ((i ? ax < 0 : ax > 0) || (j ? az < 0 : az > 0)) continue;
+      time = Math.max(0, t); nx = ax / RADIUS; nz = az / RADIUS;
+    }
+  }
+  return nx || nz ? { time, nx, nz } : null;
+}
+
 /** One step. `look` = yaw of the camera; in the first person the body turns with it. */
 export function walk(w: Walker, wish: Wish, look: number, dt: number, blocks: readonly Block[], first = false): Walker {
-  const n = Math.min(1, Math.hypot(wish.side, wish.ahead)), top = wish.crouch ? SPEED.crouch : wish.run ? SPEED.run : SPEED.walk;
-  let tx = 0, tz = 0;
-  if (n > 0.05) { const a = look + Math.atan2(-wish.side, wish.ahead); tx = -Math.sin(a) * top * n; tz = -Math.cos(a) * top * n; }
-  const k = 1 - Math.exp(-dt * (n > 0.05 ? 9 : 13)); let vx = w.vx + (tx - w.vx) * k, vz = w.vz + (tz - w.vz) * k; if (Math.hypot(vx, vz) < 1.5 && n <= 0.05) vx = vz = 0;
-  // long frames in short steps, so that nobody jumps over a narrow block
-  let x = w.x, z = w.z; const steps = Math.max(1, Math.ceil((Math.hypot(vx, vz) * dt) / 10));
-  for (let i = 0; i < steps; i++) [x, z] = pushOut(x + (vx * dt) / steps, z + (vz * dt) / steps, blocks);
-  const rx = (x - w.x) / Math.max(dt, 1e-4), rz = (z - w.z) / Math.max(dt, 1e-4); if (Math.hypot(rx, rz) < Math.hypot(vx, vz)) { vx = rx; vz = rz; } // a wall takes the speed
-  const speed = Math.hypot(vx, vz), to = first ? look : speed > 12 ? Math.atan2(-vx, -vz) : w.yaw, yaw = w.yaw + turnTo(w.yaw, to) * (1 - Math.exp(-dt * (first ? 30 : 11)));
-  return { x, z, vx, vz, yaw, crouch: w.crouch + ((wish.crouch ? 1 : 0) - w.crouch) * (1 - Math.exp(-dt * 10)) };
+  if (!(dt > 0) || !Number.isFinite(dt)) return w;
+  const n = Math.min(1, Math.hypot(wish.side, wish.ahead)), moving = n > .05;
+  const top = wish.crouch ? SPEED.crouch : wish.run ? SPEED.run : SPEED.walk;
+  const direction = look + Math.atan2(-wish.side, wish.ahead);
+  const tx = moving ? -Math.sin(direction) * top * n : 0;
+  const tz = moving ? -Math.cos(direction) * top * n : 0;
+  const rate = moving ? 9 : 13;
+  let { vx, vz, yaw } = w;
+  // A moving pedestal or a seat transition can overlap the starting point.
+  // Recovery is never counted as player velocity.
+  let [x, z] = pushOut(w.x, w.z, blocks);
+  // Small time slices follow changes in heading and curved contacts. Sweeps
+  // still catch thin obstacles if a stalled renderer exceeds the slice cap.
+  const steps = Math.min(120, Math.ceil(dt * 120)), h = dt / steps;
+  const blend = -Math.expm1(-rate * h), turn = -Math.expm1(-h * 11);
+  for (let i = 0; i < steps; i++) {
+    // Exact integral of dv/dt = rate * (target - v). Taking the end velocity
+    // for the whole interval would shorten braking at low frame rates.
+    let k = blend;
+    if (!moving) {
+      const speed = Math.hypot(vx, vz);
+      if (speed <= 1.5) { vx = vz = 0; break; }
+      k = Math.min(blend, 1 - 1.5 / speed);
+    }
+    let dx = tx * h + (vx - tx) * k / rate, dz = tz * h + (vz - tz) * k / rate;
+    vx += (tx - vx) * k;
+    vz += (tz - vz) * k;
+    if (!moving && k < blend) vx = vz = 0;
+
+    // Move to the first impact, slide for the remaining distance, and test
+    // again for a second wall. Only inward speed is lost on contact.
+    for (let contact = 0; contact < 4; contact++) {
+      const hit = firstContact(x, z, dx, dz, blocks);
+      if (!hit) { x += dx; z += dz; break; }
+      const { time, nx, nz } = hit;
+      x += dx * time; z += dz * time;
+      const inward = Math.min(0, vx * nx + vz * nz);
+      vx -= inward * nx; vz -= inward * nz;
+      const normal = dx * nx + dz * nz;
+      dx = (dx - normal * nx) * (1 - time);
+      dz = (dz - normal * nz) * (1 - time);
+    }
+    if (!first && Math.hypot(vx, vz) > 12) yaw += turnTo(yaw, Math.atan2(-vx, -vz)) * turn;
+  }
+  if (first) yaw += turnTo(yaw, look) * -Math.expm1(-30 * dt);
+  const crouch = w.crouch + ((wish.crouch ? 1 : 0) - w.crouch) * -Math.expm1(-dt * 10);
+  return { x, z, vx, vz, yaw, crouch };
 }
 
 export function roomAt(x: number): RoomId {

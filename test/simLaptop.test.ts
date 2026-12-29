@@ -77,6 +77,19 @@ it('keeps the web simulator laptop off bridge routes without blocking static ass
 });
 
 describe('laptop desk movement', () => {
+  it('keeps the panel and screen in frame throughout the laptop travel', () => {
+    for (const aspect of [390/844, 4/3, 16/10, 16/9]) for (const x of [LAPTOP_MIN_X, 84, LAPTOP_MAX_X]) {
+      const view = laptopView(x, true, aspect);
+      const camera = new PerspectiveCamera(view.fov, aspect, .1, 1000);
+      camera.position.fromArray(view.eye);
+      camera.lookAt(new Vector3(...view.at));
+      camera.updateMatrixWorld();
+      for (const point of [new Vector3(-29, 0, 118), new Vector3(x+18, 24, 92)]) {
+        const projected = point.project(camera);
+        expect(Math.max(Math.abs(projected.x), Math.abs(projected.y))).toBeLessThan(1);
+      }
+    }
+  });
   it('limits the laptop footprint to a clear strip of the shading desk', () => {
     // The full rotated footprint stays outside the camera panel and paper stack,
     // within the tabletop, and away from lamp at [54,64] and cup at [128,76].

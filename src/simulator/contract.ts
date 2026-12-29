@@ -307,7 +307,7 @@ export interface LaptopPart extends Part {
   /** puts the layer into the perspective of the player's camera; call after the camera is set */
   place(camera: Camera, width: number, height: number): void;
   /** true = the pointer works in LZ Scopes (the player sits at the laptop) */
-  focus(on: boolean): void;
+  focus(on: boolean, takeKeyboard?: boolean): void;
   /** Controller shortcut changes a visible measurement pane on the real scopes display. */
   measure(scope: LaptopMeasureScope): void;
   /** which scopes a mission opens and which part of the picture they measure */
@@ -334,7 +334,7 @@ export type MissionEvent =
 export interface MissionView {
   dt: number;
   s: Readonly<GameState>;
-  player: { p: V3; room: RoomId; station: StationId | null; walking: boolean };
+  player: { p: V3; room: RoomId; station: StationId | null; together?: boolean; walking: boolean };
   /** levels of an area in the picture of a camera, R′G′B′ in percent; null = not visible or no picture yet */
   level(cam: CamId, area: AreaId): { r: number; g: number; b: number; y: number } | null;
   /** share of the picture with a channel at 100 % or more, 0 … 1 */

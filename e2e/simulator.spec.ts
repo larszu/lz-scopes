@@ -269,7 +269,8 @@ test('Spiel: E im Third-Person-Modus – keine kopflose Figur beim Hinsetzen und
     requestAnimationFrame(sample);
   }));
   const sitting = watch(); await page.keyboard.press('e');
-  await state(page, (g) => g.player.station).toBe('shading');
+  await state(page, (g) => g.player.station).toBe('laptop');
+  await expect(page.locator('[data-laptop-together]')).toHaveAttribute('aria-pressed','true');
   const sitFrames = await sitting;
   expect(sitFrames.some((f) => f.travelling && f.visible && !f.headHidden)).toBe(true);
   expect(sitFrames.filter((f) => f.travelling && f.visible && f.headHidden)).toEqual([]);
@@ -656,7 +657,11 @@ test('Mission: real laptop guidance requires selecting RGB Parade and dragging t
 test('Together view: true RCP drag and real Scopes click without changing seats', async ({ browser }) => {
   const ctx=await browser.newContext({viewport:{width:1440,height:900},locale:'de-DE'}), page=await ctx.newPage();
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
-  await play(page,'first');await sit(page,'shading');await page.getByRole('button',{name:'Bild + Scopes'}).click();await calm(page);
+  await page.goto(base + 'simulator.html?probe');
+  await page.locator('[data-mission="free"]').click({ timeout: 150_000 });
+  await calm(page);
+  await expect(page.getByRole('button',{name:'Bild + Scopes'})).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('[data-place="laptop"]')).toHaveAttribute('aria-pressed','false');
   await state(page,g=>g.player.station).toBe('laptop');
   const before=await page.evaluate(()=>window.game!.s.ccu.cam4.controls.iris), other=await otherCameras(page);
   await rcpPull(page,'rcp/iris:cam4',-40);await state(page,g=>g.s.ccu.cam4.controls.iris).toBeGreaterThan(before);
@@ -665,7 +670,10 @@ test('Together view: true RCP drag and real Scopes click without changing seats'
   const hist=await laptopPoint(page,'#sim-measure [data-measure="hist"]');
   expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.tagName,hist)).toBe('IFRAME'); await page.mouse.click(hist.x,hist.y);
   await expect(app.locator('[data-scope="hist"] .plead select').first()).toBeVisible();await state(page,g=>g.player.station).toBe('laptop');
-  await page.screenshot({path:join(SHOTS,'game-together-interactive.png')});expect(errors).toEqual([]);await ctx.close();
+  await page.screenshot({path:join(SHOTS,'game-together-interactive.png')});
+  await page.keyboard.press('e');
+  await state(page,g=>g.player.station).toBeNull();
+  expect(errors).toEqual([]);await ctx.close();
 });
 
 test('Free practice: take a grey card, exchange at the stand and return the colour chart', async ({ browser }) => {

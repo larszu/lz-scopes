@@ -59,3 +59,115 @@ describe('avatar visibility during camera flights (#382)', () => {
     expect(playerBodyView(true, false, false, 15, 20)).toEqual({ hideHead: false, visible: false });
   });
 });
+
+describe('frame-independent motion and sliding', () => {
+  const sprint = { ...still, run: true, side: 1 };
+  const diagonal = { ...sprint, ahead: 1 };
+  function advance(w: Walker, input: typeof still, seconds: number, fps: number, blocks: Block[] = []) {
+    const count = Math.round(fps * seconds);
+    for (let i = 0; i < count; i++) w = walk(w, input, 0, seconds / count, blocks);
+    return w;
+  }
+
+  it.each([10, 24, 30, 60, 120, 144, 240])('integrates acceleration, a direction change and braking at %i fps', fps => {
+    const started = advance(walkerAt(0, 0), sprint, .5, fps);
+    const reached = SPEED.run * (1 - Math.exp(-9 * .5));
+    expect(started.vx).toBeCloseTo(reached, 8);
+    expect(started.x).toBeCloseTo(SPEED.run * .5 - reached / 9, 8);
+    const turned = advance(started, { ...still, ahead: .5, crouch: true }, .5, fps);
+    expect(turned.x).toBeCloseTo(started.x + reached * (1 - Math.exp(-4.5)) / 9, 8);
+    expect(turned.z).toBeCloseTo(-SPEED.crouch * .5 * (.5 - (1 - Math.exp(-4.5)) / 9), 8);
+    expect(turned.crouch).toBeCloseTo(1 - Math.exp(-5), 8);
+    const stopped = advance(turned, still, 1, fps);
+    expect(speedOf(stopped)).toBe(0);
+    expect(Math.hypot(stopped.x - turned.x, stopped.z - turned.z)).toBeCloseTo((speedOf(turned) - 1.5) / 13, 8);
+  });
+
+  it('uses the entire tangent displacement after touching a wall, without storing inward speed', () => {
+    const fence = [wall([100, 100.1], [-900, 900])];
+    const free = advance(walkerAt(0, 0), diagonal, 1, 60);
+    for (const fps of [10, 24, 60, 144]) {
+      const along = advance(walkerAt(0, 0), diagonal, 1, fps, fence);
+      expect(along.x).toBeCloseTo(100 - RADIUS, 8);
+      expect(along.vx).toBeCloseTo(0, 8);
+      expect(along.z).toBeCloseTo(free.z, 8);
+      expect(along.vz).toBeCloseTo(free.vz, 8);
+      const away = walk(along, { ...sprint, side: -1 }, 0, 1 / fps, fence);
+      expect(away.vx).toBeLessThan(0);
+      expect(away.x).toBeLessThan(along.x);
+    }
+  });
+
+  it('slides into an inside corner in either block order, stops immediately and can back out', () => {
+    const a = wall([100, 100.05], [-200, 200]), b = wall([-200, 200], [-100.05, -100]);
+    for (const blocks of [[a, b], [b, a]]) {
+      const corner = walk(walkerAt(0, 0), diagonal, 0, .45, blocks);
+      expect(corner.x).toBeCloseTo(100 - RADIUS, 8);
+      expect(corner.z).toBeCloseTo(-100 + RADIUS, 8);
+      expect(speedOf(corner)).toBeCloseTo(0, 8);
+      const back = walk(corner, { ...diagonal, ahead: -1, side: -1 }, 0, .1, blocks);
+      expect(back.x).toBeLessThan(corner.x);
+      expect(back.z).toBeGreaterThan(corner.z);
+    }
+  });
+
+  it('rounds a convex corner instead of snagging on a rectangular clearance box', () => {
+    const obstacle = [wall([0, 75], [0, 100])];
+    const paths = [10, 30, 60, 144].map(fps => {
+      let w = walkerAt(-50, -19);
+      for (let i = 0; i < fps; i++) {
+        w = walk(w, sprint, 0, 1 / fps, obstacle);
+        const dx = w.x - Math.max(0, Math.min(75, w.x)), dz = w.z - Math.max(0, Math.min(100, w.z));
+        expect(Math.hypot(dx, dz)).toBeGreaterThanOrEqual(RADIUS - .00001);
+      }
+      return w;
+    });
+    for (const w of paths) {
+      expect(w.x).toBeGreaterThan(240);
+      expect(w.z).toBeLessThan(-RADIUS);
+      expect(Math.hypot(w.x - paths[0].x, w.z - paths[0].z)).toBeLessThan(.5);
+    }
+  });
+
+  it('does not cross a thin wall even when one time slice travels farther than a body width', () => {
+    const obstacle = [wall([32, 32.02], [-100, 100])];
+    const moving = { ...walkerAt(0, 0), vx: 10_000 };
+    const w = walk(moving, sprint, 0, .1, obstacle);
+    expect(w.x).toBeCloseTo(32 - RADIUS, 8);
+    expect(speedOf(w)).toBeCloseTo(0);
+    expect(walk(moving, sprint, 0, .1, [{ ...obstacle[0], top: 5 }]).x).toBeGreaterThan(100);
+  });
+
+  it('recovers even a tiny initial overlap before testing for the next impact', () => {
+    const fence = [wall([100, 100.1], [-100, 100])];
+    const start = walkerAt(100 - RADIUS + 1e-7, 0);
+    const w = walk(start, sprint, 0, .1, fence);
+    expect(w.x).toBeCloseTo(100 - RADIUS, 9);
+    expect(w.vx).toBe(0);
+  });
+
+  it('keeps the full width of a passage with parallel walls and a flush seam', () => {
+    const passage = [
+      wall([-100, 0], [RADIUS, 100]), wall([0, 100], [RADIUS, 100]),
+      wall([-100, 100], [-100, -RADIUS]),
+    ];
+    const start = walkerAt(-150, 0);
+    const open = advance(start, sprint, 1, 12);
+    const through = advance(start, sprint, 1, 12, passage);
+    expect(through.x).toBeCloseTo(open.x, 8);
+    expect(through.vx).toBeCloseTo(open.vx, 8);
+    expect(through.z).toBeCloseTo(0, 8);
+  });
+
+  it('does not turn depenetration into momentum or move during paused and invalid frames', () => {
+    const solid = [wall([-5, 5], [-80, 80])];
+    const w = walk(walkerAt(0, 0), still, 0, .1, solid);
+    expect(Math.abs(w.x)).toBe(5 + RADIUS);
+    expect(speedOf(w)).toBe(0);
+    const running = { ...w, vx: SPEED.run };
+    for (const dt of [0, -1, NaN, Infinity]) expect(walk(running, sprint, 1.4, dt, solid)).toEqual(running);
+    const turning = walk(w, { ...still, crouch: true }, 1.4, .1, solid, true);
+    expect(turning.yaw).toBeCloseTo(1.4 * (1 - Math.exp(-3)));
+    expect(turning.crouch).toBeCloseTo(1 - Math.exp(-1));
+  });
+});

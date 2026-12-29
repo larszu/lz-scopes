@@ -842,8 +842,12 @@ test('Signal path: route preview, protect TX, restore camera and cut the final t
   await expect(page.locator('.quest-current b')).toContainText('Moderation auf CAM 2', { timeout: 90_000 });
   await take(2);
   await state(page, g => g.s.ccu.cam3.dead).toBe(true);
-  await page.evaluate(() => { window.game!.stand(); window.game!.put(790,135,0); });
-  await calm(page); await page.keyboard.press('e');
+  // Let pointer lock settle after leaving the seat, before facing the plug.
+  await page.keyboard.press('e');
+  await calm(page);
+  await page.evaluate(() => window.game!.put(790,135,0));
+  await expect(page.locator('.g3 .act.on')).toContainText('Kabel an CAM 3 neu stecken');
+  await page.keyboard.press('e');
   await state(page, g => g.s.ccu.cam3.dead).toBe(false);
   await sit(page, 'mixer');
   for (const n of [3,1,4]) {

@@ -10,6 +10,7 @@ import { lang, t, type Key } from '../i18n';
 import { h } from '../ui/dom';
 import type { LaptopGuide, LaptopMeasureScope } from '../simFeed';
 import { dimDecor, plainLight } from './plain';
+import { cableRepair } from './player/repair';
 import { CAMS, CREW_AT, DEVICE_AT, FLOOR, LAYER, STATIONS, plugOf, type AreaId, type Block, type CamId, type Footage, type Hit, type MissionCard, type MissionRun, type Speaker, type StationId, type Store, type Touchable, type V3 } from './contract';
 import { held as heldChart, mounted, patterns, put as putChart, rackX, take as takeChart } from './studio/charts';
 import { createDevices } from './devices';
@@ -122,7 +123,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   devices.onSound = (what, down) => sound.play(what === 'key' ? (down ? 'key' : 'keyUp') : what === 'knob' ? 'tick' : 'bar');
 
   // ---------------------------------------------------------------- player
-  let me = people.spawn(saved.female ? 'playerF' : 'playerM'), w = walkerAt(40, 250, 0.4), yaw = 0.2, pitch = -0.08, third = saved.third, station: StationId | null = null, reach = 190, side = 1, stepped = 0, busy: { until: number; total: number; text: string; done: () => void } | null = null;
+  let me = people.spawn(saved.female ? 'playerF' : 'playerM'), w = walkerAt(40, 250, 0.4), yaw = 0.2, pitch = -0.08, third = saved.third, station: StationId | null = null, reach = 190, side = 1, stepped = 0, busy: { timer: ReturnType<typeof cableRepair>; text: string; done: () => void } | null = null;
   function body() { me.dispose(); me = people.spawn(saved.female ? 'playerF' : 'playerM'); scene.add(me.root); me.layers((1 << LAYER.world) | (1 << LAYER.studio) | (1 << LAYER.hall)); }
   body();
   // from one view to the next the camera flies
@@ -192,7 +193,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
 
   // ---------------------------------------------------------------- what can be used
   const seat = (id: StationId, what: string): Touchable => ({ id: `seat-${id}`, root: regie.root, station: id, pick: () => null, label: () => k('sit', { what: k(what) }), kind: () => 'use', down: () => id === 'shading' ? sit('laptop', true) : sit(id), drag() {}, up() {}, step() {}, hover() {} });
-  const cable: Touchable = { id: 'cable', root: studio.root, pick: () => null, label: (c) => k('cable', { cam: `CAM ${c.slice(3)}` }), kind: () => 'use', down(c) { if (busy) return; busy = { until: clock + 1.6, total: 1.6, text: cable.label(c), done: () => { s.ccu[c as CamId].dead = false; store.changed('ccu', c); sound.play('done'); } }; sound.play('open'); }, drag() {}, up() {}, step() {}, hover() {} };
+  const cable: Touchable = { id: 'cable', root: studio.root, pick: () => null, label: (c) => k('cable', { cam: `CAM ${c.slice(3)}` }), kind: () => 'use', down(c) { if (busy) return; busy = { timer: cableRepair(performance.now()), text: cable.label(c), done: () => { s.ccu[c as CamId].dead = false; store.changed('ccu', c); sound.play('done'); } }; sound.play('open'); }, drag() {}, up() {}, step() {}, hover() {} };
   const take: Touchable = { ...studio.touch[0], label: key => k('chart.' + key), down(key) {
     const kind = patterns.find(x => x === key);
     if (kind) { takeChart(s.studio, kind); store.changed('studio', 'chart'); sound.play('key'); }
@@ -579,8 +580,13 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     me.root.visible = bodyView.visible && hud.open !== 'menu';
   }
   const finder = createFinder(renderer, feeds);
-  function signs(x: Hit | null) {
-    if (busy) { hud.prompt(`${Math.min(100, Math.round(100 * (1 - (busy.until - clock) / busy.total)))} %`, busy.text); if (clock > busy.until) { busy.done(); busy = null; hud.prompt('E', null); } }
+  document.addEventListener('visibilitychange', () => busy?.timer.suspend());
+  function signs(x: Hit | null, ms: number) {
+    if (busy) {
+      const fraction = busy.timer.progress(ms, !hud.open && !document.hidden);
+      hud.prompt(`${Math.round(100 * fraction)} %`, busy.text);
+      if (fraction === 1) { busy.done(); busy = null; hud.prompt('E', null); }
+    }
     else if (!station && !hud.open) {
       const demand = crewMode && asDemand(x);
       hud.prompt('E', demand ? k('cam.take', { n: demand.optics().id.slice(3) }) : x ? x.part.label(x.key) : null);
@@ -643,7 +649,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
       finder.draw(operator.demand, s, clock, true);
       return;
     }
-    eye(dt); signs(hit); const g = gripProjection(); hud.gripAt(g.x, g.y, !!gripDrag || (canMoveLaptop(station) && !hud.open && g.on)); laptop.place(cam, canvas.clientWidth, canvas.clientHeight);
+    eye(dt); signs(hit, ms); const g = gripProjection(); hud.gripAt(g.x, g.y, !!gripDrag || (canMoveLaptop(station) && !hud.open && g.on)); laptop.place(cam, canvas.clientWidth, canvas.clientHeight);
     if (film && !station && ratio >= .85 && canvas.width * canvas.height <= 4200000) film(scene, cam);
     else renderer.render(scene, cam);
     finder.draw(demand, s, clock);

@@ -3,19 +3,6 @@ import type en from '../en/shlap';
 import type { Translation } from '../types';
 
 export default {
-  'shlap.miniTitle': 'Shading-Übung · Kamera 2 angleichen',
-  'shlap.miniBack': 'Zurück zu LZ Scopes',
-  'shlap.miniReset': 'Neu starten',
-  'shlap.miniFree': 'Wähle das freie Üben, setze dich an den Laptop und öffne dort den Simulator erneut.',
-  'shlap.miniUnavailable': 'Übung angehalten. Kehre zu LZ Scopes zurück und versuche es später erneut.',
-  'shlap.miniRef': 'CAM 1 · Ziel',
-  'shlap.miniCam': 'CAM 2 · Live',
-  'shlap.mini.iris': 'Blende',
-  'shlap.mini.whiteR': 'Weiß Rot',
-  'shlap.mini.whiteB': 'Weiß Blau',
-  'shlap.miniExposure': 'Stelle die Blende ein, bis die grünen Stufen die gestrichelten Linien treffen.',
-  'shlap.miniBalance': 'Gleiche jetzt mit Weiß Rot und Weiß Blau die roten und blauen Stufen an die gestrichelten Linien an.',
-  'shlap.miniDone': '✓ Alle fünf Stufen stimmen in Rot, Grün und Blau überein.',
   'shlap.guideSkip': 'Überspringen',
   'shlap.guideSource': '{cam} am RCP auf LZ Scopes schalten.',
   'shlap.guideScope': 'Klicke {scope}.',

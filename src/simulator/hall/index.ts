@@ -137,7 +137,7 @@ function auditorium(env: Texture | null) {
 
 export function createHall(people: People, store: Store, env: Texture | null, light: boolean) {
   const corridor = passage(env), room = auditorium(env), root = room.root;
-  const blocks: Block[] = hallBlocks(), cameras = createCameraRig(env, store, light, hallSetup);
+  const blocks: Block[] = hallBlocks(), cameras = createCameraRig(env, store, light, hallSetup, people);
   blocks.push(...cameras.blocks);
   const ops = (['operator1', 'operator2', 'operator3'] as const).map((role, i) => {
     const id = CAMS[i], shot = HALL_SHOTS[id], p = people.spawn(role);

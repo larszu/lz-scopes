@@ -147,7 +147,7 @@ export function createStudio({ people, store, env = null, light = false }: Studi
   const set = (x: { l: SpotLight; full: number }, e: number, c: readonly [number, number, number]) => { x.l.intensity = x.full * e; x.l.color.setRGB(c[0], c[1], c[2]); };
 
   // cameras
-  const cameras = createCameraRig(env, store, light), { cams, demandNear, resetDemands, bindViewfinder, showViewfinders } = cameras;
+  const cameras = createCameraRig(env, store, light, undefined, people), { cams, demandNear, resetDemands, bindViewfinder, showViewfinders } = cameras;
   blocks.push(...cameras.blocks);
   for (const { root: stand } of cameras.touch) {
     const shadow = kit.shade(74, 74, 0, 0, 0).build({ into: new Group(), cast: false });

@@ -213,3 +213,95 @@ test('Intercom roles: partyline diagnosis, direct order with listen off and prod
     await expect(page.locator('.crew-radio-held')).toBeHidden();
   } finally { await ctx.close(); }
 });
+
+test('English intercom: real local speech, partyline diagnosis, direct correction and captions', async ({ browser }) => {
+  test.setTimeout(420_000);
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'en-US' });
+  type Speech = { text: string; local: boolean; voiceLang: string; lang: string; event: string };
+  try {
+    // Observe the browser's own utterances and delegate to the real engine.
+    // Do not install a voice, intercept getVoices or simulate playback events.
+    await ctx.addInitScript(() => {
+      const entries: Speech[] = [];
+      Object.assign(window, { englishCrewSpeech: entries });
+      const synth = window.speechSynthesis;
+      if (!synth) return;
+      const speak = synth.speak.bind(synth);
+      synth.speak = u => {
+        const entry = {
+          text: u.text, local: u.voice?.localService === true,
+          voiceLang: u.voice?.lang ?? '', lang: u.lang, event: 'requested',
+        };
+        entries.push(entry);
+        u.addEventListener('start', () => { entry.event = 'start'; });
+        u.addEventListener('end', () => { entry.event = 'end'; });
+        u.addEventListener('error', e => { entry.event = 'error:' + e.error; });
+        speak(u);
+      };
+    });
+    const page = await ctx.newPage();
+    await page.goto(`${base}simulator.html?view=3d&probe`);
+    await page.waitForFunction(() => !!(window as any).game, null, { timeout: 150_000 });
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await page.locator('[data-mission="hall"]').click();
+    await page.getByRole('button', { name: 'Intercom', exact: true }).click();
+    const channel = page.getByLabel('Camera channel');
+    const status = page.getByRole('button', { name: 'Ask for status' });
+    const correct = page.getByRole('button', { name: 'Correct focus' });
+    const volume = page.getByLabel('Voice volume');
+    const caption = await watchCaptions(page);
+    const speech = () => page.evaluate(() => (window as any).englishCrewSpeech as Speech[]);
+    const english = () => page.evaluate(() => window.speechSynthesis?.getVoices()
+      .filter(v => v.localService && /^en(?:[-_]|$)/i.test(v.lang)).length ?? 0);
+    const requireSpeech = process.env.LZS_REQUIRE_LOCAL_SPEECH === '1';
+    if (requireSpeech) await expect.poll(english, { timeout: 30_000 }).toBeGreaterThan(0);
+    const available = await english();
+    await expect(page.locator('.crew-content')).toContainText(available ? 'Local voice available' : 'No local voice');
+    await expect(page.getByLabel('Listen on this channel')).toBeChecked();
+    await expect(volume).toHaveValue('75');
+    const focusFault = () => page.evaluate(() => (window as any).game.venue.cameras.cams.cam2.lens.trainingFocusFault);
+    await expect.poll(focusFault).toBe(true);
+    const lines = [
+      'All cameras, any problems?', 'Camera 2: Focus still off.',
+      'Camera 2, pull focus back please.', 'Camera 2: Focus corrected, picture is sharp.',
+    ];
+    await channel.selectOption({ label: 'All cameras' });
+    await expect(page.locator('.crew-radio-state')).toContainText('Partyline');
+    await expect(correct).toBeHidden();
+    await status.click();
+    await caption(lines[0]);
+    await caption(lines[1]);
+    expect(await focusFault()).toBe(true);
+    await channel.selectOption({ label: 'Camera 2' });
+    await expect(page.locator('.crew-radio-state')).toContainText('Direct call · Camera 2');
+    await correct.click();
+    await caption(lines[2]);
+    await caption(lines[3]);
+    await expect.poll(focusFault).toBe(false);
+    await page.getByText('Recent calls', { exact: true }).click();
+    await expect(page.locator('.crew-transcript li')).toContainText([...lines].reverse());
+
+    if (available) {
+      await expect.poll(async () => (await speech()).map(entry => entry.text)).toEqual(lines);
+      if (requireSpeech) await expect.poll(async () => (await speech()).map(entry => entry.event),
+        { timeout: 60_000 }).toEqual(lines.map(() => 'end'));
+    } else if (!(await english())) {
+      expect(await speech()).toEqual([]);
+    }
+    const before = await speech();
+    console.log('English intercom engine', { available, requests: before });
+    for (const entry of before) {
+      expect(entry.local).toBe(true);
+      expect(entry.voiceLang).toMatch(/^en(?:[-_]|$)/i);
+      expect(entry.lang).toMatch(/^en(?:-|$)/i);
+      expect(lines).toContain(entry.text);
+    }
+    await volume.focus();
+    await page.keyboard.press('Home');
+    await expect(volume).toHaveValue('0');
+    await status.click();
+    await caption('Camera 2, what is your status?');
+    await caption('Camera 2: Ready, focus normal.');
+    expect(await speech()).toHaveLength(before.length);
+  } finally { await ctx.close(); }
+});

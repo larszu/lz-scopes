@@ -16,7 +16,13 @@ export function asDemand(hit: Hit | null): Demand | null {
 }
 
 const W = 896, H = W * 9 / 16, BAR = 64;
-export function finderBounds(width: number, height: number) {
+export function finderBounds(width: number, height: number, operating = false) {
+  if (operating) {
+    // The operator sees the actual signal between two touch-control strips.
+    const w = Math.max(1, Math.floor(Math.min(width, (height - 124) * W / (H + 2 * BAR))));
+    const h = Math.round(w * (H + 2 * BAR) / W);
+    return { x: Math.floor((width - w) / 2), y: Math.floor((height - h) / 2), w, h };
+  }
   const w = Math.floor(Math.min(480, width * (width < 700 ? .8 : .43), height * .64));
   const h = Math.round(w * (H + 2 * BAR) / W);
   return { x: width < 700 ? Math.floor((width - w) / 2) : width - w - 24, y: Math.floor((height - h) / 2), w, h };
@@ -73,8 +79,8 @@ export function createFinder(renderer: WebGLRenderer, feeds: Pick<Feeds, 'textur
     toneMapped: false, depthWrite: false, depthTest: false,
   });
   const quad = new FullScreenQuad(material), size = new Vector2(), viewport = new Vector4();
-  let refreshed = -1, last: CamId | null = null;
-  function paint(row: ReturnType<typeof readout>) {
+  let refreshed = -1, last: CamId | null = null, wasOperating = false;
+  function paint(row: ReturnType<typeof readout>, operating: boolean) {
     g.fillStyle = '#091219'; g.fillRect(0, 0, W, 2 * BAR);
     g.font = '600 27px system-ui, sans-serif'; g.textBaseline = 'middle';
     g.textAlign = 'left'; g.fillStyle = '#69d3ef'; g.fillText(row.camera, 18, 32);
@@ -82,21 +88,24 @@ export function createFinder(renderer: WebGLRenderer, feeds: Pick<Feeds, 'textur
     g.textAlign = 'right'; g.fillText(row.angles, W - 18, 32, 343);
     g.textAlign = 'left'; g.fillText(row.field, 18, 96, 238);
     g.textAlign = 'right'; g.fillText(row.limits, W - 18, 96, 270);
-    g.textAlign = 'center'; g.fillStyle = row.correction === '✓' ? '#80ecc6' : '#ffc870';
-    g.fillText(row.correction + '  ' + row.focus, 432, 96, 296);
+    g.textAlign = 'center'; g.fillStyle = operating || row.correction === '✓' ? '#80ecc6' : '#ffc870';
+    g.fillText(operating ? row.focus : row.correction + '  ' + row.focus, 432, 96, 296);
     data.needsUpdate = true;
   }
   return {
-    draw(demand: Demand | null, s: Readonly<GameState>, now: number) {
+    draw(demand: Demand | null, s: Readonly<GameState>, now: number, operating = false) {
       if (!demand) { last = null; return; }
       const info = demand.optics();
-      if (last !== info.id || now - refreshed >= .08) {
-        paint(readout(info, s.ccu[info.id].controls.iris));
+      if (last !== info.id || wasOperating !== operating || now - refreshed >= .08) {
+        // The automatic operator's subject may be outside the manually framed shot.
+        // Show the field size at the selected focus plane instead.
+        paint(readout(operating ? { ...info, distance: info.lens.focus } : info, s.ccu[info.id].controls.iris), operating);
+        wasOperating = operating;
         refreshed = now; last = info.id;
       }
       material.uniforms.picture.value = feeds.texture(info.id);
       renderer.getSize(size); renderer.getViewport(viewport);
-      const { x, y, w, h } = finderBounds(size.x, size.y), auto = renderer.autoClear;
+      const { x, y, w, h } = finderBounds(size.x, size.y, operating), auto = renderer.autoClear;
       try {
         renderer.autoClear = false;
         renderer.setViewport(x, y, w, h);

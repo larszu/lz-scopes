@@ -5,6 +5,7 @@
 import { isMac, registersNatively, sep, type MenuItem, type TopMenu } from './model';
 import { MenuBar } from './menubar';
 import { lang, t } from '../i18n';
+import { inSimulator } from '../simFeed';
 
 export const REPO = 'https://github.com/larszu/lz-scopes';
 /** Guides in the Help menu (links). The inputs manual (#78) opens inside the app, see `manual:`. */
@@ -15,6 +16,8 @@ export const GUIDES: { id: string; label: string; url: string }[] = [
 ];
 
 export interface MenuState {
+  /** The simulator's laptop cannot start another simulator. */
+  simulatorLaptop?: boolean;
   sidebar: boolean;
   frozen: boolean;
   layout: string;
@@ -177,7 +180,7 @@ export function buildMenu(s: MenuState): TopMenu[] {
         sep(),
         { id: `manual:${lang()}`, label: t('menu.manual') },
         { id: `manual:${lang() === 'de' ? 'en' : 'de'}`, label: lang() === 'de' ? 'Inputs manual (English)' : 'Anleitung Eingänge (Deutsch)' }, // lang-ok: the other language, named in that language
-        { id: 'simulator', label: t('menu.simulator') },
+        ...(s.simulatorLaptop ? [] : [{ id: 'simulator', label: t('menu.simulator') }]),
         ...GUIDES.map((g): MenuItem => ({ id: `open:${g.id}`, label: g.label })),
         sep(),
         { id: 'perfTest', label: t('perf.menu') },
@@ -197,10 +200,12 @@ export const URLS: Record<string, string> = {
   licenses: `${REPO}/blob/main/THIRD_PARTY.md`,
 };
 
-/** Run a command id from the page or the native menu. */
-/** Shared entry point; the desktop opens the simulator in its own window. */
-export function openSimulator() { window.open('./simulator.html', '_blank', 'noopener'); }
+/** Also guard direct and native commands when the app is running on the simulator laptop. */
+export function openSimulator() {
+  if (!inSimulator()) window.open('./simulator.html', '_blank', 'noopener');
+}
 
+/** Run a command id from the page or the native menu. */
 export function dispatch(id: string, a: MenuActions) {
   const [cmd, arg] = [id.split(':')[0], id.slice(id.indexOf(':') + 1)];
   const has = id.includes(':');

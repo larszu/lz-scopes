@@ -254,13 +254,14 @@ sideToggle.replaceChildren(symbolIcon('sidebar'));
 const moreMenu = popover({ label: '⋯', title: t('ui.more'), heading: t('ui.moreTitle'), cls: 'more-body', content: () => [field(t('settings.scopes.scale'), unitSeg()), ...levelField(),
   row(button(recordAllButton.textContent || t('record.all'), () => { recordAll(); moreMenu.close(); }, { title: t('record.allTitle') }), button(t('ring.save'), () => saveRings(), { title: t('ring.saveTitle'), disabled: !!saveRingButton.hidden }))] });
 moreMenu.id = 'bar-more';
+const simulatorLaptop = inSimulator();
 const side = h('aside', { class: 'side', id: 'side' },
   h('h2', {}, t('main.sources')),
   // devices first, then how to add more, then the sources (UX analysis 11/2026: "+ Quelle" was
   // scrolled out of sight below two expanded cards)
   h('div', { class: 'add-group found', id: 'found', hidden: true }),
   h('div', { class: 'add', id: 'add' }),
-  button(t('menu.simulator'), openSimulator, { attrs: { id: 'simulator-side' } }),
+  !simulatorLaptop && button(t('menu.simulator'), openSimulator, { attrs: { id: 'simulator-side' } }),
   h('input', { type: 'search', class: 'src-search', id: 'source-search', hidden: true, placeholder: t('main.src.search'), 'aria-label': t('main.src.search'), autocomplete: 'off', oninput: (e: Event) => { srcFilter = (e.target as HTMLInputElement).value; renderSources(); } }),
   h('div', { id: 'source-list' }),
   h('div', { class: 'resolve-live', id: 'resolve-live', hidden: true }));
@@ -279,7 +280,7 @@ app.replaceChildren(
       h('div', { class: 'group', id: 'layouts' }),
       h('div', { class: 'group', id: 'globals' }),
       moreMenu,
-      button(t('menu.simulatorShort'), openSimulator, { title: t('menu.simulator'), attrs: { id: 'simulator-btn', 'aria-label': t('menu.simulator') } })),
+      !simulatorLaptop && button(t('menu.simulatorShort'), openSimulator, { title: t('menu.simulator'), attrs: { id: 'simulator-btn', 'aria-label': t('menu.simulator') } })),
     h('div', { class: 'spacer' }),
     h('span', { class: 'fps', id: 'fps', title: t('main.fpsTitle') }),
     gpuWarn,
@@ -288,7 +289,7 @@ app.replaceChildren(
     freezeBtn,
     iconButton('⚙', t('common.settings'), () => openSettings(), { title: t('main.settingsTitle'), attrs: { id: 'settings-btn' } }),
     iconButton('⛶', t('main.full'), () => toggleFullscreen(), { title: t('main.fullTitle'), attrs: { id: 'full' } })),
-  ...(inSimulator() ? [h('div', { id: 'sim-measure', class: 'sim-measure-tools', role: 'group', 'aria-label': t('shlap.measure') })] : []),
+  ...(simulatorLaptop ? [h('div', { id: 'sim-measure', class: 'sim-measure-tools', role: 'group', 'aria-label': t('shlap.measure') })] : []),
   h('div', { class: 'main' },
     side,
     // narrow windows: tapping next to the sources drawer closes it
@@ -2375,7 +2376,7 @@ let hudUntil = 0;
 async function offerFaceTracking(s: Source, body: HTMLElement) {
   // The simulator uses an exact chart rectangle, not face detection; its single-file laptop
   // deliberately has no external model/wasm fetch route. Keep real ROI and normal-app face tools.
-  if (inSimulator()) return;
+  if (simulatorLaptop) return;
   const rect = s.roi;
   if (!rect) return;
   let face: [number, number, number, number] | null = null;
@@ -4268,6 +4269,7 @@ applyCompact();
 if (!state.scenes.some((sc) => sc.id === state.activeScene)) state.activeScene = state.scenes[0].id;
 // application menu (#53): native in the desktop app, menu bar in the header in the browser
 const menuState = (): MenuState => ({
+  simulatorLaptop,
   sidebar: state.sidebar, frozen, layout: state.layoutName || layoutDirty ? '' : state.layout,
   layouts: Object.entries(PRESETS).map(([k, l]) => [k, l.label]),
   stage: state.stage ?? 'signal', stages: STAGES.map((st) => [st, STAGE_LABELS[st]]),
@@ -4326,7 +4328,7 @@ watchDevices(() => bridgeUrl().replace(/^ws/, 'http'), () => sources.map((x) => 
 requestAnimationFrame(frame);
 // Control API: the bridge forwards Companion/HTTP commands to this window.
 // On the laptop of the shading simulator the game takes that place (src/simFeed.ts).
-if (inSimulator()) attachSimulator({ state, contentRect, visiblePanels: () => dock.openIdx(), measureControls: $('#sim-measure'), addSource, setLayout, execute, refresh: () => { renderSources(); renderPanels(); refreshHeads(); needClear = true; } });
+if (simulatorLaptop) attachSimulator({ state, contentRect, visiblePanels: () => dock.openIdx(), measureControls: $('#sim-measure'), addSource, setLayout, execute, refresh: () => { renderSources(); renderPanels(); refreshHeads(); needClear = true; } });
 else connectRemote(bridgeUrl, execute, controlState);
 // Auto-connect saved network sources (bridge must be running).
 sources.forEach((s) => { if (s.kind === 'stream' && s.url) s.connectStream(s.url, bridgeUrl()); });

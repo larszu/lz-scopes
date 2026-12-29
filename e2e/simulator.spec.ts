@@ -6,11 +6,6 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, freePort, until } from './app';
 
-// Shading simulator (simulator.html, src/simulator): played in headless Chromium, no Electron – the
-// bridge serves the built dist. That the exercises can be solved at all is proven in
-// test/simulator.test.ts and test/simMissions.test.ts; here the flat page (?view=2d: knobs, buttons, saved
-// progress, phone layout) and the game (?view=3d&probe: window.game for the tests).
-
 const SHOTS = join(ROOT, 'test-results', 'simulator');
 let bridge: ChildProcess, base = '', config = '';
 test.beforeAll(async () => {
@@ -22,9 +17,6 @@ test.beforeAll(async () => {
   await until(async () => { try { return (await fetch(base)).ok; } catch { return false; } }, 30_000, 'Bridge liefert dist aus');
 });
 test.afterAll(() => { bridge?.kill(); rmSync(config, { recursive: true, force: true }); });
-
-const verdict = (page: Page) => page.locator('.verdict > b');
-const act = (page: Page, name: string) => page.locator(`[data-act="${name}"]`).click();
 
 test('Simulator directly accessible from the main Scopes window', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, locale: 'de-DE' });
@@ -44,181 +36,6 @@ test('Simulator directly accessible from the main Scopes window', async ({ brows
   await expect(page.locator('#side')).toHaveClass(/\bhidden\b/);
   await page.locator('#toggle-side').click();
   await expect(page.locator('#simulator-side')).toBeVisible();
-  await ctx.close();
-});
-
-test('Aufgabe 1 mit der Tastatur lösen, Fortschritt bleibt', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${base}simulator.html?view=2d`);
-  await expect(page.locator('h1')).toHaveText('Shading-Simulator');
-  await expect(page.locator('.task h2')).toHaveText('Belichtung');
-  await act(page, 'check');
-  await expect(verdict(page)).toHaveText('0 von 1 im Ziel');
-  // I picks the iris, Page Up turns it by 10: 108 → 158
-  await page.keyboard.press('i');
-  for (let i = 0; i < 5; i++) await page.keyboard.press('PageUp');
-  await expect(page.locator('.kn-fader')).toHaveAttribute('aria-valuenow', '158');
-  await expect(page.locator('.verdict')).toHaveCount(0); // the old result is gone
-  await act(page, 'check');
-  await expect(verdict(page)).toHaveText('Geschafft!');
-  await expect(page.locator('.levels [data-level="iris"] .stars i.on')).toHaveCount(3);
-  await page.screenshot({ path: join(SHOTS, 'desktop.png') });
-  await act(page, 'next');
-  await expect(page.locator('.task h2')).toHaveText('Schwarzabgleich');
-  // back later: stars are kept, the first open exercise comes up
-  await page.goto('about:blank');
-  await page.goto(`${base}simulator.html?view=2d`);
-  await expect(page.locator('.task h2')).toHaveText('Schwarzabgleich');
-  await expect(page.locator('.levels [data-level="iris"] .stars i.on')).toHaveCount(3);
-  // English
-  await page.locator('.top .seg button', { hasText: 'EN' }).click();
-  await expect(page.locator('.task h2')).toHaveText('Black balance');
-  expect(errors).toEqual([]);
-  await ctx.close();
-});
-
-test('Auflösen bringt jede ruhende Aufgabe ins Ziel, ohne Sterne', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  await page.goto(`${base}simulator.html?view=2d`);
-  for (const id of ['iris', 'black', 'white', 'knee', 'match', 'skin', 'full']) {
-    await page.locator(`.levels [data-level="${id}"]`).click();
-    await act(page, 'solve');
-    await expect(verdict(page), id).toHaveText('Geschafft!');
-    expect(await page.locator('.sol [data-sol]').count(), id).toBeGreaterThan(0);
-  }
-  await expect(page.locator('.levels .stars i.on')).toHaveCount(0);
-  await ctx.close();
-});
-
-test('Handy: Regler ziehen, Bild und Messgerät bleiben im Blick', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  await page.goto(`${base}simulator.html?view=2d#match`);
-  const knob = page.locator('[data-ctl="whiteR"] .kn-dial');
-  // Without the scroll margin the knob would come to rest behind the sticky picture
-  await page.locator('[data-ctl="whiteR"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
-  await page.locator('[data-ctl="whiteR"] .kn-btn').last().click();
-  await expect(knob).toHaveAttribute('aria-valuenow', '129');
-  const r = (await knob.boundingBox())!;
-  await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
-  await page.mouse.down(); await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2 - 40, { steps: 4 }); await page.mouse.up();
-  await expect(knob).toHaveAttribute('aria-valuenow', '149');
-  for (const sel of ['.picbox', '.scope', '[data-act="check"]']) await expect(page.locator(sel), sel).toBeInViewport({ ratio: 0.95 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-  await page.screenshot({ path: join(SHOTS, 'phone.png') });
-  await ctx.close();
-});
-
-test('Auf Sendung: die Zeit läuft weiter, während man dreht', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  await page.goto(`${base}simulator.html?view=2d#live`);
-  await act(page, 'start');
-  await page.keyboard.press('i');
-  await page.keyboard.press('ArrowUp');
-  await expect(page.locator('.kn-fader')).toHaveAttribute('aria-valuenow', '161');
-  await expect(page.locator('.ltime')).toHaveText('noch 42 s');
-  await act(page, 'stop');
-  await expect(page.locator('.livebar')).toBeHidden();
-  await ctx.close();
-});
-
-test('Verfolger: das Messfeld geht mit der Person, die Vorführung hält das Gesicht im Ziel', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  await page.goto(`${base}simulator.html?view=2d#follow`);
-  const mark = page.locator('.marks i'), left = () => mark.evaluate((el) => parseFloat((el as HTMLElement).style.left));
-  await act(page, 'start');
-  // one stop too dark at the start: not good, whatever the time does
-  await expect(page.locator('.ltime')).toHaveText('noch 43 s');
-  await expect(page.locator('.lstate')).toHaveText('Helligkeit!');
-  await act(page, 'stop');
-  await act(page, 'solve');
-  const at = await left();
-  await expect(page.locator('.ltime')).toHaveText('noch 40 s', { timeout: 30_000 });
-  await expect(page.locator('.lstate')).toHaveText('Passt');
-  expect(Math.abs((await left()) - at)).toBeGreaterThan(3);
-  expect(Number.parseInt((await page.locator('.livebar').innerText()).match(/(\d+) %/)![1])).toBeGreaterThan(90);
-  await page.screenshot({ path: join(SHOTS, 'stage.png') });
-  await ctx.close();
-});
-
-test('Bühne lädt noch: der Monitor bleibt schwarz und zeigt nicht das Bild der vorigen Aufgabe', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  let release = () => {};
-  const held = new Promise<void>((ok) => { release = ok; });
-  await page.route(/stage-.*\.webp/, async (r) => { await held; await r.continue(); });
-  // sum of a part of the picture; black is only the alpha
-  const picture = () => page.evaluate(() => { const c = document.querySelector<HTMLCanvasElement>('.picbox canvas')!, d = c.getContext('2d')!.getImageData(280, 60, 80, 200).data; let s = 0; for (let i = 0; i < d.length; i++) s += d[i]; return s; });
-  const black = 80 * 200 * 255;
-  await page.goto(`${base}simulator.html?view=2d#iris`);
-  await expect(page.locator('.picbox canvas')).toBeVisible();
-  await expect.poll(picture).toBeGreaterThan(black * 1.05);
-  await page.locator('.levels [data-level="follow"]').click();
-  await expect(page.locator('.task h2')).toHaveText('Verfolger');
-  await expect.poll(picture).toBe(black);
-  release();
-  await expect.poll(picture).toBeGreaterThan(black * 1.05);
-  await ctx.close();
-});
-
-test('Showfile: MVR und Kameraliste laden, Lampen und Namen wirken, zurück zur eingebauten Bühne', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  const errors: string[] = [], sent: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('request', (r) => { if (r.method() !== 'GET') sent.push(r.url()); });
-  await page.goto(`${base}simulator.html?view=2d#follow`);
-  const panel = page.locator('.showfile'), file = page.locator('input[data-show="file"]');
-  const picture = () => page.evaluate(() => { const c = document.querySelector<HTMLCanvasElement>('.picbox canvas')!, d = c.getContext('2d')!.getImageData(280, 60, 80, 200).data; let s = 0; for (let i = 0; i < d.length; i++) s += d[i]; return s; });
-  await expect(panel).toBeVisible();
-  await expect.poll(picture).toBeGreaterThan(80 * 200 * 255 * 1.05);
-  const before = await picture();
-  // the show files of the programs themselves: only a hint how to export
-  await file.setInputFiles({ name: 'tour.c2p', mimeType: '', buffer: Buffer.from('x') });
-  await expect(panel.locator('.shownote')).toContainText('My Virtual Rig');
-  await file.setInputFiles({ name: 'kaputt.mvr', mimeType: '', buffer: Buffer.from('PK') });
-  await expect(panel.locator('.shownote')).toContainText('beschädigt');
-  await expect(panel.locator('[data-act="show-reset"]')).toHaveCount(0);
-
-  await file.setInputFiles(join(ROOT, 'test', 'fixtures', 'light-planner.mvr'));
-  await expect(panel.locator('[data-show="rig"]')).toContainText('12 Lampen gelesen');
-  await expect(panel).toContainText('10 leuchten auf die Person'); await expect(panel).toContainText('S1 Verfolger 1200');
-  await expect(panel.locator('.shownote')).toHaveCount(0);
-  await expect(panel.locator('circle')).toHaveCount(12);
-  await expect.poll(picture).not.toBe(before);
-
-  // dropping works on every exercise and leads to the stage
-  await page.locator('.levels [data-level="iris"]').click();
-  const list = JSON.stringify({ kind: 'camera-list', formatVersion: 3, cameras: [{ id: '1', label: 'Totale' }, { id: '2', label: 'Schulter' }, { id: '3', label: 'Kran' }] });
-  const data = await page.evaluateHandle((s) => { const d = new DataTransfer(); d.items.add(new File([s], 'kameras.json')); return d; }, list);
-  await page.locator('main').dispatchEvent('dragover', { dataTransfer: data });
-  await expect(page.locator('.drophere')).toBeVisible();
-  await page.locator('main').dispatchEvent('drop', { dataTransfer: data });
-  await expect(page.locator('.drophere')).toBeHidden();
-  await expect(page.locator('.task h2')).toHaveText('Verfolger');
-  await expect(panel).toContainText('12 Lampen gelesen');
-  await expect(page.locator('.tag2 b')).toHaveText('Kamera 2 · Schulter');
-  await panel.locator('select[data-pick="2"]').selectOption('2');
-  await expect(page.locator('.tag2 b')).toHaveText('Kamera 2 · Kran');
-  await page.screenshot({ path: join(SHOTS, 'showfile.png') });
-
-  // the run counts under this light: the demonstration keeps the face on target
-  await act(page, 'solve');
-  await expect(page.locator('.ltime')).toHaveText('noch 41 s', { timeout: 30_000 });
-  await expect(page.locator('.lstate')).toHaveText('Passt');
-  await act(page, 'stop');
-
-  await act(page, 'show-reset');
-  await expect(panel.locator('[data-show="rig"]')).toHaveCount(0);
-  await expect(page.locator('.tag2 b')).toHaveText('Kamera 2');
-  await expect.poll(picture).toBe(before);
-  expect(errors).toEqual([]); expect(sent).toEqual([]);
   await ctx.close();
 });
 
@@ -475,18 +292,15 @@ test('Spiel auf dem Handy: Menü und Auftrag passen, Tippen bedient', async ({ b
   await ctx.close();
 });
 
-test('Ohne Grafikchip öffnet sich die einfache Seite, das Spiel auf Wunsch', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' }), page = await ctx.newPage();
-  await page.goto(`${base}simulator.html`);
-  const soft = await page.evaluate(() => { const g = document.createElement('canvas').getContext('webgl2'), i = g?.getExtension('WEBGL_debug_renderer_info'); return !!g && !!i && /swiftshader|llvmpipe/i.test(String(g.getParameter(i.UNMASKED_RENDERER_WEBGL))); });
-  test.skip(!soft, 'dieser Rechner zeichnet mit einem Grafikchip');
-  await expect(page.locator('.picbox')).toBeVisible();
-  await act(page, 'to3d');
-  await expect(page.locator('[data-mission="first"]')).toBeVisible({ timeout: 150_000 });
-  await ctx.close();
+test('Old exercise links and preferences always launch the 3D studio', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lz-scopes.simulator.view', '2d'));
+  await page.goto(base + 'simulator.html?view=2d#match');
+  await expect(page.locator('[data-mission="free"]')).toBeVisible({ timeout: 150_000 });
+  await expect(page.locator('.picbox')).toHaveCount(0);
+  await expect(page.getByText(/2D exercises|2D-Übungen/)).toHaveCount(0);
 });
 
-test('Ohne WebGL kommt die einfache Seite, ohne Absturz', async ({ browser }) => {
+test('Ohne WebGL erscheint ein Hinweis, ohne Absturz', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE' });
   const page = await ctx.newPage();
   await page.addInitScript(() => {
@@ -494,8 +308,8 @@ test('Ohne WebGL kommt die einfache Seite, ohne Absturz', async ({ browser }) =>
     HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, id: string, ...a: unknown[]) { return id.startsWith('webgl') ? null : (get as (...x: unknown[]) => unknown).call(this, id, ...a); } as typeof get;
   });
   await page.goto(`${base}simulator.html?view=3d#iris`);
-  await expect(page.locator('.picbox')).toBeVisible();
-  await expect(page.locator('[data-act="to3d"]')).toHaveCount(0);
+  await expect(page.getByText(/WebGL 2/)).toBeVisible();
+  await expect(page.locator('canvas.view')).toHaveCount(0);
   await ctx.close();
 });
 
@@ -677,12 +491,14 @@ for (const width of [1000,1280]) test(`Spiel: horizontaler Master-Black-Zug am O
 });
 
 test('Web simulator recovers from loss of the active game canvas without a reload loop', async ({ page }) => {
-  await page.goto(base + 'simulator.html?view=3d&probe');
+  await page.goto(base + 'simulator.html?quality=light&probe');
   await page.waitForFunction(() => !!window.game, null, { timeout: 150_000 });
   await page.locator('canvas.view').evaluate(c => c.dispatchEvent(new Event('webglcontextlost')));
-  await expect(page).toHaveURL(/view=2d/);
-  await expect(page.locator('.picbox')).toBeVisible();
+  await expect(page).toHaveURL(/graphicsError=1/);
+  await expect(page.locator('main button')).toBeVisible();
   await expect(page.locator('canvas.view')).toHaveCount(0);
+  await page.locator('main button').click();
+  await expect(page.locator('[data-mission="free"]')).toBeVisible({ timeout: 150_000 });
 });
 
 test('Laptop can move physically on desk and show the actual picture monitor beside working scopes', async ({ browser }) => {
@@ -1000,6 +816,8 @@ test('Signal path: route preview, protect TX, restore camera and cut the final t
     await page.keyboard.press('Space');
     await state(page, g => g.s.mixer.pgm).toBe('cam' + n);
   };
+  // Wait until the mission has armed its CUT listener, even on software WebGL.
+  await expect(page.locator('.quest-current b')).toContainText('Moderation auf CAM 2', { timeout: 90_000 });
   await take(2);
   await state(page, g => g.s.ccu.cam3.dead).toBe(true);
   await page.evaluate(() => { window.game!.stand(); window.game!.put(790,135,0); });

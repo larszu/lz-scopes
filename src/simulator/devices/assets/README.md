@@ -5,3 +5,10 @@ Exact original model positions, UVs and indices re-packed (without the joined th
 ## Original shell (separate four-camera adaptation)
 
 `historic-shell.glb` is generated from Lars's user-owned `Bildregie.blend` (project LZ-Scopes-Studio, original DE/EN tutorial renders) by `scripts/simulator3d/export-rcp-shell.py`. The original evaluated anthracite plate, rubber rails, titanium screws and iris guide are transformed onto each of the four existing live control positions. The original passive buttons, joined three-panel base, and misleading static graphics are not reused. The real live labels and independently moving controls remain. Original material colours/metallic/roughness are exported as glTF PBR; real-time lighting is not identical to the Blender still. No external assets.
+
+The 2026-12-29 version retains all twelve evaluated Blender meshes and adds
+a machined display surround, recessed key channels, fasteners, cooling slots
+and encoder indices. These are batched by finish at export. To rebuild with
+Blender's Python module in a clean environment (Python 3.13, bpy 5.2.2),
+run `python scripts/simulator3d/export-rcp-shell.py /path/to/Bildregie.blend /tmp/historic-shell.glb`.
+The neighbouring .blend contains the editable panel before batching.

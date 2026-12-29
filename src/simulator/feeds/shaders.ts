@@ -14,7 +14,7 @@ vec3 oetf(vec3 l) { return mix(1.099 * pow(max(l, 0.0), vec3(0.45)) - 0.099, 4.5
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main() {
   vec3 lin = texture2D(uScene, vUv).rgb;
-  // Low-graphics fallback lacks a depth texture; approximate a training defocus
+  // Low-graphics mode bypasses the normal lens pass. Approximate a training defocus
   // only for the affected camera. Normal CCU pictures still take one sample.
   if (uTrainingBlur > 0.0) {
     vec2 d = vec2(uTrainingBlur) / uSize;

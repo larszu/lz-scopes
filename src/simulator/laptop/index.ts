@@ -73,15 +73,9 @@ export function createLaptop({ app, env = null }: LaptopOptions): LaptopPart {
   frame.style.cssText = `position:absolute;left:0;top:0;width:${APP_W}px;height:${APP_H}px;border:0;transform-origin:0 0;background:#0b0c0e;visibility:hidden;color-scheme:dark`;
   let state: LaptopPart['state'] = 'loading', busy = false, busyAt = 0, sitting = false, want: SimToApp | null = null, guideWant: LaptopGuide | null = null, last = '';
   const send = (m: SimToApp, move: Transferable[] = []) => frame.contentWindow?.postMessage(m, '*', move);
-  let miniAllowed = false, miniPlaying = false;
-  const syncMini = () => {
-    if (!miniAllowed) miniPlaying = false;
-    if (state === 'ready') send({ lz: 'practice', allowed: miniAllowed });
-  };
   const listen = (e: MessageEvent<AppToSim>) => {
     if (e.source !== frame.contentWindow || !e.data) return;
-    if (e.data.lz === 'ready') { state = 'ready'; busy = miniPlaying = false; syncMini(); if (want) send(want); if(guideWant)send({lz:'guide',guide:guideWant}); }
-    else if (e.data.lz === 'mini') miniPlaying = miniAllowed && e.data.open === true;
+    if (e.data.lz === 'ready') { state = 'ready'; busy = false; if (want) send(want); if(guideWant)send({lz:'guide',guide:guideWant}); }
     else if (e.data.lz === 'taken') busy = false;
     else if (e.data.lz === 'leave' && sitting) part.onLeave?.();
   };
@@ -109,8 +103,7 @@ export function createLaptop({ app, env = null }: LaptopOptions): LaptopPart {
       if (frame.style.visibility !== vis) frame.style.visibility = vis;
       if (css && css !== last) { frame.style.transform = css; last = css; }
     },
-    get miniPlaying() { return miniPlaying; },
-    focus(on, freePractice = false) { sitting = on; miniAllowed = on && freePractice; syncMini(); frame.tabIndex = on ? 0 : -1; if (on) frame.focus({ preventScroll: true }); else if (document.activeElement === frame) frame.blur(); },
+    focus(on) { sitting = on; frame.tabIndex = on ? 0 : -1; if (on) frame.focus({ preventScroll: true }); else if (document.activeElement === frame) frame.blur(); },
     measure(scope: LaptopMeasureScope) { if (state === 'ready' && sitting) send({ lz: 'measure', scope }); },
     guide(p) { guideWant = p; if(state==='ready')send({lz:'guide',guide:p}); },
     preset({ scopes, area = null }) {

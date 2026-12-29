@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lang, setLang } from '../src/i18n';
 import { CAMS } from '../src/simulator/contract';
 import { intercom, type Channel, type Command } from '../src/simulator/crew/intercom';
 import { crewPractice } from '../src/simulator/crew/practice';
+import { chooseLocalVoice, localCrewVoice, type LocalVoice } from '../src/simulator/crew/voice';
 import { concertPractice } from '../src/simulator/hall/production';
 
 const original = lang();
@@ -121,6 +122,23 @@ describe('local camera beltpack', () => {
     expect(tick(1)?.text).toContain('Focus drifted');
   });
 
+  it('keeps focus, movement and cable cues in English on both channels and in history', () => {
+    const { crew, radio, tick, call } = setup();
+    setLang('en');
+    const first = tick(8)!;
+    expect(first.text).toBe(`Camera ${first.channel.slice(3)}: Focus drifted. Awaiting instruction.`);
+    expect(call(first.channel, 'focus')?.text).toContain('Focus corrected');
+    expect(call('all', 'hold')?.text).toBe('All cameras holding position.');
+    expect(call('all', 'status')?.text).toBe('Pedestals on hold · 1, 2, 3');
+    expect(call('all', 'resume')?.text).toBe('All cameras cleared to move.');
+    const id = crew.motion!.cam, n = id.slice(3);
+    expect(tick(60)?.text).toBe(`Camera ${n} stopped. The cable caught on the floor guard.`);
+    expect(call('all', 'status')?.text).toContain('waiting for the instruction to free the cable');
+    expect(call(id, 'cable')?.text).toBe(`Camera ${n} here. Cable free, continuing the move.`);
+    expect(radio.history[1].text).toBe(`Camera ${n}, please free the cable.`);
+    expect(radio.history.every(line => !/Kamera|Fokus|Kabel|Fahrt/.test(line.text))).toBe(true);
+  });
+
   it('clears private history, filters, movement locks and pending replies on reset', () => {
     const { radio, call, crew, tick } = setup();
     radio.listen('all', false);
@@ -136,5 +154,88 @@ describe('local camera beltpack', () => {
     expect(radio.listening('all')).toBe(true);
     expect(radio.send('all', 'hold', crew, false)).toBeNull();
     expect(tick(99)).toBeNull();
+  });
+});
+
+describe('English intercom speech', () => {
+  const de = { lang: 'de-DE', localService: true };
+  const gb = { lang: 'en-GB', localService: true };
+  const us = { lang: 'en_US', localService: true };
+  const remote = { lang: 'en-US', localService: false };
+
+  function platform() {
+    vi.useFakeTimers();
+    const voices: LocalVoice[] = [de, remote];
+    const synth = Object.assign(new EventTarget(), {
+      getVoices: () => voices,
+      speak: vi.fn<(u: SpeechSynthesisUtterance) => void>(),
+      cancel: vi.fn(),
+    });
+    vi.stubGlobal('speechSynthesis', synth);
+    vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(readonly text: string) {} });
+    setLang('en');
+    const output = localCrewVoice(lang);
+    const changed = () => synth.dispatchEvent(new Event('voiceschanged'));
+    return { output, synth, voices, changed };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('prefers a matching local locale and never substitutes cloud, malformed or foreign voices', () => {
+    expect(chooseLocalVoice([de, remote, gb, us], 'EN-us')).toBe(us);
+    expect(chooseLocalVoice([de, remote, gb], 'en_US')).toBe(gb);
+    expect(chooseLocalVoice([de, remote, { lang: 'en-?', localService: true }], 'en')).toBeUndefined();
+    expect(chooseLocalVoice([de, us], '')).toBeUndefined();
+  });
+
+  it('speaks the current English partyline call once when a local voice arrives late', () => {
+    const { output, synth, voices, changed } = platform();
+    const radio = intercom(), crew = crewPractice(1);
+    const line = radio.send('all', 'status', crew, false)!;
+    expect(line.text).toBe('All cameras, any problems?');
+    expect(output.available).toBe(false);
+    output.say(line.text);
+    changed();
+    expect(synth.speak).not.toHaveBeenCalled();
+    voices.push(us);
+    changed(); changed();
+    expect(output.available).toBe(true);
+    expect(synth.speak).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      text: line.text, voice: us, lang: 'en-US', volume: .75,
+    }));
+    const answer = radio.tick(2.2, crew, null, () => true, .1)!;
+    expect(answer.text).toBe('All cameras ready.');
+    expect(output.say(answer.text)).toBe(true);
+    expect(synth.speak.mock.calls[1][0].text).toBe(answer.text);
+    expect(synth.cancel).not.toHaveBeenCalled();
+  });
+
+  it.each(['stop', 'mute', 'volume', 'language', 'timeout'])('discards delayed speech after %s', reason => {
+    const { output, synth, voices, changed } = platform();
+    output.say('Camera 2, pull focus back please.');
+    if (reason === 'stop') output.stop();
+    if (reason === 'mute') { output.muted = true; output.muted = false; }
+    if (reason === 'volume') { output.volume = 0; output.volume = .75; }
+    if (reason === 'language') setLang('de');
+    if (reason === 'timeout') vi.advanceTimersByTime(1800);
+    voices.push(gb);
+    changed();
+    expect(synth.speak).not.toHaveBeenCalled();
+    expect(synth.cancel).not.toHaveBeenCalled();
+  });
+
+  it('never plays an old request over a newer response and keeps urgent calls first', () => {
+    const { output, synth, voices, changed } = platform();
+    output.say('All cameras, any problems?');
+    output.say('Camera 2: Focus still off.');
+    voices.push(gb);
+    changed();
+    expect(synth.speak.mock.calls.map(([u]) => u.text)).toEqual(['Camera 2: Focus still off.']);
+    output.say('All cameras, hold position.', true);
+    expect(synth.cancel).toHaveBeenCalledTimes(1);
+    expect(synth.speak.mock.calls[1][0].voice).toBe(gb);
   });
 });

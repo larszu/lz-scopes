@@ -2,14 +2,15 @@ import { BoxGeometry, CatmullRomCurve3, CylinderGeometry, Group, InstancedMesh, 
 import { lang, t } from '../../i18n';
 import {
   CAMS, CREW_AT, FLOOR, LAYER, SHOTS, viewAngle, type Block, type CamId,
-  type GameState, type Hit, type PedestalMove, type Person, type Store, type StudioCam, type V3,
+  type GameState, type Hit, type PedestalMove, type People, type Person, type Store, type StudioCam, type V3,
 } from '../contract';
 import { tallies } from '../devices/mixer';
-import { Kit } from '../kit';
+import { createJib } from './jib';
 import { sway } from './act';
 import { compose, eyeLine, focalForHeight, focalForWidth, shotHeight } from './optics';
 import { mounted } from './charts';
 import type { Demand } from './finder';
+import { pedestalModels } from './supports';
 import { createB4Models } from './b4';
 
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x));
@@ -83,10 +84,10 @@ export interface RigSetup {
   layer: number;
   follow?(id: CamId, time: number, target: Vector3): void;
 }
-export function createCameraRig(env: Texture | null, store: Store, light: boolean, setup?: RigSetup) {
+export function createCameraRig(env: Texture | null, store: Store, light: boolean, setup?: RigSetup, people?: People) {
   const layer = setup?.layer ?? LAYER.studio;
-  const models = createB4Models(env), root = new Group(), blocks: Block[] = [];
-  const crane = new Kit(env, .5), pos = new Vector3(), goal = new Vector3();
+  const models = createB4Models(env), supports = pedestalModels(env), root = new Group(), blocks: Block[] = [];
+  const pos = new Vector3(), goal = new Vector3();
   const cams = {} as Record<CamId, StudioCam>;
   let freePractice = false, motion: PedestalMove | null = null;
   const interview = (st: GameState['studio']) => st.act === 'talk' || st.act === 'end'
@@ -124,26 +125,19 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
     tally.position.set(0, 29.7, 34);
     screen.position.set(-1.7, 21.8, 37.36);
     body.add(models.body(), models.numberPlate(CAMS.indexOf(id) + 1), tally, screen);
-    const piston = models.piston.clone(), wheel = models.wheel(), dial = models.dial.clone(), rocker = models.rocker.clone();
+    const piston = models.piston.clone(), wheel = supports.wheel(), sleeve = supports.sleeve.clone(), dial = models.dial.clone(), rocker = models.rocker.clone();
+    const jib = standing ? null : createJib(env, root, blocks, [cx, y - drum, cz], screen, people);
     if (standing) {
-      const base = models.base();
+      const base = supports.base();
       base.rotation.y = yaw;
       piston.position.y = 57;
-      pedestal.add(base, piston, wheel);
+      pedestal.add(base, piston, sleeve, wheel);
       dial.position.set(-19.4, -27.5, 44);
       rocker.position.set(17.2, -28, 50.2);
       body.add(models.bars(), dial, rocker);
       blocks.push(chassis, operator);
     } else {
-      crane.mat('beam', 0x363a42, 'plain', .5, .4);
-      crane.bar('beam', 5, [cx, y - drum, cz], [x - 70, FLOOR + 128, z + 260])
-        .bar('beam', 6, [x - 70, FLOOR + 128, z + 260], [x - 88, FLOOR + 104, z + 318])
-        .box('beam', 34, 34, 34, x - 90, FLOOR + 88, z + 316, { r: 3 })
-        .rod('beam', 9, 7, 126, x - 70, FLOOR, z + 258)
-        .box('beam', 90, 12, 90, x - 70, FLOOR, z + 258, { r: 5 });
-      root.add(crane.build());
       body.add(models.shoe.clone());
-      blocks.push({ x: [x - 120, x - 20], z: [z + 205, z + 336], top: 230 });
     }
 
     let zoom: number | null = null, focus: number | null = null, lift = 0, height = 0;
@@ -156,7 +150,7 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
       pos.set(x, y, z).applyMatrix4(body.matrixWorld);
       return [pos.x, pos.y, pos.z];
     };
-    const available = () => standing && store.s.view[id] === 'studio' && !store.s.ccu[id].dead && !store.s.ccu[id].cap && (freePractice || store.s.studio.chart !== 'mark');
+    const available = () => (standing || freePractice) && store.s.view[id] === 'studio' && !store.s.ccu[id].dead && !store.s.ccu[id].cap && (freePractice || store.s.studio.chart !== 'mark');
     function reset(key?: string) {
       if (!key || key === 'zoom') zoom = null;
       if (!key || key === 'focus') focus = null;
@@ -175,12 +169,12 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
       down(key) { reset(key); },
       step(key, n) {
         if (!available() || !Number.isFinite(n)) return;
-        if (key === 'lift') lift = clamp(lift + n * 2, -14, 18);
+        if (standing && key === 'lift') lift = clamp(lift + n * 2, -14, 18);
         if (key === 'zoom') {
           zoom = clamp((zoom ?? lens.mm) * Math.pow(1.075, n), 8, 176);
           rocker.rotation.z = Math.sign(n) * .32;
         }
-        if (key === 'focus' && !light) {
+        if (key === 'focus' && (!light || freePractice)) {
           // A full wheel detent can exceed the entire depth of field at
           // 176 mm. Stop on the subject when crossing its focal plane.
           const current = focus ?? lens.focus;
@@ -193,7 +187,7 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
     };
 
     return {
-      touch, screen, tally, reset,
+      touch, screen, tally, reset, jib,
       framePerson(person: Person, framing: keyof typeof shotHeight, horizontal = .5) {
         subject = { eyes: eyeLine(person), framing, horizontal };
       },
@@ -204,11 +198,13 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
       },
       near(px: number, pz: number, look: number): Hit | null {
         if (!available()) return null;
-        const dx = px - pedestal.position.x, dz = pz - pedestal.position.z, dist = Math.hypot(dx, dz);
+        const dx = px - (jib?.controls[0] ?? pedestal.position.x);
+        const dz = pz - (jib?.controls[2] ?? pedestal.position.z), dist = Math.hypot(dx, dz);
         if (dist > 112 || dx * Math.sin(look) + dz * Math.cos(look) < .42 * dist) return null;
-        const side = dx * Math.cos(yaw) - dz * Math.sin(yaw), back = dx * Math.sin(yaw) + dz * Math.cos(yaw);
-        const key = back < -12 ? 'lift' : side > 0 ? 'zoom' : 'focus';
-        return light && key === 'focus' ? null : { part: touch, key, dist };
+        const angle = jib?.yaw ?? yaw;
+        const side = dx * Math.cos(angle) - dz * Math.sin(angle), back = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+        const key = standing && back < -12 ? 'lift' : side > 0 ? 'zoom' : 'focus';
+        return light && !freePractice && key === 'focus' ? null : { part: touch, key, dist };
       },
       update(dt: number, s: Readonly<GameState>, chartY: number, air: boolean) {
         const st = s.studio, line = !!mounted(st), easing = 1 - Math.exp(-dt * 1.8);
@@ -262,18 +258,26 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
           targetDepth = Math.max(1, heading.dot(goal.sub(camera.position)));
         } else targetDepth = to.distanceTo(camera.position) - (line ? 0 : 6);
         lens.focus = auto || focus === null ? targetDepth : focus;
+        const manual = cams[id].manual;
+        if (manual) {
+          camera.rotation.set(manual.tilt, manual.pan, 0, 'YXZ');
+          lens.mm = manual.mm;
+          lens.focus = manual.focus;
+        }
         const fov = viewAngle(lens.mm);
         if (Math.abs(fov - camera.fov) > 1e-4) { camera.fov = fov; camera.updateProjectionMatrix(); }
         camera.updateMatrixWorld();
         pivot.quaternion.copy(camera.quaternion);
         pivot.position.y = y + height - FLOOR - drum;
         if (standing) {
+          sleeve.position.y = (63 + pivot.position.y - 17) / 2;
           wheel.position.y = pivot.position.y;
           wheel.rotation.y = yaw;
           piston.scale.y = pivot.position.y - piston.position.y - 14;
           dial.rotation.x = 1.7 * Math.log(lens.focus / 500);
           rocker.rotation.z *= 1 - fast;
         }
+        jib?.update(dt, pivot);
         tally.material.color.setRGB(air ? 2.2 : .02, air ? .09 : .02, air ? .05 : .02);
       },
       operator(person: Person, dt: number) {
@@ -294,6 +298,8 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
   root.traverse(o => o.layers.set(layer));
   // The program texture must never be sampled while rendering into a camera.
   for (const id of CAMS) rigs[id].screen.layers.set(LAYER.world);
+  const crane = rigs.cam4.jib!;
+  crane.monitor.layers.set(LAYER.world);
   return {
     root, cams, blocks, rigs, interview,
     touch: CAMS.slice(0, 3).map(id => rigs[id].touch),
@@ -312,10 +318,14 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
       freePractice = free;
       for (const id of CAMS) rigs[id].reset();
     },
-    showViewfinders(on: boolean) { for (const id of CAMS) rigs[id].screen.visible = on; },
+    showViewfinders(on: boolean) {
+      crane.monitor.visible = on;
+      for (const id of CAMS) rigs[id].screen.visible = on;
+    },
     bindViewfinder(id: CamId, material: MeshBasicMaterial) {
       const panel = rigs[id].screen;
       panel.material.dispose(); panel.material = material;
+      if (id === 'cam4') crane.monitor.material = material;
     },
     update(dt: number, s: Readonly<GameState>, chartY: number) {
       lead.group.visible = false;
@@ -326,7 +336,7 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
       for (const id of CAMS) {
         rigs[id].screen.material.dispose(); rigs[id].tally.material.dispose();
       }
-      root.removeFromParent(); models.dispose(); crane.dispose(); lead.dispose();
+      root.removeFromParent(); models.dispose(); supports.dispose(); crane.dispose(); lead.dispose();
     },
   };
 }

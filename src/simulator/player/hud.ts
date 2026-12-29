@@ -8,7 +8,7 @@ import { CREW_AT, ROOMS, type Block, type MissionCard, type MissionEvent, type O
 
 const k = (s: string, p?: Record<string, string | number>) => t(`shplay.${s}` as Key, p);
 type End = Extract<MissionEvent, { kind: 'end' }>;
-export interface HudActions { start(id: string): void; go(): void; resume(): void; menu(): void; hint(): void; review(): void; place(id: StationId): void; stand(): void; use(): void; laptopMove(dir: number): void; laptopTogether(): void; resetLook(): void; who(f: boolean): void; mute(on: boolean): void; flat(): void }
+export interface HudActions { start(id: string): void; go(): void; resume(): void; menu(): void; hint(): void; review(): void; place(id: StationId): void; stand(): void; use(): void; laptopMove(dir: number): void; laptopTogether(): void; resetLook(): void; who(f: boolean): void; mute(on: boolean): void }
 export interface Hud {
   readonly el: HTMLElement; readonly laptopGrip: HTMLButtonElement; readonly open: 'menu' | 'brief' | 'pause' | 'end' | null;
   menu(cards: readonly MissionCard[], female: boolean, muted: boolean, credit?: string): void; brief(c: MissionCard): void; pause(title: string): void; end(e: End, title: string, next: boolean): void; close(): void; confirm(): void;
@@ -40,7 +40,7 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
   let open: Hud['open'] = null, sayTimer = 0, toastTimer = 0, objKey = '', main: HTMLElement | null = null; const mc = map.getContext('2d')!;
   const btn = (text: string, f: () => void, cls = '') => h('button', { type: 'button', class: `btn2 ${cls}`, onclick: f }, text);
   function screen(name: NonNullable<Hud['open']>, title: string, ...kids: (Node | null)[]) { open = name; sheet.hidden = false; sheet.setAttribute('aria-label', title); inner.replaceChildren(...kids.filter((x): x is Node => !!x)); el.classList.add('menu'); main = inner.querySelector('.main, .next'); main?.focus({ preventScroll: true }); }
-  const KEYS: [string[], string][] = [[['W', 'A', 'S', 'D'], 'k.walk'], [['Shift'], 'k.run'], [['E'], 'k.use'], [['V'], 'k.view'], [['1', '…', '4'], 'k.cams'], [['H'], 'k.hint'], [['Esc'], 'k.esc'], [['D-Pad'], 'k.laptopPad']];
+  const KEYS: [string[], string][] = [[['W', 'A', 'S', 'D'], 'k.walk'], [['Shift'], 'k.run'], [['E'], 'k.use'], [['E'], 'cam.explain'], [['V'], 'k.view'], [['1', '…', '4'], 'k.cams'], [['H'], 'k.hint'], [['Esc'], 'k.esc'], [['D-Pad'], 'k.laptopPad']];
   const keys = () => h('div', null, h('p', { class: 'fingers' }, k('fingers')), h('div', { class: 'keylist' }, KEYS.flatMap(([ks, text]) => [h('span', null, ks.map((x) => (x === '…' ? '…' : h('kbd', null, x)))), h('div', null, k(text))])));
   return {
     el, laptopGrip, get open() { return open; },
@@ -48,7 +48,7 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
       const nxt = cards.find((c) => !c.locked && !c.stars)?.id;
       screen('menu', k('title'), h('h1', null, k('title')), h('div', { class: 'cards' }, cards.map((c) => h('button', { type: 'button', class: c.id === nxt ? 'next' : '', disabled: c.locked, 'data-mission': c.id, onclick: () => on.start(c.id) }, h('span', null, `${c.no}  ${c.title}`), stars(c.stars))), h('button', { type: 'button', 'data-mission': 'free', onclick: () => on.start('free') }, h('span', null, k('free'))),
           h('button', { type: 'button', 'data-mission': 'hall', onclick: () => on.start('hall') }, h('span', null, k('hall.start')))),
-        h('div', { class: 'row' }, btn(k(female ? 'she' : 'he'), () => on.who(!female)), btn(k(muted ? 'soundOn' : 'soundOff'), () => on.mute(!muted)), ...LANGS.filter((l) => l !== lang()).map((l) => btn(LANG_NAMES[l], () => setLangPref(l as Lang))), btn(k('flat'), () => on.flat()),
+        h('div', { class: 'row' }, btn(k(female ? 'she' : 'he'), () => on.who(!female)), btn(k(muted ? 'soundOn' : 'soundOff'), () => on.mute(!muted)), ...LANGS.filter((l) => l !== lang()).map((l) => btn(LANG_NAMES[l], () => setLangPref(l as Lang))),
           quality ? btn(k(quality === 'full' ? 'graphicsFull' : 'graphicsLight'), () => {
             const url = new URL(location.href);
             url.searchParams.set('view','3d'); url.searchParams.set('quality',quality);

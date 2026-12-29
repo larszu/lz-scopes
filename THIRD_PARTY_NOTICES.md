@@ -131,10 +131,11 @@ TypeScript, Vite, Vitest, electron-builder, concurrently, `@types/*`: MIT or Apa
 
 ## npm packages in the app (generated from package-lock.json)
 
-56 packages. Licences: MIT 47, Apache-2.0 4, ISC 2, Python-2.0 1, BlueOak-1.0.0 1, 0BSD 1.
+57 packages. Licences: MIT 47, Apache-2.0 5, ISC 2, Python-2.0 1, BlueOak-1.0.0 1, 0BSD 1.
 
 | Package | Version | Licence | Shipped in |
 |---|---|---|---|
+| @babylonjs/core | 9.40.0 | Apache-2.0 | UI build (bundled) |
 | @capacitor-community/bluetooth-le | 8.3.0 | MIT | UI build (bundled) |
 | @capacitor/core | 8.6.3 | MIT | UI build (bundled) |
 | @leichtgewicht/ip-codec | 2.0.5 | MIT | desktop app (node_modules) |

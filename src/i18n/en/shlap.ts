@@ -2,19 +2,6 @@
 import type { Messages } from '../types';
 
 export default {
-  'shlap.miniTitle': 'Shading challenge · Match camera 2',
-  'shlap.miniBack': 'Back to LZ Scopes',
-  'shlap.miniReset': 'Start over',
-  'shlap.miniFree': 'Choose free practice, sit at the laptop and open the simulator again to play this challenge.',
-  'shlap.miniUnavailable': 'Exercise stopped. Return to LZ Scopes and try again later.',
-  'shlap.miniRef': 'CAM 1 · Target',
-  'shlap.miniCam': 'CAM 2 · Live',
-  'shlap.mini.iris': 'Iris',
-  'shlap.mini.whiteR': 'White R',
-  'shlap.mini.whiteB': 'White B',
-  'shlap.miniExposure': 'Move the iris until the green steps cover the dashed lines.',
-  'shlap.miniBalance': 'Now adjust White R and White B to match the red and blue steps to the dashed lines.',
-  'shlap.miniDone': '✓ All five steps match in red, green and blue.',
   'shlap.guideSkip': 'Skip',
   'shlap.guideSource': 'Route {cam} to LZ Scopes from the RCP.',
   'shlap.guideScope': 'Click {scope}.',

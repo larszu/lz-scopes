@@ -13,7 +13,6 @@ import type { SourceKind, SourceSettings } from './sources';
 import { validateCommand, type Command } from '../server/control.mjs';
 import { t } from './i18n';
 import { button } from './ui/controls';
-import { modal, type Modal } from './ui/modal';
 
 export const LAPTOP_MEASURE_SCOPES = ['wf-luma', 'parade', 'vector', 'hist'] as const;
 export type LaptopMeasureScope = typeof LAPTOP_MEASURE_SCOPES[number];
@@ -39,15 +38,14 @@ export type SimToApp =
   | { lz: 'view'; scopes: ScopeType[]; falseColor: boolean; roi: readonly [number, number, number, number] | null }
   | { lz: 'command'; command: unknown }
   | { lz: 'measure'; scope: LaptopMeasureScope }
-  | { lz: 'practice'; allowed: boolean }
   | { lz: 'guide'; guide: LaptopGuide | null };
 /** From the app to the game: running, picture taken over, the player wants to get up (Escape). */
-export type AppToSim = { lz: 'ready' } | { lz: 'taken' } | { lz: 'leave' } | { lz: 'touched' } | { lz: 'mini'; open: boolean };
+export type AppToSim = { lz: 'ready' } | { lz: 'taken' } | { lz: 'leave' } | { lz: 'touched' };
 
 const PARAM = 'simfeed';
 /** Set by the single-file build, whose frame has no address. */
 type Marked = Window & { __lzSimFeed?: boolean };
-export const inSimulator = (w: Window = window): boolean => w.parent !== w && (!!(w as Marked).__lzSimFeed || new URLSearchParams(w.location.search).has(PARAM));
+export const inSimulator = (w: Window = window): boolean => !!w.parent && w.parent !== w && (!!(w as Marked).__lzSimFeed || new URLSearchParams(w.location.search).has(PARAM));
 /** The laptop has a name of its own on the bridge: commands from Companion or a lighting desk are for the main window. */
 export const SIM_QUERY = `?${PARAM}=1&window=simulator`;
 
@@ -163,44 +161,10 @@ export function attach(app: AppHooks) {
     if(!needsOutline)outline.remove();
     if(guideText.textContent!==label) guideText.textContent=label;
   }
-  // Only here, inside the laptop, the normal simulator command is an Easter
-  // egg. Capture menu and direct buttons before they can spawn a new window.
-  let allowed = false, mini: Modal | null = null;
-  function closeMini() {
-    if (!mini) return;
-    const current = mini;
-    mini = null;
-    current.close();
-    tell({ lz: 'mini', open: false });
-  }
-  window.addEventListener('click', e => {
-    if (!(e.target instanceof Element) || !e.target.closest('#simulator-btn, #simulator-side, [data-cmd="simulator"]')) return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    if (mini) return;
-    document.querySelectorAll<HTMLElement>('#menubar [popover]:popover-open').forEach(p => p.hidePopover());
-    const back = button(t('shlap.miniBack'), () => closeMini(), { variant: 'primary', attrs: { 'data-mini-back': '' } });
-    const dialog = modal({
-      id: 'sim-mini', title: t('shlap.miniTitle'), size: allowed ? 'lg' : 'md',
-      body: [allowed ? t('shlap.loading') : t('shlap.miniFree')], actions: [back],
-      onClose: () => { if (mini === dialog) closeMini(); }, removeOnClose: true,
-    });
-    mini = dialog;
-    dialog.open();
-    if (!allowed) return;
-    tell({ lz: 'mini', open: true });
-    void import('./simMini').then(({ mountMini }) => {
-      if (mini === dialog && dialog.dlg.open && allowed) mountMini(dialog);
-    }).catch(() => { if (mini === dialog) dialog.setBody(t('shlap.miniUnavailable')); });
-  }, true);
-  window.addEventListener('blur', closeMini);
-  window.addEventListener('pagehide', closeMini);
   window.addEventListener('message', (e: MessageEvent<SimToApp>) => {
     if (e.source !== host || !e.data || typeof e.data !== 'object') return;
     const m = e.data;
-    if (m.lz === 'practice') {
-      allowed = m.allowed === true && host === window.top;
-      if (!allowed) closeMini();
-    } else if (m.lz === 'frame') {
+    if (m.lz === 'frame') {
       if (!(m.buf instanceof ArrayBuffer) || m.buf.byteLength !== m.w * m.h * 4) return;
       if (size !== `${m.w}×${m.h}`) { size = `${m.w}×${m.h}`; src.pushInfo({ width: m.w, height: m.h, sourceWidth: m.w, sourceHeight: m.h, depth: 8, fps: 25, codec: 'SDI', matrix: 'bt709', primaries: 'bt709', transfer: 'bt709' }); }
       if (name !== m.name) { name = src.name = m.name; app.refresh(); }
@@ -221,10 +185,10 @@ export function attach(app: AppHooks) {
   // Escape closes what is open in the app first; with nothing open the player gets up
   window.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
-    if (mini || e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); closeMini(); }
+    if (e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); }
     else if (!document.querySelector('dialog[open], [popover]:popover-open')) tell({ lz: 'leave' });
   }, true);
-  window.addEventListener('pointerdown', () => { if (!mini) tell({ lz: 'touched' }); }, true);
+  window.addEventListener('pointerdown', () => tell({ lz: 'touched' }), true);
   tell({ lz: 'ready' });
   return src;
 }

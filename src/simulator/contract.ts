@@ -234,7 +234,13 @@ export interface Part {
 export const LAYER = { world: 0, studio: 1, hall: 3, /** seen by the studio cameras but not by the player and the other way round */ playerOnly: 2 } as const;
 
 /** Studio camera: where it stands and what it frames, set by the studio, read by the feeds. */
-export interface StudioCam { id: CamId; camera: Camera; /** focal length in mm and distance in cm of what is in focus, now */ lens: { mm: number; focus: number; /** Optional crew focus fault, rendered with a simple blur in software-only view. */ trainingFocusFault?: boolean } }
+export interface StudioCam {
+  id: CamId;
+  camera: Camera;
+  /** Only while the player operates this physical head. Angles in radians, zoom in mm, focus in cm. */
+  manual?: { pan: number; tilt: number; mm: number; focus: number };
+  /** focal length in mm and distance in cm of what is in focus, now */ lens: { mm: number; focus: number; /** Optional crew focus fault, rendered with a simple blur in software-only view. */ trainingFocusFault?: boolean };
+}
 
 /** Rectangle in a picture, as fractions, x0 y0 x1 y1 from the top left corner. */
 export type Rect = readonly [number, number, number, number];
@@ -301,9 +307,7 @@ export interface LaptopPart extends Part {
   /** puts the layer into the perspective of the player's camera; call after the camera is set */
   place(camera: Camera, width: number, height: number): void;
   /** true = the pointer works in LZ Scopes (the player sits at the laptop) */
-  focus(on: boolean, freePractice?: boolean): void;
-  /** A local exercise in the laptop has exclusive control during free practice. */
-  readonly miniPlaying: boolean;
+  focus(on: boolean): void;
   /** Controller shortcut changes a visible measurement pane on the real scopes display. */
   measure(scope: LaptopMeasureScope): void;
   /** which scopes a mission opens and which part of the picture they measure */

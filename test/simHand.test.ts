@@ -97,6 +97,7 @@ it('uses the four original Blender shells and moving controls', () => {
   const count = (name: string) => devices.root.getObjectsByProperty('name', name).length;
   expect(count('rcp-front-tally')).toBe(1);
   expect(count('historic-rcp-shell')).toBe(4);
+  for (const name of ['RCP-Gunmetal','RCP-Inset','RCP-Satin']) expect(count(name)).toBe(4);
   expect(count('historic-rcp:lever')).toBe(4);
   expect(count('historic-rcp:knob_whiteR')).toBe(4);
   expect(devices.contact('rcp/unassigned:cam4')).toBeNull();

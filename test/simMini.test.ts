@@ -1,42 +1,49 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { attach, type AppHooks, type SimToApp } from '../src/simFeed';
-import { miniMatch } from '../src/simMini';
+import { attach, inSimulator, SIM_QUERY, type AppHooks } from '../src/simFeed';
+import { buildMenu, dispatch, openSimulator, type MenuActions, type MenuState } from '../src/menu/appMenu';
+import { commandIds } from '../src/menu/model';
 import { createLaptop } from '../src/simulator/laptop';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it('requires exposure and both balances to agree with the five-step reference', () => {
-  const match = { iris: 160, whiteR: 86, whiteB: 166 };
-  expect(miniMatch({ iris: 140, whiteR: 128, whiteB: 128 }).matched).toBe(false);
-  for (const key of ['iris', 'whiteR', 'whiteB']) expect(miniMatch({ ...match, [key]: 128 }).matched).toBe(false);
-  const target = miniMatch(match);
-  expect(target.matched).toBe(true);
-  expect(target.steps).toHaveLength(5);
-  for (const [r, g, b] of target.steps) {
-    expect(r).toBeCloseTo(g);
-    expect(b).toBeCloseTo(g);
-  }
-  expect(miniMatch({ iris: 192, whiteR: 192, whiteB: 64 }).steps.flat().every(v => v >= 0 && v <= 1)).toBe(true);
+const state: MenuState = {
+  sidebar: true, frozen: false, layout: 'l4', layouts: [], stage: 'signal', stages: [], scopes: [], hasPattern: false,
+};
+
+it.each([
+  { parent: {}, location: { search: SIM_QUERY } },
+  { parent: {}, location: { search: '' }, __lzSimFeed: true },
+])('has no recursive launch path in a web or standalone laptop (%j)', env => {
+  const open = vi.fn();
+  vi.stubGlobal('window', { ...env, open });
+  const commands = () => commandIds(buildMenu({ ...state, simulatorLaptop: inSimulator() }));
+  expect(commands()).toEqual(commandIds(buildMenu(state)).filter(id => id !== 'simulator'));
+  expect(commands()).toContain('settings:keys');
+  openSimulator();
+  dispatch('simulator', {} as MenuActions);
+  expect(open).not.toHaveBeenCalled();
 });
 
-// The controls, modal, message handlers and laptop run unchanged. Only the
-// native elements, browser paint scheduling and the two window ends are stubs.
+it('preserves the regular simulator command even if the top-level URL has a feed parameter', () => {
+  const win = { location: { search: SIM_QUERY }, open: vi.fn() };
+  vi.stubGlobal('window', Object.assign(win, { parent: win }));
+  expect(commandIds(buildMenu({ ...state, simulatorLaptop: inSimulator() }))).toContain('simulator');
+  dispatch('simulator', {} as MenuActions);
+  expect(win.open).toHaveBeenCalledWith('./simulator.html', '_blank', 'noopener');
+});
+
+// Real app and 3D laptop message handlers. Only the two window ends and native elements are stubs.
 class El extends EventTarget {
   children: El[] = [];
   style = {};
+  classList = { toggle: vi.fn() };
   dataset: Record<string, string> = {};
   attrs: Record<string, string> = {};
-  open = false;
-  value = '';
-  oninput?: () => void;
   contentWindow = { postMessage: vi.fn() };
   constructor(readonly tag: string) { super(); }
   setAttribute(key: string, value: string) { this.attrs[key] = value; }
   append(...kids: El[]) { this.children.push(...kids.filter(k => k instanceof El)); }
   replaceChildren(...kids: El[]) { this.children = []; this.append(...kids); }
-  showModal() { this.open = true; }
-  close() { if (this.open) { this.open = false; this.dispatchEvent(new Event('close')); } }
-  closest(s: string) { return s.includes('#simulator-side') && this.attrs.id === 'simulator-side' ? this : null; }
   remove() {}
   focus() {}
   getContext() { return { scale() {}, fillText() {} }; }
@@ -47,98 +54,60 @@ function browser() {
   const win = Object.assign(new EventTarget(), { parent, top: parent, setTimeout, open: vi.fn() });
   const nodes: El[] = [];
   vi.stubGlobal('window', win);
-  vi.stubGlobal('Element', El);
+  const querySelector = vi.fn((): El | null => null);
   vi.stubGlobal('document', {
     createElement(tag: string) { const el = new El(tag); nodes.push(el); return el; },
-    body: new El('body'), querySelectorAll: () => [], querySelector: () => null,
+    querySelector,
   });
-  const pending = new Map<number, () => void>();
-  let seq = 0;
-  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { pending.set(++seq, cb); return seq; });
-  vi.stubGlobal('cancelAnimationFrame', (n: number) => pending.delete(n));
-  const paint = () => { const batch = [...pending.values()]; pending.clear(); batch.forEach(cb => cb()); };
   const message = (source: unknown, data: unknown) => win.dispatchEvent(Object.assign(new Event('message'), { source, data }));
-  return { win, nodes, parent, message, paint, pending };
+  return { win, nodes, parent, message, querySelector };
 }
 
-it('only lets the seated practice laptop suspend the outer 3D game', () => {
+it('never enables a mini-game on focus and only accepts commands from the seated laptop', () => {
   const { win, nodes, message } = browser();
   const part = createLaptop({ app: { url: './index.html' } });
   try {
     const frame = nodes.find(n => n.tag === 'iframe')!.contentWindow;
-    message(frame, { lz: 'ready' });
+    const leave = part.onLeave = vi.fn();
+    message(win, { lz: 'ready' });
     part.focus(true);
+    part.measure('hist');
+    expect(frame.postMessage).not.toHaveBeenCalled();
+    message(frame, { lz: 'ready' });
     message(frame, { lz: 'mini', open: true });
-    expect(part.miniPlaying).toBe(false);
-    part.focus(true, true);
-    expect(frame.postMessage).toHaveBeenLastCalledWith({ lz: 'practice', allowed: true }, '*', []);
-    message(win, { lz: 'mini', open: true });
-    expect(part.miniPlaying).toBe(false);
-    message(frame, { lz: 'mini', open: true });
-    expect(part.miniPlaying).toBe(true);
+    message(win, { lz: 'leave' });
+    expect(leave).not.toHaveBeenCalled();
+    part.measure('hist');
+    message(frame, { lz: 'leave' });
     part.focus(false);
-    expect(part.miniPlaying).toBe(false);
-    expect(frame.postMessage).toHaveBeenLastCalledWith({ lz: 'practice', allowed: false }, '*', []);
+    message(frame, { lz: 'leave' });
+    part.measure('parade');
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(frame.postMessage.mock.calls).toEqual([[{ lz: 'measure', scope: 'hist' }, '*', []]]);
   } finally { part.dispose(); }
 });
 
-function laptop() {
-  const env = browser();
-  const { win, nodes, parent, message } = env;
+it('ignores obsolete practice messages while measurement, panel popovers and Escape still work', () => {
+  const { win, parent, message, nodes, querySelector } = browser();
   const execute = vi.fn(), addSource = vi.fn(() => ({ id: 'router' }));
-  attach({ state: { panels: [] }, measureControls: new El('div'), execute, addSource } as unknown as AppHooks);
-  const launch = () => {
-    const e = new Event('click', { cancelable: true });
-    const target = new El('button');
-    target.setAttribute('id', 'simulator-side');
-    Object.defineProperty(e, 'target', { value: target });
-    win.dispatchEvent(e);
-    expect(e.defaultPrevented).toBe(true);
-    return nodes.find(n => n.open)!;
-  };
-  const send = (data: SimToApp) => message(parent, data);
-  const escape = () => win.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
-  return { ...env, execute, addSource, launch, send, escape };
-}
-
-it('plays once, coalesces input, resets and closes without commands or a second window', async () => {
-  const { launch, send, nodes, pending, paint, parent, win, escape, execute, addSource } = laptop();
-  send({ lz: 'practice', allowed: true });
-  const game = launch();
-  expect(launch()).toBe(game);
-  await vi.waitFor(() => expect(game.dataset.complete).toBe('false'));
-  const adjust = (key: string, value: number) => {
-    const input = nodes.find(n => n.attrs['data-mini'] === key)!;
-    input.value = String(value); input.oninput!();
-  };
-  adjust('iris', 160); adjust('whiteR', 86); adjust('whiteB', 166);
-  expect(pending.size).toBe(1);
-  paint();
-  expect(game.dataset.complete).toBe('true');
-  expect(pending.size).toBe(0);
-  nodes.find(n => 'data-mini-reset' in n.attrs)!.dispatchEvent(new Event('click'));
-  expect(game.dataset.complete).toBe('false');
-  adjust('iris', 143);
-  escape(); paint();
-  expect(game.open).toBe(false);
-  expect(pending.size).toBe(0);
-  expect(win.open).not.toHaveBeenCalled();
+  attach({
+    state: { panels: [{ scope: 'picture' }, { scope: 'wf-luma' }] }, visiblePanels: () => [0, 1],
+    measureControls: new El('div'), execute, addSource,
+  } as unknown as AppHooks);
+  message(parent, { lz: 'practice', allowed: true });
+  message({}, { lz: 'measure', scope: 'vector' });
   expect(execute).not.toHaveBeenCalled();
-  expect(addSource).toHaveBeenCalledTimes(1); // only the existing Router feed
-  expect(parent.postMessage.mock.calls.map(([m]) => m)).toEqual([
-    { lz: 'ready' }, { lz: 'mini', open: true }, { lz: 'mini', open: false },
-  ]);
-});
-
-it('rejects a foreign enable message, mandatory missions and nested laptops', () => {
-  const { win, parent, message, launch, send, escape, nodes } = laptop();
-  message({}, { lz: 'practice', allowed: true });
-  launch(); escape();
-  send({ lz: 'practice', allowed: false });
-  launch(); escape();
-  win.top = { postMessage: vi.fn() };
-  send({ lz: 'practice', allowed: true });
-  launch(); escape();
-  expect(nodes.some(n => n.tag === 'input')).toBe(false);
-  expect(parent.postMessage.mock.calls.some(([m]) => m.open || m.lz === 'leave')).toBe(false);
+  message(parent, { lz: 'measure', scope: 'parade' });
+  expect(execute.mock.calls).toEqual([[{ cmd: 'panel.scope', panel: 2, scope: 'parade' }]]);
+  expect(nodes.some(n => n.tag === 'dialog')).toBe(false);
+  expect(win.open).not.toHaveBeenCalled();
+  expect(addSource).toHaveBeenCalledTimes(1);
+  win.dispatchEvent(new Event('pointerdown'));
+  const escape = (repeat = false) => win.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape', repeat }));
+  querySelector.mockReturnValueOnce(new El('dialog'));
+  escape();
+  escape(true);
+  expect(parent.postMessage.mock.calls.map(([m]) => m.lz)).toEqual(['ready', 'touched']);
+  escape();
+  expect(parent.postMessage.mock.calls.map(([m]) => m.lz)).toEqual(['ready', 'touched', 'leave']);
 });

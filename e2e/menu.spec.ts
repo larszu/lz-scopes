@@ -115,7 +115,7 @@ test('Scope-Hilfe: „?“ im Panelkopf öffnet die Karte, Menü schaltet sie au
   await expect(q.first()).toBeVisible();
 });
 
-test('Hilfe → Üben: Shading-Simulator öffnet ein Fenster der App', async () => {
+test('Hilfe → Simulator starten öffnet ein Fenster der App', async () => {
   // the page asks for ./simulator.html with window.open; without the branch in electron/main.cjs
   // the main process would hand the address to the system browser and no window would appear
   const opening = a.app.waitForEvent('window');

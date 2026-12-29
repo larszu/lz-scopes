@@ -18,24 +18,27 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => { bridge?.kill(); rmSync(config, { recursive: true, force: true }); });
 
-test('Simulator directly accessible from the main Scopes window', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, locale: 'de-DE' });
-  const page = await ctx.newPage();
-  await page.goto(base);
-  const button = page.locator('#simulator-btn');
-  await expect(button).toBeVisible();
-  const popup = page.waitForEvent('popup');
-  await button.click();
-  const simulator = await popup;
-  await expect(simulator).toHaveURL(/simulator\.html/);
-  await simulator.close();
-  await page.setViewportSize({ width: 900, height: 700 });
-  await expect(button).toBeHidden();
-  // The responsive media-query event resets the drawer asynchronously after resize.
-  // Wait for that real closed state, then exercise the normal open action.
-  await expect(page.locator('#side')).toHaveClass(/\bhidden\b/);
-  await page.locator('#toggle-side').click();
-  await expect(page.locator('#simulator-side')).toBeVisible();
+test('Simulator opens only from Help on wide and compact screens', async ({ browser }) => {
+  const ctx = await browser.newContext({ locale: 'de-DE' });
+  for (const width of [1600, 800]) {
+    const page = await ctx.newPage();
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(base);
+    const help = page.locator('[data-menu="help"]');
+    if (width === 800) await page.locator('.mb-burger').click();
+    await expect(help).toBeVisible();
+    await expect(page.locator('#simulator-btn, #simulator-side')).toHaveCount(0);
+    await help.click();
+    const launch = page.getByRole('menuitem', { name: 'Simulator starten', exact: true });
+    await expect(launch).toBeVisible();
+    const popup = page.waitForEvent('popup');
+    if (width === 1600) await launch.click();
+    else await launch.press('Enter');
+    const simulator = await popup;
+    await expect(simulator).toHaveURL(/simulator\.html/);
+    await simulator.close();
+    await page.close();
+  }
   await ctx.close();
 });
 

@@ -50,7 +50,12 @@ function setupUpdater(win, origin) {
       buttons:action ? [text('updateCancel'),action] : ['OK'], defaultId:0, cancelId:0,
     })).response === 1;
     try {
-      if (!await publicUpdatesAllowed()) return await show(text('updateProtected'));
+      if (!await publicUpdatesAllowed()) {
+        if (!app.isPackaged || process.env.LZS_NO_UPDATE === '1' || process.env.LZS_USER_DATA) return await show(text('updateDisabled'));
+        const licence = await import('../server/lizenz.mjs');
+        const { lizenzText: read } = await import('../server/lizenzDatei.mjs');
+        return await require('./protectedUpdates.cjs').check({app,shell,show,current,licence,read});
+      }
       const id = target(process.platform,process.arch,process.env);
       if (!id) return await show(text('updatePackageManager'));
       if (!app.isPackaged || !key || process.env.LZS_NO_UPDATE === '1' || process.env.LZS_USER_DATA)

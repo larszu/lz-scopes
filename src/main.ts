@@ -4108,7 +4108,7 @@ refreshRecent().then(() => renderSources());
 // Free/Pro (src/lizenz.ts): the preview switch acts at once, before saved sources start; the
 // page's and the bridge's licence follow. A change redraws marks, cards and panels.
 void initLizenz(() => bridgeUrl().replace(/^ws/, 'http'), undefined, { web: !(window as unknown as { lzsDesktop?: unknown }).lzsDesktop });
-beobachte(() => { renderAddMenu(); renderSources(); renderPanels(); panelSigs.clear(); refreshMenu(); });
+beobachte(() => { panelSigs.clear(); renderAddMenu(); renderSources(); renderPanels(); refreshMenu(); });
 const restored: (Source | null)[] = [];
 const laterCameras: { cam: SavedCamera; name: string }[] = [];
 for (const saved of state.sources) {

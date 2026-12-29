@@ -60,3 +60,18 @@ it('offline check never starts a download',async()=>{
     expect(fetch).toHaveBeenCalledTimes(1);
   } finally { vi.unstubAllGlobals(); }
 });
+
+it('routes paid packages to the licensed store, never using a public fallback',async()=>{
+  const {check,selector}=req('../electron/protectedUpdates.cjs');
+  expect(selector('darwin','arm64',{})).toMatchObject({system:'macos',arch:'universal',format:'dmg'});
+  expect(selector('linux','arm64',{APPIMAGE:'a'}).format).toBe('AppImage');
+  expect(selector('win32','x64',{PORTABLE_EXECUTABLE_FILE:'a'}).format).toBe('portable-exe');
+  const fetch=vi.fn().mockResolvedValue({ok:false,status:403});
+  vi.stubGlobal('fetch',fetch);
+  try{
+    await expect(check({read:()=> 'test',current:'1.0.0'})).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0]).toBe('https://lizenz.zumpelars.de/api/downloads/resolve');
+    expect(fetch.mock.calls[0][1]).toMatchObject({method:'POST',redirect:'error'});
+  }finally{vi.unstubAllGlobals()}
+});

@@ -1,0 +1,46 @@
+name: Windows studio checks
+# #116 and #364. Loopback only. These checks do not certify a physical capture
+# card, a console or a lighting fixture. No publishing or signing credentials.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  studio:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      LZS_E2E_SWIFTSHADER: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Fetch shipped FFmpeg and loopback media server
+        run: |
+          node scripts/ffmpeg-fetch.mjs win32-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir = Join-Path $env:RUNNER_TEMP 'mtx'
+          $zip = "$dir.zip"
+          Invoke-WebRequest 'https://github.com/bluenviron/mediamtx/releases/download/v1.21.1/mediamtx_v1.21.1_windows_amd64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'faa97974861eb75a68b5aa326c78e7e7a6f670b5ef191bace78e715130381f23') { throw 'MediaMTX digest mismatch' }
+          Expand-Archive $zip $dir
+          $dir >> $env:GITHUB_PATH
+          (Resolve-Path vendor/ffmpeg/win32-x64).Path >> $env:GITHUB_PATH
+      - name: Windows Electron, loopback RTSP and SRT, output window, lamp restoration on quit
+        run: |
+          mediamtx --version
+          ffmpeg -version
+          npx playwright test -c e2e/playwright.config.ts --headed --retries=0 --reporter=list,json lampmatch.spec.ts output.spec.ts rtsp.spec.ts srt.spec.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = Get-Content -Raw studio.json | ConvertFrom-Json
+          if ($result.stats.skipped -or $result.stats.expected -lt 7) { throw 'Incomplete studio checks' }
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: studio.json

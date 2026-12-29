@@ -239,7 +239,7 @@ export function expectOk(r: { ok: boolean; error?: string }) {
 
 export function which(bin: string): string | null {
   const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', [bin], { encoding: 'utf8' });
-  if (r.status === 0 && r.stdout.trim()) return r.stdout.trim().split('\n')[0];
+  if (r.status === 0 && r.stdout.trim()) return r.stdout.trim().split(/\r?\n/)[0];
   for (const d of ['/opt/homebrew/bin', '/usr/local/bin']) if (existsSync(join(d, bin))) return join(d, bin);
   return null;
 }

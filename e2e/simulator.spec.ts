@@ -86,15 +86,20 @@ async function calm(page: Page) {
   }));
 }
 async function sit(page: Page, place: Station) { await page.evaluate((id) => window.game!.sit(id), place); await calm(page); }
+async function projectedKey(page: Page, key: string): Promise<[number,number]> {
+  return page.evaluate((id) => {
+    const g = window.game!, p = g.devices.keyPosition(id, g.cam.position.clone());
+    if (!p) throw new Error(`no key ${id}`);
+    p.project(g.cam);
+    const c = document.querySelector('canvas.view')!.getBoundingClientRect();
+    return [c.left + ((p.x + 1) / 2) * c.width, c.top + ((1 - p.y) / 2) * c.height] as [number, number];
+  }, key);
+}
 /** Points at a key of a device. The head follows the mouse a little, so the aim is taken more than once. */
 async function aim(page: Page, key: string): Promise<[number, number]> {
   let at: [number, number] = [0, 0];
   for (let i = 0; i < 3; i++) {
-    at = await page.evaluate((id) => {
-      const g = window.game!, p = g.devices.keyPosition(id, g.cam.position.clone()); if (!p) throw new Error(`no key ${id}`);
-      p.project(g.cam); const c = document.querySelector('canvas.view')!.getBoundingClientRect();
-      return [c.left + ((p.x + 1) / 2) * c.width, c.top + ((1 - p.y) / 2) * c.height] as [number, number];
-    }, key);
+    at = await projectedKey(page, key);
     await page.mouse.move(at[0], at[1]); await calm(page);
   }
   return at;
@@ -800,12 +805,18 @@ for (const locale of ['de-DE', 'en-US']) {
 }
 
 test('Signal path: route preview, protect TX, restore camera and cut the final three calls', async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
+  // The runner renders four live feeds in software. Allow for sustained shot holds.
+  test.setTimeout(720_000);
+  const ctx = await browser.newContext({ viewport: { width: 960, height: 600 }, locale: 'de-DE' });
   const page = await ctx.newPage();
   await play(page, 'signal');
   await sit(page, 'router');
   for (const key of ['out:monitor','in:pvw','take','out:rec','in:clean','take','out:tx','lock','in:pgm','take','lock']) {
-    await press(page, 'router/' + key);
+    // sit() already waited for the fixed router view. Hovering a button does
+    // not pan it. Use a real mouse click, without waiting nine more frames.
+    const [x,y] = await projectedKey(page, 'router/' + key);
+    expect(await page.evaluate(([x,y]) => document.elementFromPoint(x,y)?.matches('canvas.view'), [x,y]), key).toBe(true);
+    await page.mouse.click(x,y);
   }
   await state(page, g => g.s.router.out.tx).toBe('pgm');
   await state(page, g => g.s.router.locked.tx).toBe(true);

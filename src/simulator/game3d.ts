@@ -521,7 +521,11 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   let arm = reach;
   function eye(dt: number) {
     if (hud.open === 'menu') { const a = clock * 0.06; goal.p.set(120 + 60 * Math.sin(a), 70, 262 - 20 * Math.cos(a)); aimCam.position.copy(goal.p); aimCam.lookAt(-30, 20, -200); goal.q.copy(aimCam.quaternion); goal.fov = 56; }
-    else if (station) { const st = station === 'laptop' ? laptopView(gripDrag?.start ?? laptop.root.position.x, together) : STATIONS[station], [ex, ey, ez] = st.eye; goal.p.set(ex, ey, ez); aimCam.position.copy(goal.p); aimCam.lookAt(st.at[0] + (station === 'laptop' ? 0 : mouse.x * 9), st.at[1] + (station === 'laptop' ? 0 : mouse.y * 6), st.at[2]); aimCam.rotateY(head.yaw); aimCam.rotateX(head.pitch); goal.q.copy(aimCam.quaternion); goal.fov = st.fov * (cam.aspect < 1.5 ? 1.5 / Math.max(0.7, cam.aspect) : 1); }
+    else if (station) {
+      // Small router keys must stay under the pointer. Deliberate head drag
+      // still works, just as on the laptop.
+      const fixed = station === 'laptop' || station === 'router';
+      const st = station === 'laptop' ? laptopView(gripDrag?.start ?? laptop.root.position.x, together) : STATIONS[station], [ex, ey, ez] = st.eye; goal.p.set(ex, ey, ez); aimCam.position.copy(goal.p); aimCam.lookAt(st.at[0] + (fixed ? 0 : mouse.x * 9), st.at[1] + (fixed ? 0 : mouse.y * 6), st.at[2]); aimCam.rotateY(head.yaw); aimCam.rotateX(head.pitch); goal.q.copy(aimCam.quaternion); goal.fov = st.fov * (cam.aspect < 1.5 ? 1.5 / Math.max(0.7, cam.aspect) : 1); }
     else {
       const d = lookDir(yaw, pitch), high = FLOOR + EYES - 62 * w.crouch; aimCam.rotation.set(pitch, yaw, 0, 'YXZ'); goal.q.copy(aimCam.quaternion); goal.fov = third ? 58 : 66;
       if (!third) goal.p.set(w.x - Math.sin(w.yaw) * 9, high, w.z - Math.cos(w.yaw) * 9);

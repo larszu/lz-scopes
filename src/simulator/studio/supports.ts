@@ -1,13 +1,14 @@
 // Original studio support models in centimetres. The skid, telescoping
 // stages and head each have their own transform and share geometry across rigs.
 import {
-  BoxGeometry, Float32BufferAttribute, Group, LOD, Mesh, TorusGeometry,
+  BoxGeometry, Float32BufferAttribute, Group, InstancedMesh, LOD, Matrix4, Mesh, TorusGeometry,
   type BufferGeometry, type MeshStandardMaterial, type Texture,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Kit } from '../kit';
 
-const pi = Math.PI;
+const pi = Math.PI, wheelRadius = 6.25;
+const legs = [pi, pi / 3, -pi / 3];
 export function supportKit(env: Texture | null) {
   const k = new Kit(env, .82);
   k.mat('graphite', 0x30363c, 'plain', .41, .47);
@@ -21,7 +22,7 @@ export function supportKit(env: Texture | null) {
 }
 
 // One draw for each distant moving section. Bake only the finish colours.
-export function batch(k: Kit) {
+function batch(k: Kit) {
   const parts = k.build({ into: new Group() }).children.map(child => {
     const { material, geometry } = child as Mesh<BufferGeometry, MeshStandardMaterial>;
     const color = new Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3), 3);
@@ -45,15 +46,15 @@ function skid(k: Kit, near: boolean) {
     .rod('signal', 12.2, 12.2, 1, 0, 56, 0, sides)
     .rod('black', 13, 13, 4.5, 0, 57, 0, sides)
     .rod('rim', 12, 11, 1.5, 0, 61.5, 0, sides);
-  for (const turn of [pi, pi / 3, -pi / 3]) {
+  for (const turn of legs) {
     const s = Math.sin(turn), c = Math.cos(turn), x = s * 35, z = c * 35;
     k.box('graphite', 13, 6, 25, s * 22, 11, c * 22, { turn })
       .box('black', 9, 1.4, 23, s * 22, 17, c * 22, { turn })
       .rod('black', 8, 7, 4, x, 12, z, sides)
       .rod('rim', 6.7, 6.1, 2, x, 16, z, sides);
     for (const side of [-1, 1]) {
-      const axle = (d: number) => [x + side * d, 6.25, z];
-      k.bar('black', 6.25, axle(.8), axle(4.5), sides)
+      const axle = (d: number) => [x + side * d, wheelRadius, z];
+      k.bar('black', wheelRadius, axle(.8), axle(4.5), sides)
         .bar('rim', 4.3, axle(4.5), axle(5), sides)
         .bar('alloy', 2, axle(5), axle(5.5), 10)
         .box('graphite', 1, 7, 4, x + side * 5.85, 6, z)
@@ -61,11 +62,6 @@ function skid(k: Kit, near: boolean) {
         .box('black', 1.3, 3.2, 15, x + side * 6.8, 1.2, z);
       if (near) {
         k.bar('alloy', .65, [x + side * 6.1, 3.5, z + 6.8], [x + side * 6.1, 12.5, z + 1.2], 8);
-        for (let i = 0; i < 6; i++) {
-          const a = i * pi / 3;
-          k.bar('black', .53, [x + side * 4.95, 6.25 + 3 * Math.cos(a), z + 3 * Math.sin(a)],
-            [x + side * 5.1, 6.25 + 3 * Math.cos(a), z + 3 * Math.sin(a)], 6);
-        }
       }
     }
     // Braced uprights and swivelling wheel locks.
@@ -95,7 +91,7 @@ function skid(k: Kit, near: boolean) {
 function steering(k: Kit, near: boolean) {
   const sides = near ? 24 : 12;
   k.add('black', new TorusGeometry(25.3, 1.35, near ? 8 : 5, near ? 52 : 24).rotateX(pi / 2).translate(0, -14, 0));
-  for (const turn of [pi, pi / 3, -pi / 3]) {
+  for (const turn of legs) {
     const s = Math.sin(turn), c = Math.cos(turn);
     k.box('graphite', 3.6, 2, 18, s * 16.5, -15, c * 16.5, { turn });
     if (near) k.rod('alloy', .72, .62, .4, s * 22, -13, c * 22, 8);
@@ -122,7 +118,7 @@ export function pedestalModels(env: Texture | null) {
     k.root.add(lod);
     return () => lod.clone();
   }
-  const base = template('pedestal-skid', skid), wheel = template('steering-ring', steering);
+  const skidModel = template('pedestal-skid', skid), wheel = template('steering-ring', steering);
   // A fixed length outer sleeve slides into the barrel. Its seal stays
   // halfway between the fixed and moving stages at every pump setting.
   k.rod('rim', 9.8, 9.8, 46, 0, -46, 0, 24)
@@ -131,5 +127,28 @@ export function pedestalModels(env: Texture | null) {
   const sleeve = batch(k);
   sleeve.name = 'pedestal-collar';
   k.root.add(sleeve);
-  return { base, wheel, sleeve, dispose: () => k.dispose() };
+  // All three twin hubs in one draw. Keep the tyres and static axle pins
+  // in the skid mesh and turn only the recesses and witness marks.
+  for (const side of [-1, 1]) for (let i = 0; i < 6; i++) {
+    const a = i * pi / 3, y = 3 * Math.cos(a), z = 3 * Math.sin(a);
+    k.bar(i ? 'black' : 'signal', .53, [side * 4.95, y, z], [side * 5.1, y, z], 6);
+  }
+  const hub = batch(k), instances: InstancedMesh[] = [];
+  k.root.add(hub);
+  function base() {
+    const skid = skidModel(), hubs = new InstancedMesh(hub.geometry, hub.material, legs.length);
+    hubs.name = 'pedestal-hubs';
+    skid.levels[0].object.add(hubs);
+    instances.push(hubs);
+    const matrix = new Matrix4();
+    function roll(cm: number) {
+      matrix.makeRotationX(cm / wheelRadius);
+      legs.forEach((angle, i) => hubs.setMatrixAt(i, matrix.setPosition(
+        35 * Math.sin(angle), wheelRadius, 35 * Math.cos(angle))));
+      hubs.instanceMatrix.needsUpdate = true;
+    }
+    roll(0);
+    return { skid, roll };
+  }
+  return { base, wheel, sleeve, dispose() { instances.forEach(hubs => hubs.dispose()); k.dispose(); } };
 }

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { Box3, LOD, MeshBasicMaterial, Raycaster, Texture, TextureLoader, Vector2, Vector3 } from 'three';
+import { Box3, InstancedMesh, LOD, Matrix4, MeshBasicMaterial, Raycaster, Texture, TextureLoader, Vector2, Vector3 } from 'three';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CAMS, FLOOR, LAYER, SHOTS, type People } from '../src/simulator/contract';
 import { hallSetup } from '../src/simulator/hall/layout';
@@ -35,6 +35,25 @@ it('slides two nested column stages with a fixed 53.3 cm steering ring, keeping 
       expect(wheel.position.y - top).toBeCloseTo(delta);
       expect(collar.position.y - middle).toBeCloseTo(delta / 2);
       expect(new Box3().setFromObject(bottom).equals(bounds)).toBe(true);
+    }
+  } finally { rig.dispose(); }
+});
+
+it('rotates all three hubs by the distance rolled in both directions', () => {
+  const { rig, frame } = setup();
+  try {
+    rig.resetDemands(true);
+    const hubs = rig.root.getObjectByName('pedestal-hubs') as InstancedMesh;
+    const axle = new Matrix4();
+    expect(hubs.count).toBe(3);
+    for (const cm of [0, 6.25, 12.5, 6.25, 0]) {
+      rig.movePedestal({ cam: 'cam1', cm, caught: false });
+      frame();
+      for (let i = 0; i < hubs.count; i++) {
+        hubs.getMatrixAt(i, axle);
+        expect(axle.elements[13]).toBeCloseTo(6.25);
+        expect(Math.atan2(axle.elements[6], axle.elements[5])).toBeCloseTo(cm / 6.25, 5);
+      }
     }
   } finally { rig.dispose(); }
 });

@@ -127,11 +127,11 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
     body.add(models.body(), models.numberPlate(CAMS.indexOf(id) + 1), tally, screen);
     const piston = models.piston.clone(), wheel = supports.wheel(), sleeve = supports.sleeve.clone(), dial = models.dial.clone(), rocker = models.rocker.clone();
     const jib = standing ? null : createJib(env, root, blocks, [cx, y - drum, cz], screen, people);
-    if (standing) {
-      const base = supports.base();
-      base.rotation.y = yaw;
+    const base = standing ? supports.base() : null;
+    if (base) {
+      base.skid.rotation.y = yaw;
       piston.position.y = 57;
-      pedestal.add(base, piston, sleeve, wheel);
+      pedestal.add(base.skid, piston, sleeve, wheel);
       dial.position.set(-19.4, -27.5, 44);
       rocker.position.set(17.2, -28, 50.2);
       body.add(models.bars(), dial, rocker);
@@ -214,7 +214,7 @@ export function createCameraRig(env: Texture | null, store: Store, light: boolea
         const move = standing && freePractice && motion?.cam === id ? motion : null;
         const cm = move?.cm ?? 0;
         speed = dt > 0 && move ? (travel - cm) / dt : 0;
-        if (cm !== travel) place(cm);
+        if (cm !== travel) { place(cm); base?.roll(cm); }
         camera.position.set(x + ax * cm, y + height, z + az * cm);
         if (move && cm) {
           lead.group.position.set(cx, FLOOR, cz);

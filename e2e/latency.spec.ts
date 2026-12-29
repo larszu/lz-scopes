@@ -20,7 +20,7 @@ test.beforeAll(async () => {
   src = startLatencySource(`rtsp://127.0.0.1:${mtx.rtsp}/lat`, { width: 1280, height: 720, fps: 25, ffmpeg: FFMPEG! });
   a = await launchApp();
 });
-test.afterAll(async () => { await a?.close(); src?.stop(); mtx?.stop(); });
+test.afterAll(async () => { await a?.close(); src?.stop(); await mtx?.stop(); });
 
 /** Mean of the app's 2-s summaries over `ms`, sampled every 2 s. */
 async function measure(ms = 8000): Promise<Lat> {

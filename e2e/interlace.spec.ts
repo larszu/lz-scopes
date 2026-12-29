@@ -18,7 +18,7 @@ test.beforeAll(async () => {
     '-f', 'rtsp', '-rtsp_transport', 'tcp', `rtsp://127.0.0.1:${mtx.rtsp}/i`], { stdio: 'ignore' }));
   a = await launchApp();
 });
-test.afterAll(async () => { await a?.close(); pub?.kill('SIGKILL'); mtx?.stop(); });
+test.afterAll(async () => { await a?.close(); pub?.kill('SIGKILL'); await mtx?.stop(); });
 
 test('Halbbilder und Deinterlacing an der Quellkarte', async () => {
   const { page } = a;

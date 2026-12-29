@@ -14,7 +14,7 @@ test.skip(!SHIPPED_FFMPEG, 'mitgeliefertes ffmpeg fehlt (npm run ffmpeg:fetch)')
 
 let a: App, mtx: Awaited<ReturnType<typeof startMediamtx>> | undefined, pub: ChildProcess | undefined, rx: ChildProcess | undefined;
 test.beforeAll(async () => { a = await launchApp(); });
-test.afterAll(async () => { await a?.close(); pub?.kill('SIGKILL'); mtx?.stop(); });
+test.afterAll(async () => { await a?.close(); pub?.kill('SIGKILL'); await mtx?.stop(); });
 // the receiver ends with its test, also when the test fails or times out (#123)
 test.afterEach(() => { rx?.kill('SIGKILL'); rx = undefined; });
 
@@ -38,25 +38,26 @@ test('SRT-Empfang: mediamtx-Listener → Bridge (mitgeliefertes ffmpeg) → Wave
   await new Promise((r) => setTimeout(r, 1500));
   const { page } = a;
   await addMenu(page, 'RTSP / Netz');
-  const url = (await lastCard(page)).locator('input.url');
+  const card = await lastCard(page);
+  const url = card.locator('input.url');
   await url.fill(`srt://127.0.0.1:${mtx.srt}?streamid=read:e2e`);
   await url.press('Enter');
   const st = await until(async () => {
     const s = await a.state();
     return s.sources.find((x) => x.kind === 'stream' && x.status === 'live') ? s : false;
   }, 60_000, 'SRT-Stream wird live');
+  // Read the live card before enlarging the software-rendered waveform.
+  await expect(card).toContainText('1280×720');
+  await expect(card.locator('[data-ffmpeg-source]')).toContainText('SRT-Empfang mit ffmpeg');
   const stream = st.sources.find((x) => x.kind === 'stream')!;
   await a.control({ cmd: 'source.select', source: stream.index });
   await singlePanel(a, 'wf-luma');
   // smptehdbars (RP 219): 75 % white bar after the 40 % grey; Y′ = 0.75 (same point as rtsp.spec.ts)
   const x = (240 + 205.7 / 2) / 1920;
   await until(async () => traceNear((await waveProfile(page, 'wf-luma', [x]))[0], 0.75) > 0.5, 60_000, '75-%-Balken im Waveform');
-  const card = (await lastCard(page));
-  await expect(card).toContainText('1280×720');
-  await expect(card.locator('[data-ffmpeg-source]')).toContainText('SRT-Empfang mit ffmpeg');
   // end the stream: a live 720p source keeps software WebGL busy and starved the next test's window (local Mac: 5 min)
   pub?.kill('SIGKILL'); pub = undefined;
-  mtx.stop(); mtx = undefined;
+  await mtx.stop(); mtx = undefined;
 });
 
 async function openWindow(q: string): Promise<Page> {

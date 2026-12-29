@@ -270,7 +270,7 @@ process.once('exit', () => { for (const p of owned) p.kill('SIGKILL'); });
 export const LISTEN_TIMEOUT_S = 300, RW_TIMEOUT_S = 60;
 
 /** mediamtx on free ports: RTSP (TCP and UDP), with `srt` also an SRT listener (UDP). */
-export async function startMediamtx(bin: string, opts: { srt?: boolean } = {}): Promise<{ rtsp: number; srt: number; stop: () => void; proc: ChildProcess }> {
+export async function startMediamtx(bin: string, opts: { srt?: boolean } = {}): Promise<{ rtsp: number; srt: number; stop: () => Promise<void>; proc: ChildProcess }> {
   const rtsp = await freePort(), rtp = 20000 + 2 * Math.floor(Math.random() * 10000);
   const srt = opts.srt ? await freePort() : 0;
   const dir = mkdtempSync(join(tmpdir(), 'lzs-mtx-'));
@@ -292,7 +292,16 @@ export async function startMediamtx(bin: string, opts: { srt?: boolean } = {}): 
     s.once('error', () => ok(true)); // port taken = mediamtx listens
     s.listen(rtsp, '127.0.0.1', () => s.close(() => ok(false)));
   }), 15_000, `mediamtx startet nicht ${err}`);
-  return { rtsp, srt, proc, stop: () => { proc.kill('SIGKILL'); rmSync(dir, { recursive: true, force: true }); } };
+  // On Windows a live process locks its working directory until exit.
+  const exited = new Promise<void>(resolve => {
+    if (proc.exitCode !== null || proc.signalCode !== null) resolve();
+    else proc.once('exit', () => resolve());
+  });
+  return { rtsp, srt, proc, stop: async () => {
+    proc.kill('SIGKILL');
+    await exited;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  } };
 }
 
 /** Click an item of the native application menu by its command id (src/menu/appMenu.ts). */

@@ -7,13 +7,17 @@
 
 <h1 align="center">LZ Scopes</h1>
 
+[Free and Pro](https://scopes.zumpelars.de/en/#lz-downloads) · [Buy Pro · €49](https://lizenz.zumpelars.de/kaufen/lz-scopes?sprache=en) · [My downloads](https://lizenz.zumpelars.de/konto?sprache=en)
+
+One-time purchase with 12 months of updates. An optional extra year costs €39. Choose **Help → Licence … → Install licence file …** and select the `.lzlizenz` file. [Practise shading in the simulator](https://larszu.github.io/lz-scopes/simulator.html).
+
 <p align="center">
   <b>Software waveform monitor, vectorscope, histogram and CIE diagram, including RTSP streams and SDI sources.</b><br />
   Measure camera, screen, file, network stream or a built-in test pattern. In the browser or as a desktop app for macOS, Windows and Linux.
 </p>
 
 <p align="center">
-  <a href="https://github.com/larszu/lz-scopes/releases/latest">
+  <a href="https://scopes.zumpelars.de/en/#lz-downloads">
     <img src="https://img.shields.io/badge/Download-macOS%20%7C%20Windows%20%7C%20Linux-1D324F?style=for-the-badge&logo=github&logoColor=white" alt="Download LZ Scopes for macOS, Windows and Linux" height="40" />
   </a>
   &nbsp;
@@ -24,7 +28,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20web-1D324F" alt="Platforms" />
-  <img src="https://img.shields.io/badge/license-proprietary%2C%20free%20to%20use-5C6B85" alt="License" />
+  <img src="https://img.shields.io/badge/license-proprietary%20Free%20%2B%20Pro-5C6B85" alt="License" />
   <img src="https://img.shields.io/badge/node-%E2%89%A520-132040" alt="Node 20+" />
   <img src="https://img.shields.io/badge/WebGL2-renderer-132040" alt="WebGL2" />
 </p>
@@ -52,7 +56,7 @@ Scopes that measure instead of guessing: waveform, parade, vectorscope, histogra
 
 ## Install
 
-[Latest release](https://github.com/larszu/lz-scopes/releases/latest) for macOS, Windows and Linux (x64 and arm64). The desktop app brings everything with it, ffmpeg included – RTSP and SRT work straight away. Without installing: the [web version](https://larszu.github.io/lz-scopes/) (test patterns, camera, screen, files).
+[Desktop editions and downloads](https://scopes.zumpelars.de/en/#lz-downloads) for macOS, Windows and Linux (x64 and arm64). The desktop app brings everything with it, ffmpeg included – RTSP and SRT work straight away. Without installing: the [web version](https://larszu.github.io/lz-scopes/) (test patterns, camera, screen, files).
 
 Linux packages, iPhone/iPad, Android and the fine print: [details → install](docs/details.md#download-and-install).
 
@@ -129,7 +133,7 @@ Built and maintained by **Lars Zumpe**, Lars Zumpe Medienproduktion.
 ## FAQ
 
 **Is LZ Scopes free?**  
-Yes. Using the published builds is free of charge. The licence is proprietary, not open source: the source code is public to read, but redistribution and derivative works are not permitted.
+The Free edition covers RTSP and RTMP. The paid desktop edition unlocks additional inputs and tools. The licence is proprietary, not open source: the source code is public to read, but redistribution and derivative works are not permitted.
 
 **Which inputs are supported?**  
 Camera, screen, video files and folders, RTSP, SRT, RTMP, NDI (with the NDI runtime installed), Blackmagic DeckLink/UltraStudio and AJA capture cards through native helpers, ST 2110 and 2022-6/-7 received in software, DaVinci Resolve, and about 40 built-in test patterns. Which inputs have been tried on real hardware is listed in docs/details.md in the repository.
@@ -155,9 +159,9 @@ LZ Scopes measures the decoded picture in software, including unclipped Y′CbCr
 
 ## License
 
-Proprietary, &copy; 2026 Lars Zumpe, all rights reserved. Using the published builds is free; redistribution and derivative works are not ([LICENSE](LICENSE)). Not open source: the code is public to read. Bundled third-party components keep their own licences ([THIRD_PARTY.md](THIRD_PARTY.md)); every installer carries the full list as `THIRD_PARTY_NOTICES.md` ([generated](THIRD_PARTY_NOTICES.md) by `npm run notices`). Logo and signet are a trademark and not free to use.
+Proprietary, &copy; 2026 Lars Zumpe, all rights reserved. Redistribution and derivative works are not permitted ([LICENSE](LICENSE)). Not open source: the code is public to read. Bundled third-party components keep their own licences ([THIRD_PARTY.md](THIRD_PARTY.md)); every installer carries the full list as `THIRD_PARTY_NOTICES.md` ([generated](THIRD_PARTY_NOTICES.md) by `npm run notices`). Logo and signet are a trademark and not free to use.
 
-**Edition (Free / Pro):** Free covers RTSP and RTMP inputs with waveform, parade, vectorscope and histogram. Every other input (camera, screen, files, SRT, test patterns, SDI, NDI®, DeckLink, AJA, ST 2110), all LZ Camera Bridge functions, HDR, CIE, log/LUT, camera matching, QC log, recording and remote control (control API, Companion) are Pro; Pro functions carry a quiet "Pro" mark. **The licence duty is still off: every function works without activation until sales start.** The licence check runs offline (signed licence file, *Help → Licence …*, no account, no telemetry); the bridge checks the same functions as the page. Preview of the later behaviour: `LZ_LIZENZPFLICHT=1` for the bridge/desktop app, `?lizenzpflicht=1` in the page. The web edition keeps the licence duty off. Updates, crash behaviour and the installer's licence page: [details → updates, crashes, licence](docs/details.md#updates-crashes-licence).
+**Edition (Free / Pro):** Free covers RTSP and RTMP inputs with waveform, parade, vectorscope and histogram. Every other input (camera, screen, files, SRT, test patterns, SDI, NDI®, DeckLink, AJA, ST 2110), all LZ Camera Bridge functions, HDR, CIE, log/LUT, camera matching, QC log, recording and remote control (control API, Companion) are Pro; Pro functions carry a quiet "Pro" mark. The paid desktop build checks the signed licence file offline. The web edition is separate. Updates, crash behaviour and the installer's licence page: [details → updates, crashes, licence](docs/details.md#updates-crashes-licence).
 
 NDI® is a registered trademark of Vizrt NDI AB.
 

@@ -26,6 +26,22 @@ Camera Bridge, untersucht bei `28ca891f`, nutzt in `packages/room-frame/src` ein
 
 ## Prüfung und Grenzen
 
-Die Tests in `test/productionPeople.test.ts`, `test/peopleDetector.test.ts` und `test/peopleProject.test.ts` nutzen synthetische Eingaben. Sie prüfen unter anderem vertauschte Positionen, gleichzeitige Sichtbarkeit, wiederverwendete Tracknummern, Bildstillstand, Kachelwechsel, Sperre und Löschfrist. Ein Bildschnitt ohne erkennbaren Detektionsausfall bei ähnlicher Position und Kleidung kann weiterhin zu einer Fehlzuordnung führen.
+Die lokale Abnahme vom 29.12.2026 verwendet drei gerenderte Spielfiguren aus den mitgelieferten Simulator-Assets. Vier synthetische Quellen zeigen unterschiedliche Perspektiven in zweimal 1920 × 1080 und zweimal 1280 × 720. Es wurden weder Kameras noch Motoren angesprochen. Die Prüfungen laufen unabhängig voneinander.
 
-Lokale Stichprobe mit acht vorbereiteten RGBA-Bildern in 1920 × 1080 und je sechs Rahmen, 100 Warmläufen und 1.000 Durchläufen. Für `updatePeople` über alle acht Quellen lagen der Median bei 0,070 ms und das 95. Perzentil bei 0,199 ms. Diese Werte betreffen nur die Zuordnungslogik einschließlich Farbstichproben. Eingangsverzögerung, GPU-Auslesen, Detektor und Anzeige fehlen. Die Abnahme mit realen Mehrkamera-Streams und die Bedienprüfung im Browser stehen noch aus.
+- **Browser und Bedienung** – `node test/peopleBrowser.mjs --headed` startet Chrome in einem leeren Offline-Kontext. Playwright beantwortet nur freigegebene lokale Ressourcen unter `https://localhost/` aus dem Projekt. Kein Server wird gestartet. Das mitgelieferte MediaPipe-Modell läuft mit vier animierten Canvas-Quellen. Der Test bedient den Personendialog einschließlich Zuordnung in zwei Ansichten, Rückgängig, vertauschter Rückkehr, Stopp während der Abwesenheit und Wechsel zu einer dritten Person. Er prüft auch den abgewiesenen Speicherversuch ohne Einwilligung, das verschlüsselte Speichern, Schließen, falsches Passwort, erneutes Öffnen ohne Bindungen und Löschen. Ergebnis in Chrome 159 mit GPU war PASS mit null unerwarteten Anfragen.
+- **Videodekodierung und Zuordnung** – `LZS_PEOPLE_REPLAY=1 node_modules/.bin/vitest run --silent false test/peopleReplay.test.ts` erzeugt und dekodiert 1.000 MJPEG-Bilder für zehn Sekunden bei 25 Bildern pro Sekunde und Quelle. Jedes fünfte Bild wird mit dem lokalen BlazeFace-Modell über OpenCV auf der CPU analysiert. Dessen Rahmen und ein verkleinertes Farbbild gehen über eine lokale Pipe an die TypeScript-Prüfung. Das ersetzt hier die MediaPipe-API. Unter Bewegung, Lichtwechsel, Teilverdeckung und Platztausch ergaben sich 345 erkannte Gesichter, 130 geprüfte aktive Messungen und 64 Prüfungen auf leere Bereiche vor Freigabe, bei Verlust oder bei fremden Personen. Alle bestanden.
+- **Regression** – `test/productionPeople.test.ts`, `test/peopleDetector.test.ts`, `test/peopleReplay.test.ts` und `test/peopleProject.test.ts` prüfen zusätzlich Ausfallzeiten bis zu einer Stunde, wiederverwendete Detektornummern, ähnlich gekleidete Personen, abgelaufene Zuordnungsdialoge, Überlagerungen, Eingangswechsel, Bildstillstand, Messwerte, Projekttrennung, Sperre und Löschfrist. Die reguläre Testsuite benötigt kein Python. Beide obigen Spezialläufe benötigen Python 3 mit NumPy und OpenCV mit TFLite-Unterstützung.
+
+### Zeit je Durchlauf über alle vier Quellen in Millisekunden
+
+| Messung | Durchläufe | Median | P95 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Chrome GPU, Erkennung bis Messbereich | 31 | 40,8 | 43,6 | 45,3 |
+| MJPEG, Dekodierung der vier untersuchten Bilder | 50 | 9,114 | 35,943 | 38,314 |
+| OpenCV CPU, Aufbereitung und Modell | 50 | 16,709 | 33,554 | 89,022 |
+| TypeScript, Zuordnung und Messbereiche | 50 | 0,145 | 0,571 | 4,625 |
+| Summe der drei CPU-Schritte je Stichprobe | 50 | 27,117 | 60,188 | 127,391 |
+
+Im Browser lag der Median vor der gemeinsamen Bildaufbereitung bei 52,4 ms. Dort stammen Farbhinweis und Erkennung jetzt aus demselben Bild mit maximal 640 Pixeln Breite. Die Messzeiten gelten nach dem Aufwärmen. Sie schließen Erzeugung des Testbilds, Wartezeiten bis zum nächsten Scan, Datenübergabe zwischen Prozessen und Bildausgabe aus. Die CPU-Summe enthält ausschließlich die untersuchten Bilder. Keine der Messungen erfasst die vollständige Verzögerung einer Studiokette.
+
+Bei einem Detektorausfall bleibt der Messbereich leer. Zur Wiederholung im Panel den Personenmodus aus- und wieder einschalten. Ein Wechsel der Quelle, des Bildausschnitts oder der Split-Position erfordert eine neue Zuordnung. Ein Bildschnitt ohne erkennbaren Detektionsausfall bei ähnlicher Position und Kleidung kann weiterhin zu einer Fehlzuordnung führen. Bei solchen Schnitten vorab **Alle stoppen** und die Bindungen im Bild prüfen.

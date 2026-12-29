@@ -24,7 +24,7 @@ import { IDENTITY, classifyWheel, isIdentity, zoomLabel } from './view';
 import type { OutputHost, OutputWindowApi } from './outputView';
 import { defaultScene, findScene, newId, sanitizeScenes, type OverlayScene } from './scene';
 import { parseNdiMeta } from './ndiMeta';
-import { isPeople, setTrackingMode, updatePeople } from './peopleTracking';
+import { failDetection, isPeople, setTrackingMode, updatePeople } from './peopleTracking';
 import { initPeople, openPeople, stopPeople } from './peopleUi';
 import { measureEdges, type Blanking, type Edges } from './blanking';
 import { connectRemote, shareToken } from './remote';
@@ -2306,7 +2306,7 @@ setInterval(() => {
     // the MediaPipe module or its WASM did not load (offline browser, blocked file …)
     console.warn('face tracking: module not loaded', e);
     faceLoadError = (e as Error).message || String(e);
-    for (const s of sources) setTrackingMode(s, 'off');
+    for (const s of sources) failDetection(s);
     refreshHeads();
   });
 }, 100);

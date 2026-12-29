@@ -5,7 +5,8 @@
 
 import { FaceDetector, FilesetResolver } from '@mediapipe/tasks-vision';
 import type { Source } from './sources';
-import { freshPicture, isPeople, setTrackingMode, updatePeople } from './peopleTracking';
+import { rgbDecoder } from './ycbcr';
+import { failDetection, freshPicture, isPeople, updatePeople, validPeopleFrame } from './peopleTracking';
 
 type Box = [number, number, number, number];
 export interface Face {
@@ -157,10 +158,26 @@ export function overlap(a: Box, b: Box) {
   return (w * h) / Math.max(1, Math.min(area(a), area(b)));
 }
 
-async function detect(s: Source): Promise<Box[]> {
+const preview = document.createElement('canvas');
+async function detect(s: Source): Promise<{ boxes: Box[]; frame?: ReturnType<Source['cpuFrame']> }> {
   const det = await getDetector();
+  // Observe the exact picture used by the detector. cpuFrame() for a live
+  // video may still contain the previous subject after a cut. Limit both
+  // the synchronous copy and the MediaPipe upload, even for UHD inputs.
+  if (isPeople(s) && s.element && preview.getContext) {
+    const w = Math.min(DETECT_W, s.width), h = Math.max(1, Math.round(s.height * w / s.width));
+    if (preview.width !== w || preview.height !== h) { preview.width = w; preview.height = h; }
+    const ctx = preview.getContext('2d', { willReadFrequently: true })!;
+    let image: ImageData;
+    try {
+      ctx.drawImage(s.element, 0, 0, w, h);
+      image = ctx.getImageData(0, 0, w, h);
+    } finally { ctx.clearRect(0, 0, w, h); }
+    const boxes = await detectImage(image, s.width, s.height, s.width / w, det);
+    return { boxes, frame: { px: image.data, w, h, decode: rgbDecoder(255) } };
+  }
   const im = imageOf(s);
-  return im ? detectImage(im.img, s.width, s.height, im.scale, det) : [];
+  return { boxes: im ? await detectImage(im.img, s.width, s.height, im.scale, det) : [] };
 }
 
 export async function detectImage(img: TexImageSource, width: number, height: number, scale = 1, ready?: FaceDetector): Promise<Box[]> {
@@ -183,7 +200,7 @@ export async function detectImage(img: TexImageSource, width: number, height: nu
 
 /** One-off check: the face that lies inside a hand-drawn rectangle, if any. */
 export async function faceInRect(s: Source, rect: Box, unique = false): Promise<Box | null> {
-  const boxes = await detect(s);
+  const { boxes } = await detect(s);
   let best: Box | null = null, bo = 0.4;
   for (const b of boxes) {
     const o = overlap(b, rect);
@@ -211,12 +228,12 @@ export async function trackFaces(sources: Source[], onChange: () => void) {
       }
       const prev = s.faces, width = s.width, height = s.height;
       try {
-        const boxes = await detect(s);
+        const { boxes, frame } = await detect(s);
+        if (!validPeopleFrame(s)) { changed ||= before !== s.faces.length; continue; }
         if (!s.faceTrack || !s.ready || prev !== s.faces || width !== s.width || height !== s.height) continue;
-        if (isPeople(s) && (s.frozen || s.status !== 'live')) continue;
         s.faces = matchFaces(prev, boxes);
         const selected = [...(s.faceSel ?? [])].join();
-        updatePeople(s);
+        updatePeople(s, frame);
         const ids = new Set(s.faces.concat(missing.get(s.faces) ?? []).map(f => f.id));
         for (const id of s.faceSel ?? []) if (!ids.has(id)) s.faceSel.delete(id);
         if (selected !== [...(s.faceSel ?? [])].join() || s.faces.map(f => f.id).join() !== prev.map(f => f.id).join()) changed = true;
@@ -224,7 +241,7 @@ export async function trackFaces(sources: Source[], onChange: () => void) {
         if (!s.faceTrack || !s.ready || prev !== s.faces || width !== s.width || height !== s.height) continue;
         console.warn('face tracking', e);
         error = e instanceof Error ? e.message : String(e);
-        setTrackingMode(s, 'off');
+        failDetection(s);
         changed = true;
       }
     }

@@ -1,10 +1,12 @@
 import { ProductionPeople, type Tint, type Preference } from './productionPeople';
 import type { Source } from './sources';
 import type { Face } from './face';
-import type { CameraSource } from './derived';
+import type { CameraSource, SplitSource } from './derived';
 
 export const production = new ProductionPeople();
-const lastFrame = new WeakMap<Source, { seq: number; at: number; input: string }>();
+const lastFrame = new WeakMap<Source, { seq: number; at: number; input: string; received: number }>();
+const failed = new WeakSet<Source>();
+export const detectionFailed = (s: Source) => failed.has(s);
 export const isPeople = (s: Source) => s.faceMode === 'people' || s.faceMode === 'peopleAuto';
 
 // Coarse garment chromaticity for an optional operator hint, sampled BELOW the head.
@@ -35,31 +37,66 @@ function obscured(a: Face, b: Face) {
   return overlap > 0.2 * Math.min((r - x) * (bot - y), (rr - xx) * (bb - yy));
 }
 
-// In production mode a frozen, disconnected or stalled input must not keep
-// measuring an old selection. A short detector miss already invalidates it.
-export function freshPicture(s: Source, now: number) {
-  if (!isPeople(s)) return s.ready;
-  const last = lastFrame.get(s);
-  const camera = s.kind === 'camera' ? s as CameraSource : null;
-  const input = JSON.stringify([s.width, s.height, camera?.parent.id, camera?.crop, camera?.inset]);
-  const unavailable = s.status !== 'live' || !s.ready || s.frozen;
-  if (unavailable || (last && (now - last.at > 1000 || last.input !== input))) {
-    if (s.faces.length || s.faceSel.size) {
-      s.faces = [];
-      production.observe(s.id, [], Date.now());
-      applyPeople(s);
-    }
-    if (unavailable) return false;
+function inputOf(s: Source): string | null {
+  const available = (input: Source | null) => input?.status === 'live' && input.ready && !input.frozen;
+  if (!available(s) || failed.has(s)) return null;
+  const shape = [s.width, s.height];
+  if (s.kind === 'camera') {
+    const { parent, crop, inset } = s as CameraSource;
+    if (!available(parent)) return null;
+    return JSON.stringify([shape, parent.id, crop, inset]);
   }
-  if (last?.seq === s.frameSeq && last.input === input) return false;
-  lastFrame.set(s, { seq: s.frameSeq, at: now, input });
+  if (s.kind === 'split') {
+    const { a, b, pos, stageB } = (s as SplitSource).input;
+    if (!a || !b || !available(a) || !available(b) || stageB) return null;
+    return JSON.stringify([shape, a.id, b.id, pos]);
+  }
+  return shape.join('x');
+}
+
+function lost(s: Source) {
+  if (!s.faces.length && !s.faceSel.size && !production.hasObservations(s.id)) return;
+  s.faces = [];
+  production.observe(s.id, [], Date.now());
+  applyPeople(s);
+}
+
+// Guard both the ROI consumer and the asynchronous detector. A tile may be
+// repatched after the last scan or while the model is loading.
+export function validPeopleFrame(s: Source) {
+  if (!isPeople(s)) return true;
+  const last = lastFrame.get(s), input = inputOf(s);
+  if (input === null || (last && (input !== last.input || performance.now() - last.received > 1000))) {
+    lost(s);
+    return false;
+  }
   return true;
 }
 
-export function updatePeople(s: Source) {
+// Keep an empty measurement and the operator's wishes until an explicit
+// retry. Turning production mode off here would select the entire picture.
+export function failDetection(s: Source) {
+  if (!isPeople(s)) { setTrackingMode(s, 'off'); return; }
+  failed.add(s);
+  lost(s);
+}
+
+export function freshPicture(s: Source, now: number) {
+  if (!isPeople(s)) return s.ready;
+  const last = lastFrame.get(s), input = inputOf(s);
+  if (input === null || (last && (now - last.at > 1000 || last.input !== input))) {
+    lost(s);
+    if (input === null) return false;
+  }
+  if (last?.seq === s.frameSeq && last.input === input) return false;
+  lastFrame.set(s, { seq: s.frameSeq, at: now, input, received: performance.now() });
+  return true;
+}
+
+export function updatePeople(s: Source, picture?: ReturnType<Source['cpuFrame']>) {
   if (!isPeople(s)) return;
   let frame: ReturnType<Source['cpuFrame']> = null;
-  try { if (s.faces.length) frame = s.cpuFrame(); } catch { /* unreadable pixels: no hint */ }
+  try { if (s.faces.length) frame = picture ?? s.cpuFrame(); } catch { /* unreadable pixels: no hint */ }
   production.observe(s.id, s.faces.map(f => {
     const ambiguous = s.faces.some(other => other !== f && obscured(f, other));
     return { track: f.id, ambiguous, tint: ambiguous ? undefined : tint(s, f, frame) };
@@ -79,6 +116,7 @@ export function applyPeople(s: Source) {
 }
 
 export function setTrackingMode(s: Source, mode: Source['faceMode']) {
+  failed.delete(s);
   const nextPeople = mode === 'people' || mode === 'peopleAuto';
   if (isPeople(s) && nextPeople && mode !== s.faceMode) {
     s.faceMode = mode;

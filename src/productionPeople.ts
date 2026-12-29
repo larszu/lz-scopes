@@ -4,7 +4,7 @@ export type Tint = readonly [number, number, number];
 export interface Observation { track: number; tint?: Tint; ambiguous?: boolean }
 export interface Preference { id: number; trackingWanted: boolean }
 export type TrackingState = 'tracking' | 'off' | 'lost' | 'reacquiring' | 'uncertain';
-interface Sighting { track: number; visible: boolean; lastSeen: number; tint?: Tint }
+interface Sighting { track: number; continuity: number; visible: boolean; lastSeen: number; tint?: Tint }
 interface Person extends Preference {
   sources: Map<string, Sighting>;
   tint?: Tint;
@@ -54,9 +54,12 @@ export class ProductionPeople {
       if (!previous?.visible) continue;
       const current = frame.get(previous.track);
       // Once lost, even the same short-lived detector ID must be confirmed again.
-      if (!current || current.ambiguous || (previous.tint && current.tint && distance(previous.tint, current.tint) > 0.25)) {
+      if (!current || current.continuity !== previous.continuity || current.ambiguous || (previous.tint && current.tint && distance(previous.tint, current.tint) > 0.25)) {
         previous.visible = false;
-      } else previous.lastSeen = now;
+      } else {
+        previous.lastSeen = now;
+        previous.tint ??= current.tint;
+      }
     }
     const proposed = new Map<number, Candidate[]>();
     for (const candidate of frame.values()) {
@@ -83,6 +86,7 @@ export class ProductionPeople {
     this.undoAssignment = undefined;
   }
 
+  hasObservations(source: string) { return !!this.frames.get(source)?.size; }
   candidate(source: string, track: number) { return this.frames.get(source)?.get(track); }
   bound(source: string, track: number) {
     for (const p of this.people.values()) {
@@ -116,7 +120,7 @@ export class ProductionPeople {
     const old = person.sources.get(source), oldTint = person.tint;
     this.people.set(person.id, person);
     person.tint ??= candidate.tint;
-    person.sources.set(source, { track, visible: true, lastSeen: now, tint: candidate.tint });
+    person.sources.set(source, { track, continuity: candidate.continuity, visible: true, lastSeen: now, tint: candidate.tint });
     this.undoAssignment = () => {
       if (id === undefined) this.remove(person.id);
       else {

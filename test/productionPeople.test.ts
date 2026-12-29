@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { ProductionPeople, MAX_PEOPLE, type Tint } from '../src/productionPeople';
-import { applyPeople, freshPicture, production, resetPeople, setTrackingMode, updatePeople } from '../src/peopleTracking';
+import { applyPeople, failDetection, freshPicture, production, resetPeople, setTrackingMode, updatePeople } from '../src/peopleTracking';
 import { Source } from '../src/sources';
-import { CameraSource } from '../src/derived';
+import { CameraSource, SplitSource } from '../src/derived';
 import type { Face } from '../src/face';
 
 const red: Tint = [0.8, 0.1, 0.1], blue: Tint = [0.1, 0.1, 0.8], dimRed: Tint = [0.76, 0.11, 0.13];
@@ -85,6 +85,17 @@ describe('production-local assignment across inputs (#414)', () => {
     expect(people.selected('a').size).toBe(0);
     expect(people.preferences()).toEqual([{ id: 1, trackingWanted: true }, { id: 2, trackingWanted: false }]);
   });
+  it('loses an initially uncoloured track after its first reliable garment cue is replaced', () => {
+    const people = new ProductionPeople();
+    people.observe('a', [{ track: 42 }], 1);
+    const id = people.confirm('a', 42, 2)!;
+    people.want(id, true);
+    people.observe('a', [{ track: 42, tint: red }], 3);
+    people.observe('a', [{ track: 42 }], 4);
+    people.observe('a', [{ track: 42, tint: blue }], 5);
+    expect(people.state(id, 'a')).toBe('lost');
+    expect(people.selected('a')).toEqual(new Set());
+  });
   it('bounds enrolment without reassigning existing numbers', () => {
     const people = new ProductionPeople();
     people.reset(Array.from({ length: MAX_PEOPLE }, (_, i) => ({ id: i + 1, trackingWanted: false })));
@@ -141,14 +152,7 @@ describe('measurement boxes, offline synthetic pictures', () => {
     expect(production.preferences()).toEqual([]);
   });
   it('does not switch to a new camera or whole-frame measurement when a tile is replaced', () => {
-    const input = () => {
-      const s = new Source('stream');
-      s.width = s.height = 64;
-      s.depth = 8; s.status = 'live'; s.frameSeq = 1;
-      s.data = new Uint8Array(64 * 64 * 4).fill(150);
-      return s;
-    };
-    const camera = new CameraSource(input());
+    const camera = new CameraSource(live());
     camera.sync();
     setTrackingMode(camera, 'people');
     expect(freshPicture(camera, 0)).toBe(true);
@@ -158,8 +162,11 @@ describe('measurement boxes, offline synthetic pictures', () => {
     production.want(id, true);
     applyPeople(camera);
     expect(camera.activeRois()).toEqual([[10,10,30,30]]);
-    camera.rehang(input());
+    camera.rehang(live());
     camera.sync();
+    // Between two detector scans, even same-resolution replacements must
+    // not inherit active measurements.
+    expect(camera.activeRois()).toEqual([[0,0,0,0]]);
     expect(freshPicture(camera, 100)).toBe(true);
     expect(camera.activeRois()).toEqual([[0,0,0,0]]);
     expect(production.state(id, camera.id)).toBe('lost');
@@ -175,5 +182,63 @@ describe('measurement boxes, offline synthetic pictures', () => {
     expect(production.preferences()).toEqual([]);
     resetPeople([s]);
     expect(production.candidate('a', 20)).toBeUndefined();
+  });
+});
+
+function live() {
+  const s = new Source('stream');
+  s.width = s.height = 64;
+  s.depth = 8; s.status = 'live'; s.frameSeq = 1;
+  s.data = new Uint8Array(64 * 64 * 4).fill(150);
+  return s;
+}
+
+function bind(s: Source) {
+  setTrackingMode(s, 'people');
+  expect(freshPicture(s, performance.now())).toBe(true);
+  s.faces = [{ id: 8, box: [12, 12, 30, 30] }];
+  updatePeople(s);
+  const p = production.confirm(s.id, 8, 0)!;
+  production.want(p, true);
+  applyPeople(s);
+  expect(s.activeRois()).toEqual([[12, 12, 30, 30]]);
+  return p;
+}
+
+describe('fail-closed measurement (#414)', () => {
+  it('keeps an empty measurement on detector failure, without losing the wish or changing the manual fallback', () => {
+    const s = live();
+    s.roi = [4, 8, 32, 48];
+    const p = bind(s);
+    failDetection(s);
+    expect(s.faceTrack).toBe(false);
+    expect(s.activeRois()).toEqual([[0, 0, 0, 0]]);
+    s.updateStats(.2126, .0722);
+    expect(s.stats?.samples).toBe(0);
+    expect(production.state(p, s.id)).toBe('lost');
+    expect(production.people.get(p)?.trackingWanted).toBe(true);
+    setTrackingMode(s, 'people');
+    expect(s.faceTrack).toBe(true);
+    expect(s.activeRois()).toEqual([[0, 0, 0, 0]]);
+    setTrackingMode(s, 'off');
+    expect(s.activeRois()).toEqual([[4, 8, 32, 48]]);
+    expect(freshPicture(s, 0)).toBe(true);
+  });
+  it.each(['frozen', 'ended', 'resized'])('loses a %s input before another scan', action => {
+    const parent = live(), s = new CameraSource(parent); s.sync();
+    const p = bind(s);
+    if (action === 'frozen') parent.frozen = true;
+    if (action === 'ended') parent.status = 'ended';
+    if (action === 'resized') s.width++;
+    expect(s.activeRois()).toEqual([[0, 0, 0, 0]]);
+    expect(production.state(p, s.id)).toBe('lost');
+  });
+  it('requires fresh confirmation on split source or divider changes', () => {
+    const s = new SplitSource(0);
+    s.input = { a: live(), b: live(), pos: .5, stageB: false }; s.sync();
+    bind(s); s.input.b = live();
+    expect(s.activeRois()).toEqual([[0, 0, 0, 0]]);
+    s.sync(); bind(s); s.input.pos = .3;
+    expect(s.activeRois()).toEqual([[0, 0, 0, 0]]);
   });
 });

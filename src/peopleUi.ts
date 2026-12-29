@@ -2,7 +2,7 @@
 // measurement boxes. Anonymous detector tracks are not production IDs.
 import { t } from './i18n';
 import { button, checkbox, field, h, hint, openModal, row, select, type Option } from './ui';
-import { applyPeople, isPeople, production, resetPeople, setTrackingMode } from './peopleTracking';
+import { applyPeople, isPeople, production, resetPeople, setTrackingMode, validPeopleFrame } from './peopleTracking';
 import { eraseProject, loadProject, projectRevision, projects, saveProject } from './peopleProject';
 import type { Source } from './sources';
 import type { TrackingState } from './productionPeople';
@@ -160,7 +160,7 @@ export function openPeople(s: Source, sources: Source[], refresh: () => void, tr
   const token = track === undefined ? undefined : production.candidate(s.id, track)?.continuity;
   const assign = (id?: number) => {
     if (track === undefined || token === undefined || !sources.includes(s) || !isPeople(s)) return;
-    const assigned = production.confirm(s.id, track, Date.now(), id, token);
+    const assigned = validPeopleFrame(s) ? production.confirm(s.id, track, Date.now(), id, token) : undefined;
     if (assigned === undefined) { notice.textContent = t('panel.people.stale'); return; }
     notice.textContent = t('panel.people.assigned', { id: assigned });
     sync();

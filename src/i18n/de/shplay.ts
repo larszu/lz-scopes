@@ -121,6 +121,8 @@ export default {
   'shplay.crew.released': 'Hier Kamera {n}. Kabel frei, Fahrt geht weiter.',
   'shplay.crew.correct': 'Fokus korrigieren',
   'shplay.crew.local': 'Lokale Stimme verfügbar',
+  'shplay.crew.muted': 'Sprachausgabe stumm · Untertitel aktiv',
+  'shplay.crew.failed': 'Sprachausgabe fehlgeschlagen · Untertitel aktiv',
   'shplay.crew.noLocal': 'Keine lokale Stimme – Untertitel und Funksignal',
   'shplay.crew.fault': 'Kamera {n}: Fokus ist weggelaufen. Bitte Anweisung.',
   'shplay.crew.fixed': 'Kamera {n}: Fokus korrigiert, Bild ist scharf.',

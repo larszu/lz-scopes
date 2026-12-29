@@ -82,7 +82,7 @@ function gripPose(c: Contact, side: Side, digits: readonly Bone[], lengths: Leng
     : rim ? rotate(sign * (c.radius + 0.68), 0.3, 0)
     : rotate(0, bar ? 0.38 : 0.25, -c.radius + 0.02);
   const thumb = pressing || laptop ? null
-    : rim ? rotate(-sign * (c.radius - 0.21), 0.05, 1.65)
+    : rim ? rotate(-sign * (c.radius - 0.15), 0.05, 1.65)
     : rotate(-sign * 0.6, 0.35, c.radius + (c.kind === 'pinch' ? 0.12 : 0.58));
   const angles = pressing ? [0.24, 0.43, 0.31] : laptop ? [0.5, 0.72, 0.42] : [0.58, 1.15, 0.52];
   const indexBones = angles.map(flex);

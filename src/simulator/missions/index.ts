@@ -174,7 +174,7 @@ export const MISSIONS: readonly Mission[] = [
     live: {
       seconds: 150, goal: 'live.goal', look: programme,
       script: [
-        { at: 1, run: (_s, say) => say('director', 'live.go') },
+        { at: 0, run: (_s, say) => say('director', 'live.go') },
         { at: 14, run: (s) => take(s, 'cam2') }, { at: 26, run: (s) => take(s, 'cam3') },
         { at: 34, run: (s, say) => { s.studio.lamps.key = 0.62; say('operator', 'live.lamp', undefined, true); } },
         { at: 46, run: (s) => take(s, 'cam1') }, { at: 58, run: (s) => take(s, 'cam2') },
@@ -192,7 +192,7 @@ export const MISSIONS: readonly Mission[] = [
       // a camera nobody asked for is no show, however good its picture
       look: (c) => { const w = c.mem.want ? CAMS[c.mem.want - 1] : null, late = c.v.s.studio.t - (c.mem.since ?? 0) > 5; return programme(c) * (w && c.s.mixer.pgm !== w && late ? 0.1 : 1); },
       script: [
-        { at: 1, run: (_s, say) => say('director', 'finale.go') },
+        { at: 0, run: (_s, say) => say('director', 'finale.go') },
         ...([[10, 2], [24, 3], [38, 1], [62, 2], [88, 4], [100, 3], [124, 1], [142, 2], [158, 4]] as const).map(([when, n]) => ({ at: when, run: (_s: GameState, say: Say) => say('director', `call:${n}`, { n }, true) })),
         { at: 50, run: (s, say) => { s.studio.daylight = 2; say('floorManager', 'finale.sun', undefined, true); } },
         { at: 76, run: (_s, say) => say('director', 'finale.key', undefined, true) },
@@ -258,7 +258,8 @@ export function startMission(id: string, store: Store): MissionRun {
     tick(v) {
       out.length = 0; if (over) return out; ctx.v = v; const before = time; time += v.dt; inStep += v.dt; ctx.t = inStep;
       if (m.live) {
-        for (const e of m.live.script) if (e.at > before && e.at <= time) e.run(s, say);
+        for (const e of m.live.script) if ((fresh1 && e.at === 0) || (e.at > before && e.at <= time)) e.run(s, say);
+        fresh1 = false;
         const q = m.live.look(ctx); look += (q - look) * Math.min(1, v.dt * 2.5); if (time > 6) { sum += q * v.dt; weight += v.dt; }
         if (time >= m.live.seconds) end(sum / weight >= 0.55); return out;
       }

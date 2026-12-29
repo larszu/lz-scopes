@@ -238,4 +238,62 @@ describe('English intercom speech', () => {
     expect(synth.cancel).toHaveBeenCalledTimes(1);
     expect(synth.speak.mock.calls[1][0].voice).toBe(gb);
   });
+
+  it('aligns a queued reply with the local engine, ignoring events after an interruption', () => {
+    const { output, synth, voices } = platform();
+    const operator = { ...us };
+    voices.push(us, operator);
+    const caption = vi.fn(), end = vi.fn();
+    output.say('Camera 2, focus please.', false, { speaker: 'director' });
+    output.say('Ready.', false, { speaker: 'operator', caption, end });
+    const [request, reply] = synth.speak.mock.calls.map(([u]) => u);
+    expect(request.voice).toBe(us);
+    expect(reply.voice).toBe(operator);
+    request.onstart!(new Event('start') as SpeechSynthesisEvent);
+    vi.advanceTimersByTime(6000); // The next utterance must not time out behind this one.
+    expect(caption).not.toHaveBeenCalled();
+    request.onend!(new Event('end') as SpeechSynthesisEvent);
+    reply.onstart!(new Event('start') as SpeechSynthesisEvent);
+    expect(caption).toHaveBeenCalledExactlyOnceWith(true);
+    output.muted = true;
+    expect(output.state).toBe('muted');
+    reply.onerror!(new Event('error') as SpeechSynthesisErrorEvent);
+    reply.onend!(new Event('end') as SpeechSynthesisEvent);
+    expect(end).toHaveBeenCalledTimes(1);
+    expect(caption).toHaveBeenCalledTimes(1);
+    expect(synth.cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each(['error', 'timeout'])('keeps captions on %s and recovers after the next local start', mode => {
+    const { output, synth, voices } = platform();
+    voices.push(gb);
+    const caption = vi.fn();
+    output.say('Stand by.');
+    output.say('Rolling.', false, { caption });
+    if (mode === 'timeout') vi.advanceTimersByTime(5100);
+    else for (const [u] of synth.speak.mock.calls) u.onerror!(new Event('error') as SpeechSynthesisErrorEvent);
+    expect(caption).toHaveBeenCalledExactlyOnceWith(false);
+    expect(output.state).toBe('failed');
+    output.say('Again.');
+    synth.speak.mock.calls[2][0].onstart!(new Event('start') as SpeechSynthesisEvent);
+    expect(output.state).toBe('local');
+    output.stop();
+  });
+
+  it('shows the full opening caption when muted, with no voice, and while resuming local speech', () => {
+    const { output, synth, voices } = platform();
+    const caption = vi.fn();
+    const paused = Object.assign(synth, { paused: true, resume: vi.fn() });
+    output.say('Stand by.', false, { caption });
+    output.volume = 0;
+    voices.push(us);
+    output.say('Rolling.', false, { caption });
+    expect(synth.speak).not.toHaveBeenCalled();
+    output.volume = .4;
+    output.say('Camera 3.', false, { caption });
+    expect(paused.resume).toHaveBeenCalledOnce();
+    expect(caption.mock.calls).toEqual([[false], [false], [false]]);
+    expect(synth.speak.mock.calls[0][0].volume).toBe(.4);
+    output.stop();
+  });
 });

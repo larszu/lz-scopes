@@ -62,8 +62,14 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   const sound = createSound(); sound.muted = saved.muted; const s = newGame(), store: Store = { s, changed: (what, detail) => changed(what, detail) };
   let crew = crewPractice(1), crewMode = false;
   const crewVoice = localCrewVoice(lang); crewVoice.muted = saved.muted;
+  const speechStatus = h('small', { role: 'status' });
+  const volume = h('input', { type: 'range', min: 0, max: 100, 'aria-label': k('crew.volume') });
+  volume.addEventListener('input', () => { crewVoice.volume = Number(volume.value) / 100; });
+  const speech = h('div', { class: 'row crew-speech' }, h('label', null, k('crew.volume'), ' ', volume), speechStatus);
   const laptop = createLaptop({ app: opt.app, env }), hud = createHud(canvas, laptop.layer, {
-    start: (id) => begin(id), go: () => { hud.close(); capture(); }, resume: () => { hud.close(); if (!station) capture(); }, menu: () => menu(), hint: () => hint(), review: () => review(), place: (id) => sit(id), stand: () => stand(), use: () => use(), laptopMove: (dir) => moveLaptop(dir), laptopTogether: () => toggleTogether(), resetLook: () => resetLook(),
+    speech, start: (id) => begin(id),
+    // Dispatch the opening call in the user's click, before pointer lock can consume activation.
+    go: () => { hud.close(); mission(0); capture(); }, resume: () => { hud.close(); if (!station) capture(); }, menu: () => menu(), hint: () => hint(), review: () => review(), place: (id) => sit(id), stand: () => stand(), use: () => use(), laptopMove: (dir) => moveLaptop(dir), laptopTogether: () => toggleTogether(), resetLook: () => resetLook(),
     who: (f) => { saved.female = f; save(); body(); menu(); }, mute: (on) => { saved.muted = sound.muted = crewVoice.muted = on; save(); menu(); },
   }, opt.appUrl, opt.qualitySwitch ? (opt.light ? 'full' : 'light') : undefined);
   const panel = crewPanel({
@@ -73,7 +79,13 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
       if (!crew.enabled) { crewVoice.stop(); studio.movePedestal(null); }
     },
     request: crewRequest, volume: v => { crewVoice.volume = v; }});
-  panel.voice(crewVoice.available); crewVoice.onVoicesChanged(() => panel.voice(crewVoice.available));
+  function updateSpeech() {
+    const message = k('crew.' + crewVoice.state);
+    speechStatus.textContent = message;
+    volume.value = String(Math.round(crewVoice.volume * 100));
+    panel.voice(message, crewVoice.volume);
+  }
+  updateSpeech(); crewVoice.onVoicesChanged(updateSpeech);
   const sourceButton = h('button', { type: 'button', 'data-production': '', title: k('hall.change'), 'aria-keyshortcuts': 'B',
     onclick: () => changeProduction(desk.active === 'hall' ? 'studio' : 'hall') });
   panel.root.prepend(sourceButton);
@@ -230,7 +242,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     if (station) { together = false; laptop.focus(false); station = null; regie.seat(null); hud.seated(null); size(); } w = walkerAt(60, 262, 0.35); yaw = 0.35; pitch = -0.08; busy = null; hud.tip(null); hover(null);
     if (id === 'free') { crewMode = true; const seed = Number(new URLSearchParams(location.search).get('crewSeed')); crew = crewPractice(Number.isSafeInteger(seed) && seed > 0 && seed < 2147483647 ? seed : 1 + (Date.now() % 9973)); panel.show(true); now = null; run = freePractice(store, 1 + (Date.now() % 9973)); studioRun = run;
       hud.close(); sit('laptop', true);
-      if (startHall) changeProduction('hall'); else hud.toast(k('hall.go'));
+      if (startHall) changeProduction('hall'); else { mission(0); hud.toast(k('hall.go')); }
       return;
     }
     now = all.find((c) => c.id === id)!; run = startMission(id, store); hud.live(null, null); hud.brief(now);
@@ -255,6 +267,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     handBack();
     desk.select(name);
     run = name === 'hall' ? concertRun : studioRun;
+    if (name === 'hall' && concertRun.fault) crewSay(k('hall.focus'), 'director');
     routeProduction(); hud.toast(k(name === 'hall' ? 'hall.name' : 'hall.studio'));
   }
   function resetCrew() {
@@ -277,7 +290,20 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     if (gag.update(dt, available ? me : null, yaw, carryingProp())) sound.play('bar', .7);
     panel.cue(available ? gag.nearby(me, yaw) : null, gag.remaining, gag.reply);
   }
-  function crewSay(text: string, speaker: Speaker = 'operator') { hud.say(k(`who.${speaker}`), text); sound.play('say'); crewVoice.say(text); }
+  function crewSay(text: string, speaker: Speaker = 'operator', urgent = false) {
+    sound.play(urgent ? 'urgent' : 'say');
+    let release: (() => void) | undefined;
+    crewVoice.say(text, urgent, {
+      speaker,
+      caption(speaking) {
+        release = hud.say(k(`who.${speaker}`), text, urgent, speaking);
+        if (talking) voices[talking.who]?.speaking(false);
+        talking = { who: speaker, until: clock + 0.8 + text.length * 0.055 };
+        voices[speaker]?.speaking(true);
+      },
+      end() { release?.(); },
+    });
+  }
   function crewRequest(id: Channel, action: Command) {
     if (!crewMode || hud.open) return;
     const line = panel.radio.send(id, action, crew, desk.active === 'hall');
@@ -298,7 +324,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   function mission(dt: number) {
     if (!run) return; const r = run;
     for (const e of r.tick({ dt, s, player: { p: [w.x, FLOOR, w.z], room: roomAt(w.x), station, together, walking: speedOf(w) > 10 }, ...view })) {
-      if (e.kind === 'say') { hud.say(k(`who.${e.who}`), e.text, e.urgent); sound.play(e.urgent ? 'urgent' : 'say'); crewVoice.say(e.text, e.urgent); if (talking) voices[talking.who]?.speaking(false); talking = { who: e.who, until: clock + 0.8 + e.text.length * 0.055 }; voices[e.who]?.speaking(true); }
+      if (e.kind === 'say') crewSay(e.text, e.who, e.urgent);
       else if (e.kind === 'step') { if (r.id === 'first' && e.id === 'take' || r.id === 'white' && e.id === 'level' || r.id === 'black' && e.id === 'open') clearGuide(); if (steps++) { sound.play('done'); hud.toast(k('step')); } }
       else if (e.kind === 'preset') {
         if (r.id === 'black' && e.cam === 'cam4') {
@@ -319,7 +345,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   // ---------------------------------------------------------------- input
   const point = (e: PointerEvent) => { const b = canvas.getBoundingClientRect(); mouse.set(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2); return [e.clientX - b.left, e.clientY - b.top] as const; };
   const pick = (): Hit | null => { ray.setFromCamera(mouse, cam); return parts.filter(p => !coffee.blocks(p.id)).map((p) => p.pick(ray)).filter((x): x is Hit => !!x).sort((a, b) => a.dist - b.dist)[0] ?? null; };
-  let pointer = -1;
+  let pointer: { id: number; x: number; y: number } | null = null;
   let touch: { key: string; side: Side; until: number } | null = null;
   function grab(x: Hit) {
     const key = `${x.part.id}/${x.key}`;
@@ -329,7 +355,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   }
   function releaseControl() {
     if (held) held.part.up(held.key);
-    held = null; pointer = -1;
+    held = null; pointer = null;
   }
   function resetHands() {
     releaseControl(); touch = null; gripDrag = null; me.resetGrip();
@@ -386,7 +412,7 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
   canvas.addEventListener('pointerdown', (e) => {
     sound.start(); if (held || gripDrag || hud.open || e.button !== 0) return; const [x, y] = point(e); canvas.setPointerCapture(e.pointerId);
     if (operator) { look = { id: e.pointerId, x, y }; return; }
-    if (station) { const p = pick(); if (!p) return; if (p.part.station === 'laptop' || p.part === laptop.touch[0]) { sit('laptop'); return; } held = p; pointer = e.pointerId; p.part.down(p.key); grab(p); return; }
+    if (station) { const p = pick(); if (!p) return; if (p.part.station === 'laptop' || p.part === laptop.touch[0]) { sit('laptop'); return; } held = p; pointer = { id: e.pointerId, x: e.clientX, y: e.clientY }; p.part.down(p.key); grab(p); return; }
     if (e.pointerType === 'touch') { if (x < canvas.clientWidth * 0.4) stick = { id: e.pointerId, x, y, dx: 0, dy: 0 }; else look = { id: e.pointerId, x, y }; return; }
     if (document.pointerLockElement === canvas || (noLock && nearby())) use(); else { capture(); look = { id: e.pointerId, x, y }; }
   });
@@ -405,10 +431,19 @@ export async function startGame(host: HTMLElement, opt: GameOptions) {
     if (look?.id === e.pointerId) { turn((x - look.x) * 1.4, (y - look.y) * 1.4); look.x = x; look.y = y; return; }
     // a browser that does not hand over the mouse: moving it looks around, at the edge of the picture the view turns on
     if (noLock && !station && e.pointerType === 'mouse') { turn(e.movementX, e.movementY); return; }
-    if (held) { if (pointer !== e.pointerId) return; held.part.drag(held.key, e.movementX, e.movementY); hud.tip(held.part.label(held.key), x, y, station === 'mixer' || station === 'router'); return; }
+    if (held) {
+      if (!pointer || pointer.id !== e.pointerId || !(e.buttons & 1)) return;
+      // The first movement after pointer lock can include the cursor warp.
+      // A seated drag starts at the press, in CSS pixels, even on Retina displays.
+      const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
+      pointer.x = e.clientX; pointer.y = e.clientY;
+      held.part.drag(held.key, dx, dy);
+      hud.tip(held.part.label(held.key), x, y, station === 'mixer' || station === 'router');
+      return;
+    }
     if (station) { const p = pick(); hover(p); canvas.style.cursor = p ? (p.part.kind(p.key) === 'slide' ? 'ns-resize' : p.part.kind(p.key) === 'turn' ? 'grab' : 'pointer') : ''; hud.tip(p ? p.part.label(p.key) : null, x, y, station === 'mixer' || station === 'router'); }
   });
-  const release = (e: PointerEvent) => { if (stick?.id === e.pointerId) stick = null; if (look?.id === e.pointerId) look = null; if (pointer === e.pointerId) releaseControl(); };
+  const release = (e: PointerEvent) => { if (stick?.id === e.pointerId) stick = null; if (look?.id === e.pointerId) look = null; if (pointer?.id === e.pointerId) releaseControl(); };
   canvas.addEventListener('pointerup', release); canvas.addEventListener('pointercancel', release); canvas.addEventListener('lostpointercapture', release);
   function adjustDemand(n: number) {
     if (station || hud.open) return false;

@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { BufferAttribute, BufferGeometry, Group, Mesh, Quaternion, Raycaster, SkinnedMesh, Texture, TextureLoader, Triangle, Vector3 } from 'three';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { Box3, BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, Quaternion, Raycaster, SkinnedMesh, Texture, TextureLoader, Triangle, Vector3 } from 'three';
 import { expect, it, vi, afterAll, beforeAll, beforeEach } from 'vitest';
 import { Figure } from '../src/simulator/people';
 import { Clip, type PeopleInfo } from '../src/simulator/people/motion';
@@ -11,6 +11,12 @@ import { LAPTOP_MIN_X, LAPTOP_MAX_X } from '../src/simulator/laptop/layout';
 import { CAMS, DEVICE_AT, STATIONS, type StationId } from '../src/simulator/contract';
 
 const info = data as unknown as PeopleInfo;
+// Optional evidence for the local art review. Never replace a previous run.
+const report = process.env.LZS_HAND_REPORT;
+const contacts: Record<string, unknown>[] = [], triangles: Record<string, unknown>[] = [];
+afterAll(() => {
+  if (report) writeFileSync(report, JSON.stringify({ contacts, triangles }, null, 2), { flag: 'wx' });
+});
 const bin = new Uint8Array(readFileSync('src/simulator/people/assets/people.bin')).buffer;
 function seated(role: 'playerM' | 'playerF', seat: StationId = 'rcp') {
   const clips = new Map(Object.entries(info.clips[info.people[role].sex]).map(([k, c]) => [k, new Clip(k, c, bin, info.bones.length)]));
@@ -30,6 +36,8 @@ function seated(role: 'playerM' | 'playerF', seat: StationId = 'rcp') {
 }
 
 let devices: Devices;
+const shellBounds: Box3[] = [];
+const toDeck = new Matrix4();
 const s = newGame();
 beforeAll(async () => {
   const ctx = new Proxy({}, { get: (_, k) => k === 'measureText' ? () => ({ width: 1 }) : () => {} });
@@ -42,6 +50,17 @@ beforeAll(async () => {
     return Promise.resolve(new Response(new Uint8Array(readFileSync('src/simulator/devices/assets/' + file))));
   });
   devices = await createDevices({ s, changed: () => {} });
+  devices.root.updateMatrixWorld(true);
+  // The actual Blender deck and cradle form a conservative upper bound for
+  // skin clearance. All four strips share the same tilted deck coordinates.
+  for (const shell of devices.root.getObjectsByProperty('name', 'historic-rcp-shell')) {
+    toDeck.copy(shell.parent!.matrixWorld).invert();
+    shell.traverse(part => {
+      if (!(part instanceof Mesh)) return;
+      part.geometry.computeBoundingBox();
+      shellBounds.push(part.geometry.boundingBox.clone().applyMatrix4(toDeck.clone().multiply(part.matrixWorld)));
+    });
+  }
 });
 beforeEach(() => {
   Object.assign(s, newGame());
@@ -56,12 +75,18 @@ function skin(f: Figure, side: Side, c: Contact) {
   const mesh = f.root.children[0] as SkinnedMesh;
   const pos = mesh.geometry.getAttribute('position'), si = mesh.geometry.getAttribute('skinIndex');
   const inv = c.frame.clone().invert(), match = 'Bip01 ' + side.toUpperCase() + ' ';
-  let index = Infinity, thumb = Infinity, clearance = Infinity;
+  const deck = new Vector3();
+  let index = Infinity, thumb = Infinity, clearance = Infinity, housing = Infinity;
   for (let i = 0; i < pos.count; i++) {
     const bone = info.bones[si.getX(i)];
     if (!bone.startsWith(match) || !/Hand|Finger/.test(bone)) continue;
     const v = mesh.applyBoneTransform(i, new Vector3().fromBufferAttribute(pos, i))
-      .applyMatrix4(mesh.matrixWorld).sub(c.center).applyQuaternion(inv);
+      .applyMatrix4(mesh.matrixWorld);
+    deck.copy(v).applyMatrix4(toDeck);
+    for (const { min, max } of shellBounds) {
+      if (deck.x >= min.x && deck.x <= max.x && deck.z >= min.z && deck.z <= max.z) housing = Math.min(housing, deck.y - max.y);
+    }
+    v.sub(c.center).applyQuaternion(inv);
     const radial = Math.hypot(v.x, v.z) - c.radius;
     const cross = Math.hypot(v.y, v.z) - c.radius;
     const d = c.kind === 'bar' ? Math.hypot(Math.max(0, Math.abs(v.x) - 2.5), cross) : Math.hypot(v.y, radial);
@@ -76,7 +101,7 @@ function skin(f: Figure, side: Side, c: Contact) {
     if (bone.includes('Finger1')) index = Math.min(index, d);
     if (bone.includes('Finger0')) thumb = Math.min(thumb, d);
   }
-  return { index, thumb, clearance };
+  return { index, thumb, clearance, housing };
 }
 
 function checkGrip(f: Figure, c: Contact, label: string, dt = 0.25, side: Side = f.root.worldToLocal(c.center.clone()).x < 0 ? 'l' : 'r') {
@@ -86,9 +111,14 @@ function checkGrip(f: Figure, c: Contact, label: string, dt = 0.25, side: Side =
   const arm = f.root.getObjectByName(n + ' Forearm')!, hand = f.root.getObjectByName(n + ' Hand')!;
   const forearm = hand.getWorldPosition(new Vector3()).sub(arm.getWorldPosition(new Vector3()));
   const palm = new Vector3(1, 0, 0).applyQuaternion(hand.getWorldQuaternion(new Quaternion()));
-  expect(forearm.angleTo(palm) * 180 / Math.PI, label + ' wrist bend').toBeLessThan(65);
-  const { index, thumb, clearance } = skin(f, side, c);
-  expect(clearance, label + ' penetration').toBeGreaterThan(-0.1);
+  const wristDeg = forearm.angleTo(palm) * 180 / Math.PI;
+  expect(wristDeg, label + ' wrist bend').toBeLessThan(65);
+  const { index, thumb, clearance, housing } = skin(f, side, c);
+  if (report) contacts.push({ test: expect.getState().currentTestName, key: label, role: f.role, side,
+    frame: contacts.length, kind: c.kind, dt, wristDeg, indexCm: index, thumbCm: c.radius ? thumb : null,
+    clearanceCm: clearance, housingCm: Number.isFinite(housing) ? housing : null });
+  expect(clearance, label + ' penetration').toBeGreaterThanOrEqual(0);
+  expect(housing, label + ' shell/cradle clearance').toBeGreaterThanOrEqual(0);
   expect(index, label + ' index').toBeLessThan(1.5);
   if (c.radius) expect(thumb, label + ' thumb').toBeLessThan(1.5);
 }
@@ -97,6 +127,7 @@ it('uses the four original Blender shells and moving controls', () => {
   const count = (name: string) => devices.root.getObjectsByProperty('name', name).length;
   expect(count('rcp-front-tally')).toBe(1);
   expect(count('historic-rcp-shell')).toBe(4);
+  expect(shellBounds.length).toBeGreaterThan(4);
   for (const name of ['RCP-Gunmetal','RCP-Inset','RCP-Satin']) expect(count(name)).toBe(4);
   expect(count('historic-rcp:lever')).toBe(4);
   expect(count('historic-rcp:knob_whiteR')).toBe(4);
@@ -261,20 +292,31 @@ function distanceToMesh(f: Figure, name: string, part: Mesh) {
   return best;
 }
 
-it('contacts the Blender iris and red/blue knobs at their true positions on each panel', () => {
-  const f = seated('playerF', 'shading');
+it.each(['playerM', 'playerF'] as const)('%s contacts the moving Blender iris and knobs on each panel', role => {
+  const f = seated(role, 'shading');
+  const rcp = devices.touch.find(d => d.id === 'rcp')!;
   for (const [i, cam] of CAMS.entries()) {
     const xs: number[] = [];
-    for (const [control, model] of [['whiteR', 'knob_whiteR'], ['whiteB', 'knob_whiteB'], ['iris', 'lever']]) {
+    for (const [control, model] of [['whiteR', 'knob_whiteR'], ['whiteB', 'knob_whiteB'], ['iris', 'lever'],
+      ['blackR', 'knob_blackR'], ['blackB', 'knob_blackB'], ['masterGamma', 'knob_gamma'], ['knee', 'knob_knee'],
+      ['saturation', 'knob_sat'], ['hue', 'knob_hue']]) {
       const part = devices.root.getObjectsByProperty('name', 'historic-rcp:' + model)[i] as Mesh;
       const key = 'rcp/' + control + ':' + cam;
       const hand = i < 2 ? 'L' : 'R';
-      checkGrip(f, devices.contact(key)!, key);
       xs.push(part.getWorldPosition(new Vector3()).x);
-      for (const tip of ['12', '02']) {
-        const d = distanceToMesh(f, 'Bip01 ' + hand + ' Finger' + tip, part);
-        expect(d, key + ' ' + tip).toBeLessThan(1.5);
+      rcp.down(control + ':' + cam);
+      for (const step of [0, 1, 2]) {
+        if (step) rcp.drag(control + ':' + cam, 6, -6);
+        devices.update(1 / 60, s);
+        devices.root.updateMatrixWorld(true);
+        checkGrip(f, devices.contact(key)!, key, step ? 1 / 60 : .25);
+        for (const tip of ['12', '02']) {
+          const d = distanceToMesh(f, 'Bip01 ' + hand + ' Finger' + tip, part);
+          if (report) triangles.push({ role, key, hand, step, model, finger: tip === '12' ? 'index' : 'thumb', distanceCm: d });
+          expect(d, role + ' ' + key + ' ' + tip + ' step ' + step).toBeLessThan(1.5);
+        }
       }
+      rcp.up(control + ':' + cam);
     }
     expect(xs[0]).toBeLessThan(xs[2]); // red is left of the iris
     expect(xs[1]).toBeGreaterThan(xs[2]);

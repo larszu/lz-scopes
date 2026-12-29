@@ -1,9 +1,9 @@
-import { expect,test, type Page } from '@playwright/test';
+import { chromium, expect,test, type Page } from '@playwright/test';
 import { spawn,type ChildProcess } from 'node:child_process';
 import { mkdtempSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ROOT,freePort,until } from './app';
+import { ROOT,freePort,until,launchApp } from './app';
 let bridge:ChildProcess,base='',config='';
 test.beforeAll(async()=>{config=mkdtempSync(join(tmpdir(),'lzs-crew-'));const port=await freePort();bridge=spawn(process.execPath,[join(ROOT,'server','index.mjs'),'--port',String(port),'--config-dir',config],{cwd:ROOT,stdio:'ignore'});base=`http://127.0.0.1:${port}/`;await until(async()=>{try{return(await fetch(base)).ok}catch{return false}},30_000,'bridge');});
 test.afterAll(()=>{bridge?.kill();rmSync(config,{recursive:true,force:true});});
@@ -68,7 +68,10 @@ test('Crew practice: real focus fault, two-way command and recovered picture; or
   const sharp=await detail(); console.log('Actual camera edge detail soft/sharp',soft,sharp);
   const voices=await page.evaluate(()=>speechSynthesis.getVoices().filter(v=>v.localService&&v.lang.toLowerCase().startsWith('de')).length);
   const speechEntries=()=>page.evaluate(()=>(window as any).crewSpeech as {text:string;local:boolean;event:string}[]);
-  if(voices && process.env.LZS_REQUIRE_LOCAL_SPEECH==='1') await expect.poll(async()=> (await speechEntries()).find(e=>e.text.includes('Fokus korrigiert'))?.event,{timeout:30000}).toBe('end');
+  if(process.env.LZS_REQUIRE_LOCAL_SPEECH==='1') {
+    expect(voices).toBeGreaterThan(0);
+    await expect.poll(async()=> (await speechEntries()).find(e=>e.text.includes('Fokus korrigiert'))?.event,{timeout:30000}).toBe('end');
+  }
   const speech=await speechEntries();
   console.log('Local speech voices available',voices,'real engine events',JSON.stringify(speech));
   expect(speech.every(entry=>entry.local)).toBe(true);
@@ -154,9 +157,15 @@ test('Crew cable stops the actual camera until the correct Intercom release, the
     expect(await displacement()).toBeCloseTo(34);
     await channel.selectOption(id);
     await release.click();
-    await caption('bitte das Kabel lösen');
-    await caption('Kabel frei');
-    await expect.poll(displacement, { timeout: 120_000 }).toBeGreaterThan(45);
+    // The operator starts moving immediately, while the two radio lines
+    // are still queued. A full spoken reply can outlast the entire move.
+    await Promise.all([
+      expect.poll(displacement, { timeout: 120_000, intervals: [100, 200] }).toBeGreaterThan(45),
+      (async () => {
+        await caption('bitte das Kabel lösen');
+        await caption('Kabel frei');
+      })(),
+    ]);
     await expect.poll(displacement, { timeout: 180_000 }).toBeCloseTo(0);
     await check.uncheck();
     await expect(release).toBeHidden();
@@ -281,10 +290,11 @@ test('English intercom: real local speech, partyline diagnosis, direct correctio
     await page.getByText('Recent calls', { exact: true }).click();
     await expect(page.locator('.crew-transcript li')).toContainText([...lines].reverse());
 
+    const calls = ['Camera 2 is out of focus. Ask the crew to correct it via intercom.', ...lines];
     if (available) {
-      await expect.poll(async () => (await speech()).map(entry => entry.text)).toEqual(lines);
+      await expect.poll(async () => (await speech()).map(entry => entry.text)).toEqual(calls);
       if (requireSpeech) await expect.poll(async () => (await speech()).map(entry => entry.event),
-        { timeout: 60_000 }).toEqual(lines.map(() => 'end'));
+        { timeout: 60_000 }).toEqual(calls.map(() => 'end'));
     } else if (!(await english())) {
       expect(await speech()).toEqual([]);
     }
@@ -294,7 +304,7 @@ test('English intercom: real local speech, partyline diagnosis, direct correctio
       expect(entry.local).toBe(true);
       expect(entry.voiceLang).toMatch(/^en(?:[-_]|$)/i);
       expect(entry.lang).toMatch(/^en(?:-|$)/i);
-      expect(lines).toContain(entry.text);
+      expect(calls).toContain(entry.text);
     }
     await volume.focus();
     await page.keyboard.press('Home');
@@ -304,4 +314,68 @@ test('English intercom: real local speech, partyline diagnosis, direct correctio
     await caption('Camera 2: Ready, focus normal.');
     expect(await speech()).toHaveLength(before.length);
   } finally { await ctx.close(); }
+});
+
+// For an audible acceptance run set LZS_REQUIRE_LOCAL_SPEECH=1. Use installed,
+// headed Chrome and repeat in the packaged app via LZS_E2E_EXECUTABLE.
+// Engine events establish timing, not whether audio reached a physical speaker.
+test('Mission opening: activated, complete local director call with matching caption', async ({ browser }) => {
+  test.setTimeout(360_000);
+  const strict = process.env.LZS_REQUIRE_LOCAL_SPEECH === '1';
+  const desktop = process.env.LZS_E2E_EXECUTABLE ? await launchApp({ lang: 'de' }) : null;
+  const chrome = strict && !desktop
+    ? await chromium.launch({ channel: 'chrome', headless: false, ignoreDefaultArgs: ['--mute-audio'] }) : null;
+  const ctx = desktop ? null : await (chrome ?? browser).newContext({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
+  try {
+    let page: Page;
+    if (desktop) {
+      const popup = desktop.app.waitForEvent('window');
+      await desktop.page.evaluate(() => { window.open('/simulator.html?quality=light', '_blank'); });
+      page = await popup;
+      await expect(page).toHaveURL(/simulator\.html/);
+    } else {
+      page = await ctx!.newPage();
+      await page.goto(base + 'simulator.html?quality=light');
+    }
+    await page.locator('[data-mission="first"]').click({ timeout: 150_000 });
+    const slider = page.locator('.crew-speech').getByLabel('Sprachlautstärke');
+    await expect(slider).toHaveValue('75');
+    const go = page.getByRole('button', { name: 'Los geht’s', exact: true });
+    const opening = 'Morgen! Dein Platz ist der mit den vier Blendenhebeln.';
+    const caption = await watchCaptions(page);
+    type Entry = { text: string; local: boolean; lang: string; volume: number; active: boolean; events: string[]; captions: string[] };
+    await page.evaluate(() => {
+      const calls: Entry[] = [];
+      Object.assign(window, { missionSpeech: calls });
+      const engine = window.speechSynthesis;
+      if (!engine) return;
+      const speak = engine.speak.bind(engine);
+      engine.speak = u => {
+        const call: Entry = { text: u.text, local: u.voice?.localService === true, lang: u.lang, volume: u.volume,
+          active: navigator.userActivation.isActive, events: [], captions: [] };
+        calls.push(call);
+        for (const event of ['start', 'end', 'error']) u.addEventListener(event, () => {
+          call.events.push(event);
+          call.captions.push(document.querySelector<HTMLElement>('.g3 .say.on span')?.innerText ?? '');
+        });
+        speak(u);
+      };
+    });
+    const available = () => page.evaluate(() => window.speechSynthesis?.getVoices()
+      .some(v => v.localService && /^de(?:[-_]|$)/i.test(v.lang)) ?? false);
+    if (strict) await expect.poll(available, { timeout: 30_000 }).toBe(true);
+    const ready = await available();
+    await go.click();
+    await caption(opening);
+    const calls = () => page.evaluate(() => (window as any).missionSpeech as Entry[]);
+    if (ready) {
+      await expect.poll(calls).toHaveLength(1);
+      expect((await calls())[0]).toMatchObject({ text: opening, local: true, lang: expect.stringMatching(/^de(?:-|$)/i), volume: .75, active: true });
+    }
+    if (strict) {
+      await expect.poll(async () => (await calls())[0]?.events, { timeout: 30_000 }).toEqual(['start', 'end']);
+      expect((await calls())[0].captions).toEqual([opening, opening]);
+    }
+    console.log('Mission voice', desktop ? 'packaged' : chrome ? 'Chrome' : 'browser', await calls());
+  } finally { await ctx?.close(); await chrome?.close(); await desktop?.close(); }
 });

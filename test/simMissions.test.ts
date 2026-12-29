@@ -234,3 +234,18 @@ describe('signal path and live cuts', () => {
     } finally { setLang(before); }
   });
 });
+
+
+describe('intercom at mission launch', () => {
+  it.each([...MISSIONS.map(m => m.id), null])('emits the opening line once at time zero for %s', id => {
+    const p = new Player(id);
+    const initial = p.run.tick(p.view(0)).filter(e => e.kind === 'say');
+    expect(initial).toHaveLength(1);
+    expect(initial[0].text.trim().length).toBeGreaterThan(10);
+    expect(p.run.tick(p.view(0)).filter(e => e.kind === 'say')).toEqual([]);
+    if (id === 'live' || id === 'finale') {
+      expect(p.run.tick(p.view(1)).filter(e => e.kind === 'say')).toEqual([]);
+      expect(p.run.review().message).not.toMatch(/wait|warte/i);
+    }
+  });
+});

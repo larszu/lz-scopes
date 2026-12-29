@@ -117,7 +117,7 @@ export function crewPanel(on: {
         radio.reset();
       } else render();
     },
-    voice(on: boolean) { voice.textContent = k(on ? 'local' : 'noLocal'); },
+    voice(message: string, volume: number) { voice.textContent = message; vol.value = String(Math.round(volume * 100)); },
     cue(id: CamId | null, seconds: number, reacting: CamId | null) {
       const current = [id, seconds, reacting].join('/');
       if (current === lastCue) return;

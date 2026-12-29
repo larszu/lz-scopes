@@ -8,11 +8,11 @@ import { CREW_AT, ROOMS, type Block, type MissionCard, type MissionEvent, type O
 
 const k = (s: string, p?: Record<string, string | number>) => t(`shplay.${s}` as Key, p);
 type End = Extract<MissionEvent, { kind: 'end' }>;
-export interface HudActions { start(id: string): void; go(): void; resume(): void; menu(): void; hint(): void; review(): void; place(id: StationId): void; stand(): void; use(): void; laptopMove(dir: number): void; laptopTogether(): void; resetLook(): void; who(f: boolean): void; mute(on: boolean): void }
+export interface HudActions { speech: HTMLElement; start(id: string): void; go(): void; resume(): void; menu(): void; hint(): void; review(): void; place(id: StationId): void; stand(): void; use(): void; laptopMove(dir: number): void; laptopTogether(): void; resetLook(): void; who(f: boolean): void; mute(on: boolean): void }
 export interface Hud {
   readonly el: HTMLElement; readonly laptopGrip: HTMLButtonElement; readonly open: 'menu' | 'brief' | 'pause' | 'end' | null;
   menu(cards: readonly MissionCard[], female: boolean, muted: boolean, credit?: string): void; brief(c: MissionCard): void; pause(title: string): void; end(e: End, title: string, next: boolean): void; close(): void; confirm(): void;
-  feedback(text: string, ok: boolean): void; objectives(title: string, list: readonly Objective[]): void; live(clock: number | null, audience: number | null): void; say(who: string, text: string, urgent?: boolean): void; prompt(key: string, text: string | null): void; tip(text: string | null, x?: number, y?: number, panelLabel?: boolean): void;
+  feedback(text: string, ok: boolean): void; objectives(title: string, list: readonly Objective[]): void; live(clock: number | null, audience: number | null): void; say(who: string, text: string, urgent?: boolean, speaking?: boolean): () => void; prompt(key: string, text: string | null): void; tip(text: string | null, x?: number, y?: number, panelLabel?: boolean): void;
   aim(on: boolean): void; mark(p: { x: number; y: number; m: number } | null): void; map(x: number, z: number, yaw: number, blocks: readonly Block[], goal: readonly [number, number] | null): void; toast(text: string): void; seated(at: StationId | null): void; laptopLayout(x: number, together: boolean): void; gripAt(x: number, y: number, show: boolean): void; looked(on: boolean): void; loading(share: number | null): void;
 }
 const stars = (n: number, big = false) => h('div', { class: big ? 'rate big' : 'rate', role: 'img', 'aria-label': t('shsim.starsLabel', { n }) }, [1, 2, 3].map((i) => h('i', { class: i <= n ? 'on' : '' }, '★')));
@@ -70,13 +70,13 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
             location.href = url.href;
           }) : null, h('a', { class: 'btn2', href: appUrl }, 'LZ Scopes')), credit ? h('div', { class: 'credit' }, k('credit', { credit })) : null);
     },
-    brief(c) { screen('brief', c.title, h('h2', null, c.title), h('p', null, c.brief), h('div', { class: 'row' }, btn(k('go'), () => on.go(), 'main'), btn(k('back'), () => on.menu())), c.no === 1 ? keys() : null); },
-    pause(title) { screen('pause', k('pause'), h('h2', null, title), h('div', { class: 'row' }, btn(k('resume'), () => on.resume(), 'main'), btn(k('toMenu'), () => on.menu())), keys()); },
+    brief(c) { screen('brief', c.title, h('h2', null, c.title), h('p', null, c.brief), h('div', { class: 'row' }, btn(k('go'), () => on.go(), 'main'), btn(k('back'), () => on.menu())), on.speech, c.no === 1 ? keys() : null); },
+    pause(title) { screen('pause', k('pause'), h('h2', null, title), h('div', { class: 'row' }, btn(k('resume'), () => on.resume(), 'main'), btn(k('toMenu'), () => on.menu())), on.speech, keys()); },
     end(e, title, next) {
       screen('end', title, h('h2', null, e.won ? k('won') : k('lost')), stars(e.stars, true), h('table', null, h('tbody', null, e.rows.map((r) => h('tr', null, h('td', null, r.text), h('td', { class: r.ok ? '' : 'bad' }, r.value))))), h('div', { class: 'learn' }, e.learn),
         h('div', { class: 'row' }, next && e.won ? btn(k('next'), () => on.start('next'), 'main') : null, btn(k('again'), () => on.start('again'), e.won ? '' : 'main'), btn(k('toMenu'), () => on.menu())));
     },
-    close() { open = null; sheet.hidden = true; el.classList.remove('menu'); main = null; canvas.focus({ preventScroll: true }); },
+    close() { on.speech.remove(); open = null; sheet.hidden = true; el.classList.remove('menu'); main = null; canvas.focus({ preventScroll: true }); },
     confirm() { (inner.contains(document.activeElement) ? (document.activeElement as HTMLElement) : main)?.click(); },
     feedback(text, ok) {
       clearTimeout(hideFeedback);
@@ -89,7 +89,19 @@ export function createHud(canvas: HTMLCanvasElement, layer: HTMLElement, on: Hud
       if (gVal.textContent !== (o.detail ?? '')) gVal.textContent = o.detail ?? ''; gBar.style.width = `${Math.round(o.progress * 100)}%`; gBar.classList.toggle('ok', o.progress >= 1);
     },
     live(c, a) { show.hidden = c === null; if (c === null) return; clock.textContent = `${Math.floor(c / 60)}:${String(Math.floor(c % 60)).padStart(2, '0')}`; aud.style.width = `${Math.round((a ?? 0) * 100)}%`; aud.style.background = (a ?? 0) > 0.8 ? '#4fd06d' : (a ?? 0) > 0.55 ? '#ffc46b' : '#ff6a50'; },
-    say(who, text, urgent = false) { sayWho.textContent = who; sayText.textContent = text; say.classList.toggle('urgent', urgent); say.classList.add('on'); clearTimeout(sayTimer); sayTimer = window.setTimeout(() => say.classList.remove('on'), 2600 + text.length * 62); },
+    say(who, text, urgent = false, speaking = false) {
+      // Reusing the visible line at onstart avoids duplicate live-region announcements.
+      if (sayWho.textContent !== who) sayWho.textContent = who;
+      if (sayText.textContent !== text) sayText.textContent = text;
+      say.classList.toggle('urgent', urgent); say.classList.add('on');
+      const hide = () => say.classList.remove('on');
+      clearTimeout(sayTimer);
+      const token = sayTimer = window.setTimeout(hide, speaking ? 7000 + text.length * 180 : 2600 + text.length * 62);
+      return () => {
+        if (token !== sayTimer) return;
+        clearTimeout(sayTimer); sayTimer = window.setTimeout(hide, 1600);
+      };
+    },
     prompt(key, text) { act.classList.toggle('on', !!text); if (text && actText.textContent !== text) actText.textContent = text; if (actKey.textContent !== key) actKey.textContent = key; },
     tip(text, x = 0, y = 0, panelLabel = false) { tip.classList.toggle('on', !!text); tip.classList.toggle('panel-label', panelLabel); if (!text) return; if (tip.textContent !== text) tip.textContent = text; tip.style.transform = panelLabel ? '' : `translate(${Math.round(Math.min(x + 18, el.clientWidth - tip.offsetWidth - 12))}px,${Math.round(Math.max(8, y - 40))}px)`; },
     aim(o) { cross.classList.toggle('on', o); },

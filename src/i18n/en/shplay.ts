@@ -120,6 +120,8 @@ export default {
   'shplay.crew.released': 'Camera {n} here. Cable free, continuing the move.',
   'shplay.crew.correct': 'Correct focus',
   'shplay.crew.local': 'Local voice available',
+  'shplay.crew.muted': 'Voice muted · captions on',
+  'shplay.crew.failed': 'Voice playback failed · captions on',
   'shplay.crew.noLocal': 'No local voice – captions and radio cue',
   'shplay.crew.fault': 'Camera {n}: Focus drifted. Awaiting instruction.',
   'shplay.crew.fixed': 'Camera {n}: Focus corrected, picture is sharp.',

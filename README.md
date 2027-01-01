@@ -1,12 +1,12 @@
 # LZ Scopes
 
-Monitor exposure and colour with waveform, RGB parade, vectorscope and histogram. Practise camera matching in the browser with the shading simulator.
+Monitor exposure and colour with waveform, RGB parade, vectorscope and histogram. LZ Scopes Pro lets you compare eight cameras from one ATEM multiview against a reference.
 
-[Free and Pro](https://scopes.zumpelars.de/en/#lz-downloads) · [Buy Pro · €49](https://lizenz.zumpelars.de/kaufen/lz-scopes?sprache=en) · [My downloads](https://lizenz.zumpelars.de/konto?sprache=en)
+[Buy Pro · €49 once](https://lizenz.zumpelars.de/kaufen/lz-scopes?sprache=en) · [Try waveform in your browser](https://scopes.zumpelars.de/en/#live) · [See camera matching](https://scopes.zumpelars.de/en/#shading) · [My downloads](https://lizenz.zumpelars.de/konto?sprache=en)
 
-One-time purchase with 12 months of updates. An optional extra year costs €39. Choose **Help → Licence … → Install licence file …** and select the `.lzlizenz` file. [Practise shading in the simulator](https://scopes.zumpelars.de/simulator.html).
+**Before purchase.** Try the free, simplified browser demo with a test pattern or your camera. The Free edition supports RTSP and RTMP. Its public download is paused. Pro adds SDI, NDI, SRT, HDR, camera matching and recording.
 
-Free supports RTSP and RTMP. Pro adds SDI, NDI, HDR and camera matching.
+**After purchase.** Your perpetual licence includes twelve months of updates. An optional extra year of updates costs €39. Your licence file arrives by email. Open My downloads and enter the one-time code sent to your purchase email address. Install the app and choose **Help → Licence … → Install licence file …** to select your `.lzlizenz` file.
 
 ## Live production with eight cameras
 
@@ -15,6 +15,8 @@ Free supports RTSP and RTMP. Pro adds SDI, NDI, HDR and camera matching.
 3. **Send two NDI feeds.** In the local desktop app with NDI support, use **NDI · 25p** to send the clean source picture alongside the full layout or a single panel. Assign different sender names and choose a resolution up to 1920 × 1080 for each.
 
 The 2×2, 3×3, 4×4, 2 + 8 and 1 + 5 layouts split an existing multiview signal into up to 16 measurement areas. Each crop is limited by the resolution of its tile. Use the direct camera feed to check sharpness and noise.
+
+**Reproduce the example.** Open the [before](https://scopes.zumpelars.de/screenshots/lz-test-before.png) and [after](https://scopes.zumpelars.de/screenshots/lz-test-after.png) test images separately as files in Pro. Choose 2 + 8 with the default border. Deselect the two large tiles and use the first small chart as the reference. Only the second small chart is darker in the first image. In the second image all eight match.
 
 **SDI and NDI.** DeckLink, UltraStudio and AJA provide SDI capture here. To feed an SDI monitor from NDI, use a compatible NDI-to-SDI converter. The camera overview is a matching tool and has no dedicated SDI output.
 

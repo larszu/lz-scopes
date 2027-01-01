@@ -1,12 +1,12 @@
 # LZ Scopes
 
-LZ Scopes misst Helligkeit und Farbe mit Waveform, RGB-Parade, Vektorskop und Histogramm. Kameraabgleich im Shading-Simulator ohne Kamera üben.
+Miss Helligkeit und Farbe mit Waveform, RGB-Parade, Vektorskop und Histogramm. Mit LZ Scopes Pro kannst du acht Kamerabilder aus einem ATEM-Multiview mit einer Referenz vergleichen.
 
-[Free und Pro](https://scopes.zumpelars.de/#lz-downloads) · [Pro kaufen · 49 €](https://lizenz.zumpelars.de/kaufen/lz-scopes?sprache=de) · [Meine Downloads](https://lizenz.zumpelars.de/konto?sprache=de)
+[Pro kaufen · 49 € einmalig](https://lizenz.zumpelars.de/kaufen/lz-scopes?sprache=de) · [Waveform ohne Download testen](https://scopes.zumpelars.de/#live) · [Kameraabgleich ansehen](https://scopes.zumpelars.de/#shading) · [Meine Downloads](https://lizenz.zumpelars.de/konto?sprache=de)
 
-Einmaliger Kauf mit zwölf Monaten Updates. Weitere zwölf Monate kosten optional 39 €. Öffne **Hilfe → Lizenz … → Lizenzdatei einspielen …** und wähle deine `.lzlizenz`-Datei. [Kameraabgleich im Simulator üben](https://scopes.zumpelars.de/simulator.html).
+**Vor dem Kauf.** Die kostenlose Browser-Demo zeigt eine vereinfachte Live-Messung am Testbild oder an deiner Kamera. Die Free-Edition unterstützt RTSP und RTMP. Ihr öffentlicher Download pausiert. Pro ergänzt unter anderem SDI, NDI, SRT, HDR, Kameraabgleich und Aufnahme.
 
-Free unterstützt RTSP und RTMP. Pro ergänzt unter anderem SDI, NDI, HDR und Kameraabgleich.
+**Nach dem Kauf.** Die Dauerlizenz enthält zwölf Monate Updates. Ein weiteres Jahr Updates kostet optional 39 €. Du bekommst die Lizenzdatei per E-Mail. Öffne „Meine Downloads“ und bestätige deine Bestelladresse mit dem Einmalcode. Installiere die App und wähle unter **Hilfe → Lizenz … → Lizenzdatei einspielen …** die Datei mit der Endung `.lzlizenz`.
 
 ## Live-Regie mit acht Kameras
 
@@ -15,6 +15,8 @@ Free unterstützt RTSP und RTMP. Pro ergänzt unter anderem SDI, NDI, HDR und Ka
 3. **Zwei NDI-Signale senden.** In der lokalen Desktop-App mit NDI-Unterstützung kannst du unter **NDI · 25p** das saubere Quellbild und die Gesamtansicht oder ein einzelnes Panel gleichzeitig senden. Vergib zwei verschiedene Sendernamen. Die Auflösung ist je Sender bis 1920 × 1080 einstellbar.
 
 Die Raster 2×2, 3×3, 4×4, 2 + 8 und 1 + 5 zerlegen ein vorhandenes Multiview-Signal in bis zu 16 Messbereiche. Jeder Ausschnitt hat nur die Auflösung seiner Kachel. Für Schärfe und Rauschen nutze das direkte Kamerasignal.
+
+**Mit Testbildern nachstellen.** Öffne [Vorher](https://scopes.zumpelars.de/screenshots/lz-test-before.png) und [Nachher](https://scopes.zumpelars.de/screenshots/lz-test-after.png) einzeln als Datei in Pro. Verwende das Raster 2 + 8 mit dem voreingestellten Rand. Wähle die beiden großen Felder ab und die erste kleine Farbtafel als Referenz. Im ersten Testbild ist nur die zweite kleine Tafel dunkler. Im zweiten stimmen alle acht Tafeln überein.
 
 **SDI und NDI.** DeckLink, UltraStudio und AJA dienen hier der Aufnahme von SDI-Signalen. Für einen SDI-Monitor am NDI-Ausgang brauchst du einen passenden NDI-zu-SDI-Wandler. Die Kameraübersicht dient dem Abgleich und ist kein eigener SDI-Ausgang.
 
